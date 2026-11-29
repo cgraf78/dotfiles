@@ -60,6 +60,14 @@ repository. `dot init` owns repository initialization, conflict backup, overlay
 convergence, and extension execution. It backs up conflicting files under
 `~/.dot-backup/` and installs the auto-update cron.
 
+The shortcut clones this public repository anonymously over HTTPS, so a host
+needs no GitHub SSH key to bootstrap. On a host that pushes to it, switch the
+remote afterwards:
+
+```bash
+git --git-dir="$HOME/.dotfiles" remote set-url origin git@github.com:cgraf78/dotfiles.git
+```
+
 ## Recovery
 
 Scheduled updates call `dot` directly. Shdeps stages release archives before
@@ -75,7 +83,7 @@ outside `~/.dotfiles`, so reinitialize with the installed `dot`:
 
 ```bash
 rm -rf ~/.dotfiles
-dot init --yes git@github.com:cgraf78/dotfiles.git
+dot init --yes https://github.com/cgraf78/dotfiles.git
 ```
 
 Dot recreates the canonical separate Git directory and preserves conflicting

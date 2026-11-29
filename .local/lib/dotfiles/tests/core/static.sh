@@ -83,49 +83,72 @@ dot_core_test_static() {
   _assert_contains "CI workflow: every Dot invocation enters the resolved wrapper" \
     "stack-dot-runtime control-plane-run-ci" "$workflow"
   # The cold bootstrap guards the README one-liner on a brand-new host. These
-  # checks pin the properties that make it a real fresh host (see the job's
-  # comment): a job that seeded the public library, stacked a frozen runtime,
-  # or resumed before the launcher check stayed green while every new host's
-  # first converge broke the Git launcher. Assertions are scoped to the job,
-  # so text in another job can neither satisfy nor mask them.
-  cold_job=$(awk '
-    /^  cold-bootstrap:$/ { inside = 1; print; next }
-    inside && /^  [A-Za-z0-9_-]+:$/ { exit }
-    inside { print }
-  ' "$root/.github/workflows/test.yml")
-  _assert_contains "CI workflow: cold bootstrap runs the published installer" \
+  # checks pin the properties that make it a real fresh host (see the
+  # script's header): a job that seeded the public library, stacked a frozen
+  # runtime, or resumed before the launcher check stayed green while every new
+  # host's first converge broke the Git launcher, and Termux, which ran no
+  # fresh bootstrap at all, could not run `dot init` on any phone. Job
+  # assertions are scoped to each job, so text in another job can neither
+  # satisfy nor mask them.
+  cold_script_path=$root/.local/lib/dotfiles/tests/cold-bootstrap
+  cold_script=$(<"$cold_script_path")
+  _workflow_job() {
+    awk -v job="  $1:" '
+      $0 == job { inside = 1; print; next }
+      inside && /^  [A-Za-z0-9_-]+:$/ { exit }
+      inside { print }
+    ' "$root/.github/workflows/test.yml"
+  }
+  cold_job=$(_workflow_job cold-bootstrap)
+  cold_termux_job=$(_workflow_job cold-bootstrap-termux)
+  # Every platform runs the one script; per-platform copies drift.
+  _assert_contains "CI workflow: cold bootstrap runs the shared script" \
+    'run: .local/lib/dotfiles/tests/cold-bootstrap' "$cold_job"
+  _assert_contains "CI workflow: cold bootstrap covers Ubuntu" \
+    '- name: Ubuntu' "$cold_job"
+  _assert_contains "CI workflow: cold bootstrap covers macOS" \
+    '- name: macOS' "$cold_job"
+  _assert_contains "CI workflow: cold Termux bootstrap runs the shared script" \
+    '        .local/lib/dotfiles/tests/cold-bootstrap' "$cold_termux_job"
+  # A phone has only bash, git and curl before the one-liner.
+  _assert_contains "CI workflow: cold Termux bootstrap starts from the base profile" \
+    '      profiles: base' "$cold_termux_job"
+  for cold_text in "$cold_job" "$cold_termux_job"; do
+    _assert_not_contains "CI workflow: cold bootstrap runs for every change" \
+      'github.event_name' "$cold_text"
+    _assert_not_contains "CI workflow: cold bootstrap stacks no frozen Dot runtime" \
+      'stack-dot-runtime' "$cold_text"
+  done
+  _assert_contains "cold bootstrap: runs the published installer" \
     'curl -fsSL https://raw.githubusercontent.com/cgraf78/dot/main/install.sh |' \
-    "$cold_job"
-  _assert_not_contains "CI workflow: cold bootstrap seeds no launcher test host" \
-    'DOT_TEST_HOST_HOME=' "$cold_job"
-  _assert_not_contains "CI workflow: cold bootstrap stacks no frozen Dot runtime" \
-    'stack-dot-runtime' "$cold_job"
-  _assert_not_contains "CI workflow: cold bootstrap runs for every change" \
-    'github.event_name' "$cold_job"
-  # Each step must appear in this order: bootstrap, fail on GitHub clone or
-  # launcher failures before any resume can hide them (Shdeps discards clone
-  # stderr, so `clone failed` is what a broken launcher leaves), resume once,
-  # update, prove
-  # the managed public command and library, run Git through the launcher,
-  # then diagnose.
-  # shellcheck disable=SC2016 # Match the literal workflow shell.
+    "$cold_script"
+  _assert_not_contains "cold bootstrap: seeds no launcher test host" \
+    'DOT_TEST_HOST_HOME=' "$cold_script"
+  _assert_not_contains "cold bootstrap: stacks no frozen Dot runtime" \
+    'stack-dot-runtime' "$cold_script"
+  # Each step must appear in this order: bootstrap, fail on GitHub clone,
+  # launcher or host-Git failures before any resume can hide them (Shdeps
+  # discards clone stderr, so `clone failed` is what a broken launcher
+  # leaves), resume once, update, prove the managed public command and
+  # library, run Git through the launcher, then diagnose.
+  # shellcheck disable=SC2016 # Match the literal script text.
   cold_order=(
-    '          curl -fsSL https://raw.githubusercontent.com/cgraf78/dot/main/install.sh |'
-    '            bash -s -- --init --yes --branch main "file://$origin" 2>&1 |'
-    "          if grep -E 'could not load launcher helper|clone failed' \"\$log\"; then"
-    '            dot init --branch main "file://$origin"'
-    '          dot update'
-    '          public_dot=$(command -v dot)'
-    '          test "$public_dot" = "$HOME/.local/bin/dot"'
-    '          test "$public_dot" -ef "$HOME/.local/share/cgraf78/dot/dot"'
-    '          test "$HOME/.local/lib/dot" -ef "$HOME/.local/share/cgraf78/dot/lib/dot/public"'
-    '          git --version'
-    '          dot doctor'
+    'curl -fsSL https://raw.githubusercontent.com/cgraf78/dot/main/install.sh |'
+    '  bash -s -- --init --yes --branch main "file://$origin" 2>&1 |'
+    "if grep -E 'could not load launcher helper|clone failed|host Git is unavailable' \"\$log\"; then"
+    '  dot init --branch main "file://$origin"'
+    'dot update'
+    'public_dot=$(command -v dot)'
+    'test "$public_dot" = "$HOME/.local/bin/dot"'
+    'test "$public_dot" -ef "$HOME/.local/share/cgraf78/dot/dot"'
+    'test "$HOME/.local/lib/dot" -ef "$HOME/.local/share/cgraf78/dot/lib/dot/public"'
+    'git --version'
+    'dot doctor'
   )
   cold_previous=0
   cold_ordered=1
   for cold_step in "${cold_order[@]}"; do
-    cold_line=$(grep -nxF -- "$cold_step" <<<"$cold_job" | head -1 | cut -d: -f1)
+    cold_line=$(grep -nxF -- "$cold_step" <<<"$cold_script" | head -1 | cut -d: -f1)
     if [[ -z $cold_line || $cold_line -le $cold_previous ]]; then
       cold_ordered=0
       break
@@ -133,9 +156,9 @@ dot_core_test_static() {
     cold_previous=$cold_line
   done
   if [[ $cold_ordered == 1 ]]; then
-    _pass "CI workflow: cold bootstrap checks the launcher before resuming"
+    _pass "cold bootstrap: checks the launcher before resuming"
   else
-    _fail "CI workflow: cold bootstrap checks the launcher before resuming"
+    _fail "cold bootstrap: checks the launcher before resuming"
   fi
   # The installed-profile job lives in a reusable workflow so the overlay
   # repositories can run it against their own pull request revisions.
