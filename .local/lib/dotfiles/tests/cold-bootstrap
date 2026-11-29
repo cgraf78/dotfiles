@@ -37,7 +37,10 @@ elif [[ $(uname -s) == Darwin ]]; then
 fi
 printf 'cold-bootstrap\tplatform=%s\texpected=%s\n' "$platform" "$EXPECTED"
 
-staging=$(mktemp -d "${TMPDIR:-/tmp}/dotfiles-cold-bootstrap.XXXXXXXX")
+# macOS sets TMPDIR with a trailing slash; the installer rightly refuses the
+# resulting empty path segment in HOME.
+tmp_root=${TMPDIR:-/tmp}
+staging=$(mktemp -d "${tmp_root%/}/dotfiles-cold-bootstrap.XXXXXXXX")
 origin=$staging/origin.git
 log=$staging/bootstrap.log
 git init --quiet --bare "$origin"
