@@ -44,6 +44,9 @@ staging=$(mktemp -d "${tmp_root%/}/dotfiles-cold-bootstrap.XXXXXXXX")
 origin=$staging/origin.git
 log=$staging/bootstrap.log
 git init --quiet --bare "$origin"
+# The Termux worker copies a shallow checkout into the sandbox, and a bare
+# repository refuses shallow pushes by default.
+git --git-dir="$origin" config receive.shallowUpdate true
 git push --quiet "$origin" "$EXPECTED:refs/heads/main"
 git --git-dir="$origin" symbolic-ref HEAD refs/heads/main
 export HOME=$staging/home
