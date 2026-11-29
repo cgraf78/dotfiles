@@ -65,6 +65,7 @@ transport=https
 - The default is the only record without `user` or `host`, and it must live in
   `policy.d/default.replace/`. Base ships `00-base.conf` (`transport=ssh`); an
   overlay that adds a later file there replaces it rather than conflicting.
+  When several active overlays ship a default, the last-sorting name wins.
 - Unknown keys, a missing `version=1`, or a `transport` other than `ssh` or
   `https` fail the hook without changing Git.
 
@@ -73,10 +74,15 @@ the overlay that owns them; this public tree holds only the base default.
 
 ## Flipping the default
 
-To make HTTPS the default and keep SSH for a few accounts, an overlay adds
-`policy.d/default.replace/50-<overlay>.conf` with `transport=https` and one
-`transport=ssh` record per account that should keep SSH, and drops records that
-only restated HTTPS. No hook change is needed.
+To make HTTPS the default, an overlay adds
+`policy.d/default.replace/50-<overlay>.conf` with `transport=https` and drops
+records that only restated HTTPS. No hook change is needed.
+
+To keep SSH for the accounts that develop, prefer a later-sorting default in
+an overlay that only those accounts' profile selects, such as
+`default.replace/60-<overlay>.conf` with `transport=ssh`: the profile then
+decides the transport, and no account needs its own record. For an account
+outside such a profile, add one `transport=ssh` record that names it.
 
 To retire the hook, remove the overlay records first and let one `dot update`
 strip the block everywhere; removing the hook first would leave blocks that
