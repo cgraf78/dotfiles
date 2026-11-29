@@ -152,33 +152,24 @@ jobs:
   cold-bootstrap:
     # The README one-liner on a brand-new host, for every change: the
     # published Dot installer, then `dot init` with nothing pre-seeded, so
-    # the first converge runs in the real client topology.
-    #
-    # Keep this job faithful to a real fresh host. Its value is exactly the
-    # state a test harness would be tempted to paper over:
-    # - Do not pre-create ~/.local/lib/dot, set DOT_TEST_HOST_HOME, stack a
-    #   frozen Dot runtime, or seed any other client state. An earlier
-    #   version of this job did all of that, and it hid a first-converge
-    #   failure where the dotfiles Git launcher could not load its helper
-    #   until Shdeps published ~/.local/lib/dot, so every Shdeps clone
-    #   failed on every new host while this job stayed green.
-    # - Do not move the first-run check below the resume, or add retries
-    #   ahead of it: a resumed init succeeds once the first run has
-    #   published the link, masking the defect again (verified: on the
-    #   broken launcher the first init fails with 16 `clone failed` items
-    #   and the resume completes cleanly).
-    # - Keep matching `clone failed`, not just the launcher's message:
-    #   Shdeps discards `git clone` stderr, so the console only ever shows
-    #   the summarized item.
-    # - Do not run it only on a schedule: a fresh-host regression should
-    #   fail the change that introduces it.
-    # - If GitHub rate limits or other transient service failures make it
-    #   flaky, fix that at the transport (authenticated API lookups as
-    #   below, bounded resumes of real stalls), never by seeding state,
-    #   skipping steps, or switching to a pre-installed runtime.
-    name: Cold Ubuntu default-profile bootstrap
-    runs-on: ubuntu-24.04
+    # the first converge runs in the real client topology. The steps and the
+    # reasons each must stay faithful to a real fresh host live in
+    # .local/lib/dotfiles/tests/cold-bootstrap, which every platform runs;
+    # read them before changing this job. Do not run it only on a schedule:
+    # a fresh-host regression should fail the change that introduces it.
+    name: Cold ${{ matrix.name }} default-profile bootstrap
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu
+            runner: ubuntu-24.04
+          # Homebrew publishes Git as a symlink, the same shape that kept
+          # `dot init` from running on Termux.
+          - name: macOS
+            runner: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         # Name checkout's throwaway initial branch so Git skips its hint.
@@ -194,7 +185,7 @@ jobs:
       - name: Install bootstrap prerequisites
         uses: cgraf78/actions/.github/actions/shell-ci-prereqs@7cc897229a80517e83f09acf989f2da5889961ad
         with:
-          matrix-name: Ubuntu
+          matrix-name: ${{ matrix.name }}
           profiles: base,jq,python,zsh,lua,openssh-netcat-lsof,procps,cron,fd,ripgrep,hostname
           setup: none
 
@@ -215,64 +206,29 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           # The commit under test; GITHUB_SHA is a merge commit on PRs.
           EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |-
-          set -euo pipefail
-          staging=$(mktemp -d /tmp/dotfiles-cold-bootstrap.XXXXXXXX)
-          origin=$staging/origin.git
-          log=$staging/bootstrap.log
-          git init --quiet --bare "$origin"
-          git push --quiet "$origin" "$EXPECTED:refs/heads/main"
-          git --git-dir="$origin" symbolic-ref HEAD refs/heads/main
-          export HOME=$staging/home
-          mkdir "$HOME"
-          unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME XDG_RUNTIME_DIR
-          unset GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_NOSYSTEM GIT_CONFIG_COUNT
-          export GIT_TERMINAL_PROMPT=0
-          export GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=5'
+        run: .local/lib/dotfiles/tests/cold-bootstrap
 
-          # What cgraf78.github.io/d runs, pointed at this commit: the latest
-          # published installer and release, with no Dot runtime, public
-          # library link, or other client state seeded beforehand.
-          init_status=0
-          curl -fsSL https://raw.githubusercontent.com/cgraf78/dot/main/install.sh |
-            bash -s -- --init --yes --branch main "file://$origin" 2>&1 |
-            tee "$log" || init_status=$?
-          # A first converge that breaks the client's own launchers (such as
-          # Git running before Shdeps publishes ~/.local/lib/dot) is
-          # deterministic, and the resume below would hide it. Shdeps
-          # discards clone stderr, so a broken Git launcher surfaces only as
-          # `clone failed` items. Anonymous clones of public repositories
-          # are not what #320 resumes for, so failing on them is right.
-          if grep -E 'could not load launcher helper|clone failed' "$log"; then
-            echo '::error::first converge failed GitHub clones or a launcher'
-            exit 1
-          fi
-          export PATH="$HOME/.local/bin:$PATH"
-          if ((init_status != 0)); then
-            # Registry-backed installs occasionally stall past their hook
-            # timeout (#320); resume the initialization transaction once.
-            echo 'Cold bootstrap failed; resuming initialization once' >&2
-            dot init --branch main "file://$origin"
-          fi
-          [[ $(dot init --status) == *'initialization: complete'* ]]
-          test "$(git --git-dir="$HOME/.dotfiles" rev-parse HEAD)" = "$EXPECTED"
-          test "$(git --git-dir="$HOME/.dotfiles" config --bool core.bare)" = false
-          test "$(git --git-dir="$HOME/.dotfiles" config core.worktree)" = "$HOME"
-          dot update
-          # Diagnose through the Dot this bootstrap installed: the command a
-          # freshly bootstrapped user runs next, now adopted by Shdeps with
-          # its public library published by the client's post hook.
-          hash -r
-          public_dot=$(command -v dot)
-          test "$public_dot" = "$HOME/.local/bin/dot"
-          test "$public_dot" -ef "$HOME/.local/share/cgraf78/dot/dot"
-          test "$HOME/.local/lib/dot" -ef "$HOME/.local/share/cgraf78/dot/lib/dot/public"
-          printf 'doctor-runtime\tdot=%s\tversion=%s\n' \
-            "$public_dot" "$(dot --version)"
-          test "$(command -v git)" = "$HOME/.local/bin/git"
-          git --version
-          public_tmux=$(command -v tmux)
-          test "$public_tmux" = "$HOME/.local/bin/tmux"
-          "$HOME/.local/bin/shdeps" check tmux
-          dot doctor
-          test "$(git --git-dir="$HOME/.dotfiles" rev-parse HEAD)" = "$EXPECTED"
+  cold-bootstrap-termux:
+    # The same fresh-host bootstrap inside the real Termux app sandbox. Its
+    # only profile is `base` (bash, git, curl), what a phone has before the
+    # one-liner; `dot update` installs everything else through pkg, as on a
+    # phone. See cold-bootstrap for why nothing else may be seeded.
+    name: Cold Termux
+    uses: cgraf78/actions/.github/workflows/termux-ci.yml@7cc897229a80517e83f09acf989f2da5889961ad
+    with:
+      command: |-
+        set -euo pipefail
+        EXPECTED='${{ github.event.pull_request.head.sha || github.sha }}'
+        export EXPECTED
+        # The worker passes the read-only workflow token only as GITHUB_TOKEN;
+        # Shdeps reads GH_TOKEN, and without it the shared emulator IP's
+        # 60/hour anonymous API quota would make this flaky. As on Ubuntu, it
+        # authenticates API lookups only; clones stay anonymous.
+        export GH_TOKEN=${GITHUB_TOKEN:?}
+        test "$(git rev-parse HEAD)" = "$EXPECTED"
+        .local/lib/dotfiles/tests/cold-bootstrap
+      host-command: |-
+        set -euo pipefail
+        export DOTFILES_CANDIDATE_SHA='${{ github.event.pull_request.head.sha || github.sha }}'
+        .local/lib/dotfiles/tests/checkout-ci-candidate
+      profiles: base
