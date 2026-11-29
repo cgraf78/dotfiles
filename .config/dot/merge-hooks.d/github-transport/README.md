@@ -42,7 +42,9 @@ gets only public repositories. To start a host directly on HTTPS, write its
 token to `~/.config/gh/github-pat`, add a local record such as
 `policy.d/host-<name>.conf` here, and run `dot update` twice: the first run
 installs the block, the second fetches private overlays through it. Delete the
-local record once an overlay carries one.
+local record once the overlays cover the host: a host record outranks every
+default, including a profile-scoped SSH default, so a forgotten bootstrap
+record keeps a development account on HTTPS.
 
 ## Policy records
 
@@ -83,6 +85,12 @@ an overlay that only those accounts' profile selects, such as
 `default.replace/60-<overlay>.conf` with `transport=ssh`: the profile then
 decides the transport, and no account needs its own record. For an account
 outside such a profile, add one `transport=ssh` record that names it.
+
+A profile-scoped default is still a default: any user or host record outranks
+it, so an HTTPS record that names a development account or its host moves
+that account to HTTPS. Moving an account into or out of such a profile also
+changes its transport in the same update, so an account entering it needs an
+SSH key registered with GitHub, and one leaving it needs a token.
 
 To retire the hook, remove the overlay records first and let one `dot update`
 strip the block everywhere; removing the hook first would leave blocks that
