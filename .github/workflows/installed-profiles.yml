@@ -120,14 +120,14 @@ jobs:
           persist-credentials: false
 
       - name: Install profile test prerequisites
-        uses: cgraf78/actions/.github/actions/shell-ci-prereqs@7cc897229a80517e83f09acf989f2da5889961ad
+        uses: cgraf78/actions/.github/actions/shell-ci-prereqs@e9c539904ca43843e65f36b8b8d729db21007cd5
         with:
           matrix-name: Ubuntu
           profiles: base,jq,python,zsh,lua,neovim,tmux-pinned,openssh-netcat-lsof,procps,cron,fd,ripgrep,shellcheck
           setup: none
 
       - name: Download pinned Neovim integration runtime
-        uses: cgraf78/actions/.github/actions/download-release-asset@7cc897229a80517e83f09acf989f2da5889961ad
+        uses: cgraf78/actions/.github/actions/download-release-asset@e9c539904ca43843e65f36b8b8d729db21007cd5
         with:
           repository: neovim/neovim
           tag: v0.12.2
@@ -149,7 +149,7 @@ jobs:
             "$install_root/bin/nvim" | sha256sum --check --strict
 
       - name: Download pinned yq integration runtime
-        uses: cgraf78/actions/.github/actions/download-release-asset@7cc897229a80517e83f09acf989f2da5889961ad
+        uses: cgraf78/actions/.github/actions/download-release-asset@e9c539904ca43843e65f36b8b8d729db21007cd5
         with:
           repository: mikefarah/yq
           tag: v4.53.6
