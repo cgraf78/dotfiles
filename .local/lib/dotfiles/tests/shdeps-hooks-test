@@ -190,6 +190,49 @@ EOF
     _eza_release_root _eza_release_root_owned
 fi
 
+echo "=== nerd-fonts hook ==="
+
+_nerd_test_home=$(_tmpdir)
+_nerd_calls_dir=$(_tmpdir)
+# shellcheck disable=SC2329  # The sourced hook calls the test doubles below.
+(
+  # shellcheck source=/dev/null
+  . "$REAL_HOME/.config/shdeps/hooks.d/nerd-fonts.sh"
+  _nerd_font_installed() { test "${DOT_TEST_NERD_INSTALLED:-no}" = yes; }
+  shdeps_reinstall() { return 1; }
+  shdeps_pkg_mgr() { printf '%s\n' "${DOT_TEST_NERD_MGR:-apt}"; }
+  shdeps_warn() { :; }
+  sudo() { printf 'native %s\n' "$*" >>"$_nerd_calls"; }
+  curl() { return 99; }
+  # No network route other than the public release download can succeed.
+  shdeps_curl() {
+    printf 'http %s\n' "$*" >>"$_nerd_calls"
+    case "$*" in
+      *https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.zip*)
+        printf 'fixture font\n' >"${!#}"
+        ;;
+      *) return 22 ;;
+    esac
+  }
+  unzip() { printf 'fixture font\n' >"${!#}/JetBrainsMono.ttf"; }
+  fc-cache() { :; }
+
+  _nerd_calls=$_nerd_calls_dir/installed
+  HOME=$_nerd_test_home DOT_TEST_NERD_INSTALLED=yes install
+  _nerd_calls=$_nerd_calls_dir/native
+  HOME=$_nerd_test_home DOT_TEST_NERD_MGR=pacman install
+  _nerd_calls=$_nerd_calls_dir/fallback
+  : >"$_nerd_calls"
+  HOME=$_nerd_test_home install
+)
+_assert_file_missing "nerd-fonts: installed font needs no network or package call" "$_nerd_calls_dir/installed"
+_assert_file_content "nerd-fonts: native package route does not use GitHub" \
+  "native pacman -S --noconfirm --needed ttf-jetbrains-mono-nerd" "$_nerd_calls_dir/native"
+_assert_file_exists "nerd-fonts: tokenless fallback installs from public release" \
+  "$_nerd_test_home/.local/share/fonts/JetBrainsMono/JetBrainsMono.ttf"
+_assert_not_contains "nerd-fonts: fallback never queries REST" \
+  "api.github.com" "$(cat "$_nerd_calls_dir/fallback")"
+
 echo "=== wezterm hook ==="
 
 _wezterm_hook="$REAL_HOME/.config/shdeps/hooks.d/wezterm.sh"
