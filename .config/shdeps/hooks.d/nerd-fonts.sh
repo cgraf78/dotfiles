@@ -87,14 +87,6 @@ version() {
 }
 
 install() {
-  # Fetch latest nerd-fonts version once for the GitHub fallback path
-  local nf_version=""
-  if command -v curl &>/dev/null; then
-    nf_version=$(shdeps_curl -fsSL --no-netrc -H "Authorization:" \
-      "https://api.github.com/repos/ryanoasis/nerd-fonts/releases/latest" 2>/dev/null |
-      grep -o '"tag_name":[[:space:]]*"[^"]*"' | cut -d'"' -f4) || true
-  fi
-
   local entry name brew_pkg pacman_pkg nerd_zip font_dir
   while IFS= read -r entry; do
     IFS='|' read -r name brew_pkg pacman_pkg nerd_zip font_dir <<<"$entry"
@@ -122,21 +114,17 @@ install() {
         ;;
     esac
 
-    # Fallback: download from nerd-fonts GitHub releases
+    # The asset name is stable, so GitHub can resolve the latest release
+    # as part of the download without a separate REST request.
     if [[ "$nerd_zip" == "-" ]]; then
       shdeps_warn "  warning: no install method for $name on $(shdeps_pkg_mgr)"
       continue
     fi
-    if [[ -z "$nf_version" ]]; then
-      shdeps_warn "  warning: couldn't determine nerd-fonts version — skipping $name"
-      continue
-    fi
-
     local url tmp
-    url="https://github.com/ryanoasis/nerd-fonts/releases/download/$nf_version/$nerd_zip.zip"
+    url="https://github.com/ryanoasis/nerd-fonts/releases/latest/download/$nerd_zip.zip"
     tmp=$(mktemp -d) || continue
     local dest="$HOME/.local/share/fonts/$font_dir"
-    if shdeps_curl -fsSL "$url" -o "$tmp/font.zip" 2>/dev/null; then
+    if shdeps_curl -fsSL --no-netrc -H 'Authorization:' "$url" -o "$tmp/font.zip" 2>/dev/null; then
       mkdir -p "$dest"
       unzip -qo "$tmp/font.zip" '*.ttf' -d "$dest" 2>/dev/null || true
       if command -v fc-cache &>/dev/null; then fc-cache -f "$dest" 2>/dev/null || true; fi
