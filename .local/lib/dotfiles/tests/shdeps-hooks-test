@@ -18,7 +18,7 @@ if ! _base_hook_paths=$(_test_base_git "$REAL_HOME" ls-files -- \
   _test_summary
 fi
 _base_hook_names=$(sed -e 's#^\.config/shdeps/hooks.d/##' -e 's#\.sh$##' <<<"$_base_hook_paths")
-_expected_base_hooks=(cgraf78/dot eza nerd-fonts rcaloras/bash-preexec
+_expected_base_hooks=(cgraf78/dot eza herdr nerd-fonts rcaloras/bash-preexec
   tmux tmux-plugins/tmux-resurrect wezterm xclip)
 for _base_hook in "${_expected_base_hooks[@]}"; do
   if grep -Fxq "$_base_hook" <<<"$_base_hook_names"; then
