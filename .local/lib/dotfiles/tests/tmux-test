@@ -321,6 +321,22 @@ if [[ $native_restore_line -lt $tpm_load_line &&
 else
   _fail 'tmux: native persistence ownership is disabled before provider activation'
 fi
+persistence_gate_line=$(awk 'index($0, "%if \"") == 1 &&
+  index($0, "#{socket_path}") { print NR; exit }' "$tmux_base")
+persistence_end_line=$(awk -v start="${persistence_gate_line:-0}" \
+  'NR > start && /^%(else|elif|endif)/ { print NR; exit }' "$tmux_base")
+# Every persistence statement must sit between the gate and its own end.
+persistence_outside=$(awk -v start="${persistence_gate_line:-0}" \
+  -v end="${persistence_end_line:-0}" \
+  '(/@plugin |@resurrect-|@continuum-|@tmux-tools-|TMUX_PLUGIN_MANAGER_PATH|tmux-plugins\/tpm\/tpm|tmux-continuum-default-server|tmux\/resurrect/) &&
+    !/^[[:space:]]*#/ && (NR <= start || NR >= end) { print NR }' "$tmux_base")
+if [[ -n $persistence_gate_line && -n $persistence_end_line &&
+  $(sed -n "${persistence_end_line}p" "$tmux_base") == %endif &&
+  -z $persistence_outside ]]; then
+  _pass 'tmux: only the default-socket gate loads persistence'
+else
+  _fail "tmux: only the default-socket gate loads persistence (outside: ${persistence_outside//$'\n'/ })"
+fi
 for policy in \
   "set -g @continuum-restore 'off'" \
   "set -g @continuum-save-interval '0'" \
@@ -690,6 +706,44 @@ if $tmux_usable; then
       "$(tmux_vector_wants)" "${guard_verdicts%$'\n'}"
     _assert_eq "tmux: tmux.conf's guard loads everything on this tmux" 0 \
       "$(tmux_cmd display-message -p "$guard")"
+    # Persistence loads only on the provider's default socket. This tmux
+    # evaluates the gate for a default-shaped path, a named server, and the
+    # fixture's own isolated socket.
+    persistence_gate=$(sed -n 's/^%if "\(.*#{socket_path}.*\)"$/\1/p' "$tmux_base")
+    persistence_uid=$(id -u)
+    _assert_eq 'tmux: persistence loads on the default socket' 1 \
+      "$(tmux_cmd display-message -p \
+        "${persistence_gate//'#{socket_path}'//tmp/tmux-$persistence_uid/default}")"
+    _assert_eq 'tmux: persistence skips a named server' 0 \
+      "$(tmux_cmd display-message -p \
+        "${persistence_gate//'#{socket_path}'//tmp/tmux-$persistence_uid/scratch}")"
+    _assert_eq 'tmux: persistence skips an isolated socket' 0 \
+      "$(tmux_cmd display-message -p "$persistence_gate")"
+    # tmux discards a false %if branch unparsed, so the -S fixture never sees
+    # the persistence block. A private server named the way tmux names the
+    # default one (TMUX_TMPDIR/tmux-UID/default) parses and loads it.
+    # Keep the name short: tmux resolves this directory (macOS adds
+    # /private) and socket paths are limited to about 104 bytes.
+    default_tmpdir=${socket%/*}/d
+    mkdir -p "$default_tmpdir"
+    default_cmd() {
+      "${TMUX_FIXTURE_ENV[@]}" TMUX_TMPDIR="$default_tmpdir" tmux -L default "$@"
+    }
+    if default_cmd -f /dev/null new-session -d -s dot-tmux-default \
+      'sleep 60' >/dev/null 2>&1; then
+      output=$(default_cmd source-file -n "$tmux_config" 2>&1)
+      status=$?
+      _assert_exit 'tmux: the persistence block parses on a default-named socket' \
+        0 "$status"
+      _assert_eq 'tmux: persistence syntax validation is quiet' '' "$output"
+      default_cmd source-file "$tmux_config" >/dev/null 2>&1 || true
+      _assert_contains 'tmux: a default-named server loads persistence' \
+        '/.local/share/tmux/resurrect/' \
+        "$(default_cmd show-options -gqv @resurrect-dir)"
+      default_cmd kill-server >/dev/null 2>&1 || true
+    else
+      _fail 'tmux: a default-named private server starts'
+    fi
     tmux_cmd bind-key -T prefix S run-shell tmux-save-session
     tmux_cmd bind-key -T prefix R run-shell tmux-restore-session
     tmux_cmd bind-key -T prefix N display-message stale-task-menu
@@ -698,6 +752,8 @@ if $tmux_usable; then
     tmux_cmd set-environment -g BROWSER /vscode-server/bin/helpers/browser.sh
     tmux_cmd set-environment -g VSCODE_IPC_HOOK_CLI /run/vscode-ipc.sock
     load_output=$(tmux_cmd source-file "$tmux_config" 2>&1) || true
+    _assert_eq 'tmux: an isolated server skips persistence' '' \
+      "$(tmux_cmd show-options -gqv @resurrect-dir)"
     # Every option the config sets is one this tmux knows, or is set with -q:
     # tmux shows an unknown one as "invalid option" on every attach.
     _assert_eq 'tmux: the config sets no option this tmux lacks' '' \

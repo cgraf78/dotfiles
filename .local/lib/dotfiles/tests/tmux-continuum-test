@@ -47,7 +47,7 @@ _assert_eq "provider boundary: shdeps health-checks the surviving coordinator" \
 
 _assert_contains "provider boundary: dotfiles chooses the save interval" \
   "set -g @tmux-tools-continuum-save-interval '5'" "$tmux_content"
-_assert_contains "provider boundary: isolated servers begin without restore ownership" \
+_assert_contains "provider boundary: servers begin without restore ownership" \
   "set -g @tmux-tools-resurrect-auto-restore 'off'" "$tmux_content"
 _assert_contains "provider boundary: dotfiles activates the provider command" \
   "run-shell '~/.local/bin/tmux-continuum-default-server'" "$tmux_content"

@@ -51,7 +51,8 @@ other end.
 - Scripts and agents drive other panes with `tmux-tools`' `tmux-pane`: it
   types into, reads, and waits on one exact `%N` pane (`man tmux-pane`).
 - Automatic session persistence uses TPM, `tmux-resurrect`, and
-  `tmux-continuum`, installed as shdeps-managed repository checkouts.
+  `tmux-continuum`, installed as shdeps-managed repository checkouts and
+  loaded only by the default server.
 - Alt-Shift-[ and Alt-Shift-] mirror WezTerm tab reordering for tmux windows:
   the bindings forward into nested terminal apps, swap tmux windows only when
   the current window is not already at the edge, and route one-window
@@ -572,10 +573,16 @@ from `tmux-tools`. Dotfiles supplies only the policy options: the provider
 enables the native save script and resurrect restore for the normal default
 server, and publishes a generic restore signal that DS can consume without the
 provider depending on DS. That keeps ownership stable even when an isolated
-socket was already running. Additional servers started with `tmux -L` or
-`tmux -S` do not auto-save or auto-restore, and this host-specific snapshot
-directory is not socket-scoped. Use additional servers only for isolated
-temporary work.
+socket was already running. Only a server whose socket is named `default` in
+a `tmux-UID` directory, which is how tmux names the default server, loads the
+persistence block. Additional servers started with `tmux -L` or `tmux -S`
+skip it: they load neither TPM nor its plugins, so they have no resurrect save
+or restore keys and never auto-save or auto-restore. This host-specific
+snapshot directory is not socket-scoped, and skipping the plugins also keeps
+the several seconds TPM and the plugins spend starting shells and tmux
+clients out of every isolated server's start. An isolated server started
+before this rule keeps its plugin keys until it restarts, even after a config
+reload. Use additional servers only for isolated temporary work.
 
 ## Clipboard fidelity and delivery
 
