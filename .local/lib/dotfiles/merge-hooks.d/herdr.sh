@@ -34,20 +34,29 @@ _herdr_render() {
   _herdr_render_keys "$profile" "$executable"
 }
 
-_herdr_default_theme() {
-  local settings_dir="$HOME/.config/dot/merge-hooks.d/herdr" name source
-  if [[ ! -r $settings_dir/theme ]] || ! IFS= read -r name <"$settings_dir/theme" ||
-    [[ ! $name =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
-    return 1
+# Settings rewrites name in place. Carry only that native scalar from our
+# own simple table, never a host's local theme or the old RGB overlay.
+# Terminal uses the outer terminal's palette without tinting other choices.
+_herdr_render_theme() {
+  local config=$1 probe=$2 marker='# dot-managed:herdr-theme-v1' default='"terminal"' name=''
+  if [[ -f $config && ! -L $config ]]; then
+    name=$(awk -v marker="$marker" '
+      $0 == marker {
+        if ((getline) > 0 && $0 == "[theme]" && (getline) > 0 &&
+            /^name = "[a-z0-9][a-z0-9-]*"$/) {
+          name = $3
+        }
+      }
+      END { if (name != "") print name }
+    ' "$config") || return
   fi
-  source="$settings_dir/themes/$name"
-  if [[ -f $source.toml && -s $source.toml && ! -e $source.jq ]]; then
-    cat -- "$source.toml"
-  elif [[ -f $source.jq && -s $source.jq && ! -e $source.toml ]]; then
-    jq -er -f "$source.jq" "$HOME/.config/terminal/settings.json" 2>/dev/null
-  else
-    return 1
+  if [[ -n $name && $name != "$default" ]]; then
+    # An older or newer Herdr can have a different set of built-ins.
+    # Validate against the installed binary instead of maintaining a list.
+    printf '[theme]\nname = %s\n' "$name" >"$probe" || return
+    _herdr_check_config "$probe" || name=''
   fi
+  printf '\n%s\n[theme]\nname = %s\nauto_switch = false\n' "$marker" "${name:-$default}"
 }
 
 _herdr_check_config() {
@@ -127,7 +136,7 @@ _herdr_add_default() {
 merge() (
   _herdr_target || return 0
 
-  local config generation profile temporary status local_config base use_default=1
+  local config generation profile temporary status local_config base theme use_default=1
   dot_xdg_path config herdr/config.toml || return
   config=$REPLY
   if [[ -e $config || -L $config ]] && ! _herdr_config_owned "$config"; then
@@ -177,11 +186,14 @@ merge() (
     printf 'theme = {}\n%s\n' "$base" >"$temporary" || return
     _herdr_check_config "$temporary" || use_default=0
   fi
-  printf '%s\n' "$base" >"$temporary" || return
-  if ((use_default)) && ! { printf '\n' && _herdr_default_theme; } >>"$temporary"; then
-    dot_hook_warn '  Herdr could not render the selected theme; check the theme and shared terminal settings'
-    return 1
+  if ((use_default)); then
+    if ! theme=$(_herdr_render_theme "$config" "$temporary"); then
+      dot_hook_warn '  Herdr could not preserve the selected theme'
+      return 1
+    fi
+    base+=$'\n'"$theme"
   fi
+  printf '%s\n' "$base" >"$temporary" || return
   if ! _herdr_check_config "$temporary"; then
     dot_hook_warn '  Herdr rejected the candidate configuration; check theme and local.toml syntax'
     return 1

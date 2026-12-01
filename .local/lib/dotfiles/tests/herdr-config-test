@@ -15,14 +15,11 @@ bin=$fixture/"bin with space 'quotes\" and \\ slash"
 xdg=$home/xdg
 config=$xdg/herdr/config.toml
 appearance=$home/.config/terminal/settings.json
-theme_dir=$home/.config/dot/merge-hooks.d/herdr
 hook=$source_home/.local/lib/dotfiles/merge-hooks.d/herdr.sh
 pin=$source_home/.config/shdeps/hooks.d/herdr-build.lock
 asset=$fixture/herdr.toml
 mkdir -p "$conf/hooks.d" "$bin" "$xdg" "${appearance%/*}"
 cp "$source_home/.config/terminal/settings.json" "$appearance"
-mkdir -p "${theme_dir%/*}"
-cp -R "$source_home/.config/dot/merge-hooks.d/herdr" "$theme_dir"
 _test_load_dot_merge_api || exit 1
 
 cat >"$bin/herdr" <<'EOF'
@@ -30,7 +27,7 @@ cat >"$bin/herdr" <<'EOF'
 case "$*" in
   --version) printf 'herdr %s\n' "$TEST_HERDR_VERSION" ;;
   'config check')
-    if grep -Fq '[invalid' "$HERDR_CONFIG_PATH"; then
+    if grep -Eq '^\[invalid|^name = "retired-theme"$' "$HERDR_CONFIG_PATH"; then
       printf 'parser diagnostic containing a private fixture value\n' >&2
       exit 1
     fi
@@ -134,8 +131,8 @@ _assert_exit 'a supported account publishes a validated config without enrollmen
 )"
 _assert_file_exists 'activation publishes in the application XDG config directory' "$config"
 _assert_contains 'activation uses Termnav provider settings' 'split_vertical = "prefix+%"' "$(cat "$config")"
-_assert_contains 'activation adds the Night Owl panel colors' 'panel_bg = "#0b2942"' "$(cat "$config")"
-_assert_contains 'activation sets the accent from the shared terminal palette' 'accent = "#82aaff"' "$(cat "$config")"
+_assert_contains 'activation follows the outer terminal Night Owl palette' 'name = "terminal"' "$(cat "$config")"
+_assert_not_contains 'activation leaves native theme previews unmasked' '[theme.custom]' "$(cat "$config")"
 _assert_contains 'activation uses distinct status symbols' 'status_indicators = "symbols"' "$(cat "$config")"
 _assert_contains 'activation uses in-client agent notification delivery' 'delivery = "herdr"' "$(cat "$config")"
 if command -v python3 >/dev/null 2>&1; then
@@ -175,11 +172,12 @@ mv "$fixture/hidden.toml" "$asset"
 jq '.colors.ansi[4] = "#123456"' "$appearance" >"$fixture/appearance.json"
 mv "$fixture/appearance.json" "$appearance"
 printf '[ui]\ncopy_on_select = false\n' >"${config%/*}/local.toml"
-_assert_exit 'a shared palette change can be applied with unrelated local settings' 0 "$(
+_assert_exit 'the terminal palette is independent of Herdr config generation' 0 "$(
   _merge "$ver" >/dev/null
   echo $?
 )"
-_assert_contains 'the changed palette is rendered on the next update' 'accent = "#123456"' "$(cat "$config")"
+_assert_contains 'unrelated settings retain the terminal theme' 'name = "terminal"' "$(cat "$config")"
+_assert_not_contains 'the changed palette is not baked over other themes' 'accent = "#123456"' "$(cat "$config")"
 _assert_contains 'unrelated local settings are retained' 'copy_on_select = false' "$(cat "$config")"
 _assert_contains 'an unrelated UI setting keeps the default status symbols' 'status_indicators = "symbols"' "$(cat "$config")"
 _assert_contains 'an unrelated UI setting keeps the default toast delivery' 'delivery = "herdr"' "$(cat "$config")"
@@ -212,40 +210,56 @@ _assert_contains 'legacy toast switch is retained' 'enabled = false' "$(cat "$co
 _assert_not_contains 'managed delivery does not shadow a legacy toast preference' 'delivery = "herdr"' "$(cat "$config")"
 printf '[ui]\ncopy_on_select = false\n' >"${config%/*}/local.toml"
 
-mv "$appearance" "$fixture/appearance.backup"
-printf '{"colors":{"foreground":"invalid"}}\n' >"$appearance"
-cp "$config" "$fixture/valid-theme.toml"
-_assert_exit 'an invalid shared palette fails without publishing' 1 "$(
-  _merge "$ver" >/dev/null 2>&1
-  echo $?
-)"
-_assert_eq 'palette generation failure preserves the previous configuration' \
-  "$(cat "$fixture/valid-theme.toml")" "$(cat "$config")"
-mv "$fixture/appearance.backup" "$appearance"
-
-printf 'alternate\n' >"$theme_dir/theme"
-printf '[theme]\nname = "dracula"\n\n[theme.custom]\naccent = "#123abc"\n' >"$theme_dir/themes/alternate.toml"
-_assert_exit 'a selected custom TOML theme applies without editing the hook' 0 "$(
+# Model stock Settings' edit to [theme] in config.toml, not local.toml.
+sed 's/^name = "[a-z0-9-]*"$/name = "dracula"/' "$config" >"$fixture/picker.toml"
+mv "$fixture/picker.toml" "$config"
+_assert_contains 'the picker edits the managed config' 'name = "dracula"' "$(cat "$config")"
+_assert_exit 'rerender after a native theme selection succeeds' 0 "$(
   _merge "$ver" >/dev/null
   echo $?
 )"
-_assert_contains 'the alternate theme config is installed' 'accent = "#123abc"' "$(cat "$config")"
-_assert_not_contains 'the alternate theme replaces the default theme' 'panel_bg = "#0b2942"' "$(cat "$config")"
-cp "$config" "$fixture/valid-theme.toml"
-printf '[invalid\n' >"$theme_dir/themes/alternate.toml"
-_assert_exit 'an invalid theme fails even with unrelated host-local settings' 1 "$(
-  _merge "$ver" >/dev/null 2>&1
+_assert_contains 'dot update keeps the theme chosen in native Settings' 'name = "dracula"' "$(cat "$config")"
+_assert_not_contains 'a native choice has no forced color overrides' '[theme.custom]' "$(cat "$config")"
+sed 's/^name = "dracula"$/name = "terminal"/' "$config" >"$fixture/picker.toml"
+printf '\n[unrelated]\nfrom_generated_config = true\n' >>"$fixture/picker.toml"
+mv "$fixture/picker.toml" "$config"
+_assert_exit 'returning to Terminal in the picker survives another update' 0 "$(
+  _merge "$ver" >/dev/null
   echo $?
 )"
-_assert_eq 'native theme validation preserves the previous config' \
-  "$(cat "$fixture/valid-theme.toml")" "$(cat "$config")"
-printf 'missing-theme\n' >"$theme_dir/theme"
-_assert_exit 'an unknown theme selection does not publish' 1 "$(
-  _merge "$ver" >/dev/null 2>&1
+_assert_contains 'Terminal restores the outer palette' 'name = "terminal"' "$(cat "$config")"
+_assert_not_contains 'the theme preference does not import unrelated generated edits' 'from_generated_config' "$(cat "$config")"
+
+sed 's/^name = "terminal"$/name = "retired-theme"/' "$config" >"$fixture/picker.toml"
+mv "$fixture/picker.toml" "$config"
+_assert_exit 'a theme unavailable in the installed Herdr does not block an update' 0 "$(
+  _merge "$ver" >/dev/null
   echo $?
 )"
-_assert_eq 'a missing theme preserves the previous config' "$(cat "$fixture/valid-theme.toml")" "$(cat "$config")"
-printf 'night-owl\n' >"$theme_dir/theme"
+_assert_contains 'a retired built-in choice recovers with Terminal' 'name = "terminal"' "$(cat "$config")"
+
+printf '[theme]\nname = "nord"\n' >"${config%/*}/local.toml"
+_assert_exit 'local theme configuration can replace a native picker choice' 0 "$(
+  _merge "$ver" >/dev/null
+  echo $?
+)"
+_assert_contains 'a host-local theme remains authoritative' 'name = "nord"' "$(cat "$config")"
+_assert_not_contains 'host-local themes receive no appended picker block' 'name = "terminal"' "$(cat "$config")"
+printf '[ui]\ncopy_on_select = false\n' >"${config%/*}/local.toml"
+
+# The previous release owned the palette in the generated file. It may
+# have received a test pick, but no actual palette change was visible.
+{
+  head -n 1 "$config"
+  printf 'onboarding = false\n\n[theme]\nname = "catppuccin"\nauto_switch = false\n\n[theme.custom]\npanel_bg = "#0b2942"\n'
+} >"$fixture/old-theme.toml"
+mv "$fixture/old-theme.toml" "$config"
+_assert_exit 'update replaces the old generated RGB overlay' 0 "$(
+  _merge "$ver" >/dev/null
+  echo $?
+)"
+_assert_contains 'legacy managed config falls back to Terminal' 'name = "terminal"' "$(cat "$config")"
+_assert_not_contains 'legacy managed config no longer masks the picker' '[theme.custom]' "$(cat "$config")"
 
 cp "$config" "$fixture/previous.toml"
 printf '[invalid\n' >"${config%/*}/local.toml"

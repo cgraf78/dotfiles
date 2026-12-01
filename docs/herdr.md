@@ -125,20 +125,27 @@ can resize the shared terminal. Neovim or other apps may reflow when
 control changes hands. Use another tab if both views need independent
 sizes while you work.
 
-The managed Herdr profile uses distinct agent status symbols, shows agent
-notifications inside Herdr, and uses Night Owl. The palette draws its common
-colors from the same [terminal settings](../.config/terminal/README.md) as
-WezTerm. Set `status_indicators` under `[ui]` or `delivery` under `[ui.toast]`
-in `local.toml` to override either preference independently. Existing
+The managed Herdr profile uses distinct agent status symbols and shows agent
+notifications inside Herdr. Set `status_indicators` under `[ui]` or
+`delivery` under `[ui.toast]` in `local.toml` to override either
+preference independently. Existing
 `[ui.toast]` `enabled` settings are also respected. Other UI settings do not
 suppress these defaults.
 
-To override the theme on one host, put Herdr's native `[theme]` or
-`[theme.custom]` settings in `local.toml`. A local theme replaces the managed
-palette. Run `dot update` before reloading the intended session. This only
-changes Herdr's interface, not WezTerm's palette or Neovim's colors.
-See [adding a managed theme](../.config/dot/merge-hooks.d/herdr/README.md#adding-a-theme)
-to change the default for all managed configurations.
+Herdr defaults to **Terminal** in its Theme settings. This follows the
+outer terminal's ANSI palette, foreground, and background, so it picks up
+Night Owl in the managed WezTerm setup. In other clients it follows their own
+palettes. Stock Herdr's picker only lists built-in themes, so use **Terminal**
+to return to Night Owl. Preview another theme in Settings and press Enter
+to keep it. Subsequent `dot update` runs preserve that choice.
+If a Herdr version no longer recognizes the chosen theme, it falls back to
+**Terminal**.
+
+To pin a theme or add exact Herdr-only color overrides on one host, put its
+native `[theme]` or `[theme.custom]` settings in `local.toml`. That file takes
+precedence over Settings on the next `dot update`. Herdr applies shared
+custom color tokens over every built-in. Omit those overrides if you want
+unmodified previews. See [Herdr theme configuration](https://herdr.dev/tui/docs/configuration/#theme).
 
 Detach with `Ctrl+B` then `d` in the managed profile, or `Ctrl+B` then `q` in
 stock Herdr. Detaching leaves agents and shells running. `herdr --session
