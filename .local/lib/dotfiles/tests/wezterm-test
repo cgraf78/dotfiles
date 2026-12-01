@@ -884,6 +884,8 @@ LUA
     end
 
     local config_table = dofile('$nvim_key_home/.wezterm.lua')
+    print('negotiated-kitty=' .. tostring(config_table.enable_kitty_keyboard == true))
+    print('forced-csi-u=' .. tostring(config_table.enable_csi_u_key_encoding == true))
     print(tostring(has_passthrough(config_table.keys, '.', 'CTRL', '.', 'CTRL')))
     print(tostring(has_passthrough(config_table.keys, '/', 'CTRL', '/', 'CTRL')))
     print(tostring(has_passthrough(config_table.keys, 'F2', 'NONE', 'F2', nil)))
@@ -962,6 +964,7 @@ LUA
   ")
   expected=$(
     printf '%s\n' \
+      'negotiated-kitty=true' 'forced-csi-u=false' \
       true true true true true true true false \
       true true true true true true true true true true true true true true \
       'SendKey:c:CTRL' \
