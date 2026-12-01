@@ -362,6 +362,9 @@ TOOL_COMMANDS
   # Root-gated hooks change system state, so the privilege check must precede
   # even the tool probe; ordinary user updates never touch them.
   root_gated_hooks=sshd
+  # An opted-in account must diagnose a missing tool instead of silently
+  # skipping it. The focused Herdr suite owns this separate enrollment gate.
+  enrolled_hooks=herdr
   merge_hook_inventory_home=$(_tmpdir)
   mkdir -p "$merge_hook_inventory_home/.local/lib/dotfiles/merge-hooks.d/lib"
   printf '# tracked base hook\n' \
@@ -414,19 +417,19 @@ TOOL_COMMANDS
 
   classified_hooks=$(_dot_test_merge_hook_names "$REAL_HOME")
   _assert_eq "merge hook gates: every base hook is classified" \
-    "$(printf '%s\n%s\n' "$tool_gated_hooks" "$root_gated_hooks" | LC_ALL=C sort)" \
+    "$(printf '%s\n%s\n%s\n' "$tool_gated_hooks" "$root_gated_hooks" "$enrolled_hooks" | LC_ALL=C sort)" \
     "$classified_hooks"
-  # Overlay hooks probe their own tools, so the presence table names exactly
-  # the base hooks: an overlay identity added back here would make the public
-  # base layer track that overlay's applications again. `declare -f` prints
+  # Overlay and enrollment-gated hooks probe their own tools. An overlay
+  # identity added back here would make base track that overlay's apps again.
+  # `declare -f` prints
   # each case label on its own line; any label but the `*` default is taken
   # verbatim, so an alternation or quoted label cannot slip past the match.
   tool_table_names=$(
     declare -f _dot_tool_present |
       sed -n 's/^[[:space:]]*\([^[:space:]*][^[:space:]]*\))$/\1/p' | LC_ALL=C sort
   )
-  _assert_eq "merge hook gates: the presence table names only base hooks" \
-    "$classified_hooks" "$tool_table_names"
+  _assert_eq "merge hook gates: the presence table names only tool and root gated hooks" \
+    "$(printf '%s\n%s\n' "$tool_gated_hooks" "$root_gated_hooks" | LC_ALL=C sort)" "$tool_table_names"
 
   while IFS= read -r hook_name; do
     hook_path="$REAL_HOME/.local/lib/dotfiles/merge-hooks.d/$hook_name.sh"
@@ -2351,7 +2354,7 @@ EOF
   echo "=== base merge hook ownership boundary ==="
 
   expected_base_hooks=$(printf '%s\n' \
-    agent-rules cron gh-token github-transport grok-rc ignore iterm2 karabiner ssh sshd terminal tmux wezterm | LC_ALL=C sort)
+    agent-rules cron gh-token github-transport grok-rc herdr ignore iterm2 karabiner ssh sshd terminal tmux wezterm | LC_ALL=C sort)
   actual_hooks=$(_dot_test_merge_hook_names "$REAL_HOME")
   _assert_eq "merge hooks: only base-owned hooks are present" \
     "$expected_base_hooks" "$actual_hooks"

@@ -1,0 +1,292 @@
+#!/usr/bin/env bash
+# Herdr remains a per-account opt-in and only replaces its own config.
+# Each hook invocation intentionally gets its own fixture PATH and HOME.
+# shellcheck disable=SC2030,SC2031
+set -o pipefail
+# shellcheck source=helpers.sh disable=SC1091
+. "${BASH_SOURCE[0]%/*}/helpers.sh"
+[[ $EUID != 0 ]] || _test_skip_suite 'Herdr activation is only supported for non-root accounts'
+
+source_home=${DOT_TEST_SOURCE_HOME:-$HOME}
+fixture=$(_tmpdir)
+home=$fixture/home
+conf=$home/.config/shdeps
+bin=$fixture/"bin with space 'quotes\" and \\ slash"
+xdg=$home/xdg
+config=$xdg/herdr/config.toml
+hook=$source_home/.local/lib/dotfiles/merge-hooks.d/herdr.sh
+pin=$source_home/.config/shdeps/hooks.d/herdr-build.lock
+asset=$fixture/herdr.toml
+mkdir -p "$conf/hooks.d" "$bin" "$xdg"
+_test_load_dot_merge_api || exit 1
+
+cat >"$bin/herdr" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  --version) printf 'herdr %s\n' "$TEST_HERDR_VERSION" ;;
+  'config check')
+    if grep -Fq '[invalid' "$HERDR_CONFIG_PATH"; then
+      printf 'parser diagnostic containing a private fixture value\n' >&2
+      exit 1
+    fi
+    [[ -s $HERDR_CONFIG_PATH ]]
+    ;;
+  *) exit 99 ;;
+esac
+EOF
+cat >"$bin/termnav" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  'asset-path examples/herdr.toml') [[ -r $TEST_HERDR_ASSET ]] && printf '%s\n' "$TEST_HERDR_ASSET" ;;
+  'navigate --herdr-key pane-select right') printf 'executed the installed Termnav\n' ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$bin/herdr" "$bin/termnav"
+cat >"$asset" <<'EOF'
+[keys]
+split_vertical = "prefix+%"
+split_horizontal = 'prefix+"'
+
+[[keys.command]]
+key = "ctrl+l"
+type = "shell"
+command = "termnav navigate --herdr-key pane-select right"
+EOF
+
+_merge() (
+  export HOME=$home XDG_CONFIG_HOME=$xdg PATH="$bin:$DOT_TEST_SYSTEM_PATH"
+  # Override the fixture's platform marker, not its native tools. The suite
+  # exercises desktop activation even when executing under Termux.
+  export PREFIX=${TEST_FIXTURE_PREFIX:-}
+  export TEST_HERDR_ASSET=$asset TEST_HERDR_VERSION=$1
+  # shellcheck source=/dev/null
+  . "$hook" || return
+  merge
+)
+
+_assert_exit 'no enrollment is an unconditional no-op' 0 "$(
+  _merge 0.0.0 >"$fixture/no-op" 2>&1
+  echo $?
+)"
+_assert_file_missing 'no enrollment never creates config' "$config"
+_assert_eq 'no enrollment does not diagnose missing dependencies' '' "$(cat "$fixture/no-op")"
+
+if [[ ! -f $pin ]]; then
+  _fail 'the supported Herdr version is owned by the build lock'
+  _test_summary
+fi
+cp "$pin" "$conf/hooks.d/herdr-build.lock"
+IFS= read -r ver <"$pin"
+ver=${ver#v}
+cp "$source_home/.config/shdeps/herdr.opt-in" "$conf/herdr.opt-in"
+ln -s herdr.opt-in "$conf/99-herdr.local.conf"
+
+android=$(TEST_FIXTURE_PREFIX=/data/data/com.termux/files/usr _merge "$ver" 2>&1)
+_assert_exit 'an enrolled Android account is skipped' 0 "$?"
+_assert_eq 'Android skip is silent' '' "$android"
+_assert_file_missing 'Android activation does not write a config' "$config"
+
+wrong=$(_merge 0.0.0 2>&1)
+_assert_exit 'incompatible executable fails activation' 1 "$?"
+_assert_contains 'incompatible executable identifies expected version' "herdr $ver" "$wrong"
+_assert_file_missing 'incompatible executable cannot publish a template' "$config"
+
+mv "$bin/herdr" "$fixture/herdr.bin"
+missing=$(_merge "$ver" 2>&1)
+_assert_exit 'missing Herdr fails activation' 1 "$?"
+_assert_contains 'missing Herdr has a diagnostic' 'Herdr executable is missing' "$missing"
+mv "$fixture/herdr.bin" "$bin/herdr"
+
+mv "$asset" "$fixture/hidden.toml"
+missing=$(_merge "$ver" 2>&1)
+_assert_exit 'missing Termnav asset fails activation' 1 "$?"
+_assert_contains 'missing Termnav asset names the prerequisite' 'Termnav Herdr profile' "$missing"
+_assert_file_missing 'missing Termnav asset cannot publish a partial config' "$config"
+mv "$fixture/hidden.toml" "$asset"
+
+_assert_exit 'enrollment publishes a validated config' 0 "$(
+  _merge "$ver" >/dev/null
+  echo $?
+)"
+_assert_file_exists 'activation publishes in the application XDG config directory' "$config"
+_assert_contains 'activation uses Termnav provider settings' 'split_vertical = "prefix+%"' "$(cat "$config")"
+if command -v python3 >/dev/null 2>&1; then
+  # The profile stores Herdr shell commands as TOML basic strings. JSON
+  # decodes the same escapes for this single-line fixture. A stripped PATH
+  # cannot find the fixture, so the command must name it literally.
+  key_command=$(
+    python3 - "$config" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as config:
+    print(next(json.loads(line.partition("=")[2]) for line in config if line.startswith("command = ")))
+PY
+  )
+  key_out=$(PATH="$DOT_TEST_SYSTEM_PATH" sh -c "$key_command" 2>&1)
+  _assert_eq 'the rendered key runs the same Termnav under a stripped PATH' \
+    'executed the installed Termnav' "$key_out"
+fi
+inode=$(stat -c %i "$config" 2>/dev/null || stat -f %i "$config")
+_assert_exit 'a second merge succeeds' 0 "$(
+  _merge "$ver" >/dev/null
+  echo $?
+)"
+_assert_eq 'unchanged activation retains config inode' "$inode" \
+  "$(stat -c %i "$config" 2>/dev/null || stat -f %i "$config")"
+
+cp "$config" "$fixture/previous.toml"
+printf '[invalid\n' >"${config%/*}/local.toml"
+invalid=$(_merge "$ver" 2>&1)
+_assert_exit 'an invalid local fragment fails validation' 1 "$?"
+_assert_contains 'validation error identifies Herdr configuration' 'Herdr rejected' "$invalid"
+_assert_not_contains 'update does not log parser excerpts from local configuration' 'private fixture value' "$invalid"
+_assert_eq 'validation failure does not replace known-good config' \
+  "$(cat "$fixture/previous.toml")" "$(cat "$config")"
+rm "${config%/*}/local.toml"
+
+printf '[theme]\nname = "keep-me"\n' >"$config"
+unmanaged=$(_merge "$ver" 2>&1)
+_assert_exit 'enrollment leaves an unmanaged config functional' 0 "$?"
+_assert_contains 'unmanaged config preservation is reported' 'unmanaged Herdr config' "$unmanaged"
+_assert_eq 'existing unmanaged config remains byte-for-byte' '[theme]'$'\n''name = "keep-me"' "$(cat "$config")"
+
+mv "$config" "${config%/*}/local.toml"
+_assert_exit 'explicit adoption via local fragment succeeds' 0 "$(
+  _merge "$ver" >/dev/null
+  echo $?
+)"
+_assert_contains 'adopted config includes existing settings' 'name = "keep-me"' "$(cat "$config")"
+_assert_contains 'adopted config includes provider keys' 'split_vertical = "prefix+%"' "$(cat "$config")"
+
+echo '=== diagnostics do not start a session ==='
+_doctor() (
+  export DOT_DOCTOR_RESULT_FILE=$fixture/doctor.tsv
+  _test_load_dot_doctor_api "$source_home" || return
+  export HOME=$home XDG_CONFIG_HOME=$xdg PATH="$bin:$DOT_TEST_SYSTEM_PATH"
+  export TEST_HERDR_ASSET=$asset TEST_HERDR_VERSION=$1
+  # The fixture executables cannot start a server, so direct invocation is
+  # sufficient here. The live coordinator owns deadline enforcement.
+  # shellcheck disable=SC2329
+  dot_doctor_run_bounded() {
+    shift
+    "$@"
+  }
+  # shellcheck source=/dev/null
+  . "$source_home/.local/lib/dotfiles/doctor.d/48-herdr.sh" || return
+  doctor || return
+  cat "$DOT_DOCTOR_RESULT_FILE"
+)
+
+healthy=$(_doctor "$ver")
+_assert_contains 'doctor identifies the resolved executable' "$bin/herdr" "$healthy"
+_assert_contains 'doctor confirms managed Herdr config' 'managed Herdr configuration is valid' "$healthy"
+unknown=$(_doctor '0.0.0')
+_assert_contains 'doctor explains an incompatible runtime' 'Herdr prerequisite failed' "$unknown"
+rm "$conf/99-herdr.local.conf"
+_assert_eq 'doctor reports no Herdr checks on an unenrolled account' '' "$(_doctor "$ver")"
+ln -s herdr.opt-in "$conf/99-herdr.local.conf"
+
+echo '=== Shdeps verified upstream binary ==='
+install_hook=$source_home/.config/shdeps/hooks.d/herdr.sh
+install_root=$fixture/payloads
+fixture_public_bin=$fixture/public
+download=$fixture/download
+mkdir -p "$fixture_public_bin" "$home/.local/lib/dotfiles"
+cp "$source_home/.local/lib/dotfiles/herdr.sh" "$home/.local/lib/dotfiles/herdr.sh"
+
+cat >"$download" <<'EOF'
+#!/usr/bin/env bash
+[[ $1 == --version ]] || exit 1
+printf 'herdr 9.8.7\n'
+EOF
+printf '%s\n' 'not the upstream release' >"$fixture/corrupt"
+digest=$(sha256sum "$download" 2>/dev/null || shasum -a 256 "$download")
+digest=${digest%% *}
+cat >"$conf/hooks.d/herdr-build.lock" <<EOF
+v9.8.7
+linux-x86_64 $digest
+EOF
+
+# Exercise the real Shdeps hook. Only the download, platform probe and Shdeps
+# API roots are doubled. Native archive transport is exercised separately.
+_install() (
+  export HOME=$home PATH="$bin:$DOT_TEST_SYSTEM_PATH"
+  local mode=$1
+  shift
+  # The real sourced hook invokes these Shdeps API stubs and the curl double.
+  # shellcheck disable=SC2329
+  shdeps_platform() { printf 'linux\n'; }
+  # shellcheck disable=SC2329
+  shdeps_install_dir() { printf '%s\n' "$install_root"; }
+  # shellcheck disable=SC2329
+  shdeps_bin_dir() { printf '%s\n' "$fixture_public_bin"; }
+  # shellcheck disable=SC2329
+  shdeps_warn() { printf '%s\n' "$*" >&2; }
+  # shellcheck disable=SC2329
+  uname() { [[ $* == '-m' ]] && printf 'x86_64\n'; }
+  # shellcheck disable=SC2329
+  curl() {
+    local output='' url=${!#}
+    while (($#)); do
+      if [[ $1 == --output ]]; then
+        output=$2
+        break
+      fi
+      shift
+    done
+    [[ $url == https://github.com/herdrdev/herdr/releases/download/v9.8.7/herdr-linux-x86_64 && -n $output ]] || return 1
+    cp "$mode" "$output"
+  }
+  # shellcheck source=/dev/null
+  . "$install_hook" || return
+  "$@"
+)
+
+# Source the implementation through its installed hooks directory so pin
+# resolution has its normal relation to the hook on disk.
+if [[ -f $install_hook ]]; then
+  cp "$install_hook" "$conf/hooks.d/herdr.sh"
+  install_hook=$conf/hooks.d/herdr.sh
+fi
+bad=$(_install "$fixture/corrupt" install herdr 2>&1)
+_assert_exit 'delivery with wrong hash fails' 1 "$?"
+_assert_contains 'delivery with wrong hash is diagnosed' 'checksum mismatch' "$bad"
+_assert_file_missing 'rejected download has no public command' "$fixture_public_bin/herdr"
+
+_assert_exit 'the pinned release publishes an executable' 0 "$(
+  _install "$download" install herdr
+  echo $?
+)"
+_assert_eq 'published binary runs the pinned program' 'herdr 9.8.7' "$("$fixture_public_bin/herdr" --version)"
+_assert_exit 'the installed binary satisfies Shdeps' 0 "$(
+  _install "$download" exists herdr
+  echo $?
+)"
+_assert_exit 'Shdeps can remove its command' 0 "$(
+  _install "$download" uninstall herdr
+  echo $?
+)"
+_assert_file_missing 'prune removes the owned public executable' "$fixture_public_bin/herdr"
+
+cp "$download" "$fixture_public_bin/herdr"
+chmod +x "$fixture_public_bin/herdr"
+_assert_exit 'already matching foreign binary satisfies Shdeps' 0 "$(
+  _install "$download" exists herdr
+  echo $?
+)"
+_assert_exit 'Shdeps prune skips a matching foreign binary' 0 "$(
+  _install "$download" uninstall herdr
+  echo $?
+)"
+_assert_file_exists 'prune preserves the foreign executable' "$fixture_public_bin/herdr"
+
+printf '\n# user modified its payload\n' >>"$fixture_public_bin/herdr"
+before=$(cat "$fixture_public_bin/herdr")
+foreign=$(_install "$download" install herdr 2>&1)
+_assert_exit 'install fails instead of overwriting a foreign binary' 1 "$?"
+_assert_contains 'foreign binary preservation is diagnosed' 'preserving unmanaged Herdr command' "$foreign"
+_assert_eq 'foreign binary remains byte-for-byte' "$before" "$(cat "$fixture_public_bin/herdr")"
+
+_test_summary

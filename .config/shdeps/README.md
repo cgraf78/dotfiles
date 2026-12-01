@@ -25,3 +25,6 @@ hostname. Use `NONE` to suppress a package on a specific manager.
 Custom or augmented dependencies place their lifecycle code in
 [`hooks.d/`](hooks.d/README.md). Machine-only dependency declarations may use
 an ignored local `.conf` file.
+
+[Herdr](../../docs/herdr.md) is opt-in. Its tracked `herdr.opt-in` file is inert
+until this account links it to `99-herdr.local.conf`.

@@ -1,0 +1,2 @@
+# Enable for this account by linking 99-herdr.local.conf to herdr.opt-in.
+herdr custom herdr - os:linux,os:wsl,os:macos,os:!android;users=!root

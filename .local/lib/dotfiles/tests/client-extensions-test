@@ -58,7 +58,7 @@ _client_extension_fixture() {
       "$fixture_home/.local/lib/dotfiles/" || return 1
   done
   # Shared base helpers that extensions load from the extension root.
-  cp "$source_client/shell-grok-rc.sh" \
+  cp "$source_client/shell-grok-rc.sh" "$source_client/herdr.sh" \
     "$fixture_home/.local/lib/dotfiles/" || return 1
 
   for conf in "$source_home"/.config/dot/overlays.d/*.conf; do
@@ -156,6 +156,7 @@ _client_extension_inventory_failure() (
   mkdir -p "$inventory_source/.local/lib/dotfiles/"{merge-hooks.d,doctor.d,pre-sync.d} \
     "$inventory_home/.config/dot/overlays.d" || exit 1
   : >"$inventory_source/.local/lib/dotfiles/shell-grok-rc.sh" || exit 1
+  : >"$inventory_source/.local/lib/dotfiles/herdr.sh" || exit 1
   find() {
     printf '%s\n' 'fixture symlink inventory failure' >&2
     return 17
