@@ -125,9 +125,14 @@ can resize the shared terminal. Neovim or other apps may reflow when
 control changes hands. Use another tab if both views need independent
 sizes while you work.
 
-To adjust the visual theme, use Herdr's native `[theme]` settings in the
-same `local.toml`. Again, run `dot update` before reloading. This changes
-Herdr's chrome, not WezTerm's terminal palette or Neovim's colors.
+The managed Herdr profile uses Night Owl by default, drawing its common
+colors from the same [terminal settings](../.config/terminal/README.md) as
+WezTerm. To override it on one host, put Herdr's native `[theme]` or
+`[theme.custom]` settings in `local.toml`. A local theme replaces the managed
+palette. Run `dot update` before reloading the intended session. This only
+changes Herdr's interface, not WezTerm's palette or Neovim's colors.
+See [adding a managed theme](../.config/dot/merge-hooks.d/herdr/README.md#adding-a-theme)
+to change the default for all managed configurations.
 
 Detach with `Ctrl+B` then `d` in the managed profile, or `Ctrl+B` then `q` in
 stock Herdr. Detaching leaves agents and shells running. `herdr --session

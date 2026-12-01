@@ -34,10 +34,31 @@ _herdr_render() {
   _herdr_render_keys "$profile" "$executable"
 }
 
+_herdr_default_theme() {
+  local settings_dir="$HOME/.config/dot/merge-hooks.d/herdr" name source
+  if [[ ! -r $settings_dir/theme ]] || ! IFS= read -r name <"$settings_dir/theme" ||
+    [[ ! $name =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+    return 1
+  fi
+  source="$settings_dir/themes/$name"
+  if [[ -f $source.toml && -s $source.toml && ! -e $source.jq ]]; then
+    cat -- "$source.toml"
+  elif [[ -f $source.jq && -s $source.jq && ! -e $source.toml ]]; then
+    jq -er -f "$source.jq" "$HOME/.config/terminal/settings.json" 2>/dev/null
+  else
+    return 1
+  fi
+}
+
+_herdr_check_config() {
+  # Native diagnostics can include literal values from a user's local.toml.
+  HERDR_CONFIG_PATH="$1" "$HERDR_BINARY" config check >/dev/null 2>&1
+}
+
 merge() (
   _herdr_target || return 0
 
-  local config generation profile temporary status
+  local config generation profile temporary status local_config base use_default=1
   dot_xdg_path config herdr/config.toml || return
   config=$REPLY
   if [[ -e $config || -L $config ]] && ! _herdr_config_owned "$config"; then
@@ -72,14 +93,25 @@ merge() (
   dot_sibling_tmp_for "$config" || return
   temporary=$REPLY
   trap 'rm -f -- "$temporary"' EXIT
-  if ! _herdr_render "${config%/*}/local.toml" "$profile" "$HERDR_TERMNAV_BINARY" >"$temporary"; then
+  local_config="${config%/*}/local.toml"
+  if ! base=$(_herdr_render "$local_config" "$profile" "$HERDR_TERMNAV_BINARY"); then
     dot_hook_warn '  Herdr config could not be rendered; check local.toml and the installed Termnav profile'
     return 1
   fi
-  # Native parser errors can include literal values from the account's
-  # local.toml. Keep those out of unattended update logs.
-  if ! HERDR_CONFIG_PATH="$temporary" "$HERDR_BINARY" config check >/dev/null 2>&1; then
-    dot_hook_warn '  Herdr rejected the candidate configuration; check local.toml for syntax errors or conflicting keys'
+  if [[ -f $local_config ]]; then
+    # A TOML inline table is sealed. The native parser rejects this probe
+    # if any local theme key or subtable already defines that namespace.
+    # Ordinary UI settings pass. The probe itself is never published.
+    printf 'theme = {}\n%s\n' "$base" >"$temporary" || return
+    _herdr_check_config "$temporary" || use_default=0
+  fi
+  printf '%s\n' "$base" >"$temporary" || return
+  if ((use_default)) && ! { printf '\n' && _herdr_default_theme; } >>"$temporary"; then
+    dot_hook_warn '  Herdr could not render the selected theme; check the theme and shared terminal settings'
+    return 1
+  fi
+  if ! _herdr_check_config "$temporary"; then
+    dot_hook_warn '  Herdr rejected the candidate configuration; check theme and local.toml syntax'
     return 1
   fi
   if [[ -f $config && ! -L $config ]] && cmp -s "$temporary" "$config"; then
