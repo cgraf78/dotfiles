@@ -624,7 +624,7 @@ tmux_mention_allowed=(
   '.config/tmux/README.md:tmux 2.6 and older load'
   '.config/shell/interactive.d/59-prompt.sh:tmux before 3.2, which sets no'
   '.config/atuin/config.toml:tmux >= 3.2) When enabled'
-  'docs/superpowers/plans/2026-10-30-working-tab-spinner.md:tmux 3.2a format parsing'
+  '.local/share/doc/dotfiles/superpowers/plans/2026-10-30-working-tab-spinner.md:tmux 3.2a format parsing'
 )
 # Every tracked file, so no directory can drop out of the scan: a worktree
 # or clone has .git, an installed home the separate .dotfiles repository.
