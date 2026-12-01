@@ -21,6 +21,14 @@ documentation: `~/.local/share/doc/dotfiles/dotfiles.md`.
 - When moving a tracked base file, use `git mv` so history and index state remain
   clear.
 
+## Place documentation
+
+Put standalone Dotfiles documentation, implementation plans, and design specs
+under `.local/share/doc/dotfiles/`. Keep directory-specific README files beside
+the configuration or code they explain. Do not create a top-level `docs/`
+directory, even when a tool's template suggests one. The base checkout is
+`$HOME`, so top-level directories appear directly in the user's home.
+
 ## Operate the client
 
 - `dot update`, `push`, `pull`, `status`, `diff`, `fetch`, and `doctor` operate

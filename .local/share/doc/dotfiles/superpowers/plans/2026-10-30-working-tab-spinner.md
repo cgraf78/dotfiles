@@ -8,7 +8,7 @@
 
 **Tech Stack:** tmux formats, Bash 3.2, WezTerm Lua, existing dotfiles tests.
 
-**Spec:** `docs/superpowers/specs/2026-10-30-working-tab-spinner-design.md`
+**Spec:** [Working-tab spinner design](../specs/2026-10-30-working-tab-spinner-design.md)
 
 ## Global Constraints
 

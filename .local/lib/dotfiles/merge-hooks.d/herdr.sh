@@ -143,7 +143,7 @@ merge() (
   dot_xdg_path config herdr/config.toml || return
   config=$REPLY
   if [[ -e $config || -L $config ]] && ! _herdr_config_owned "$config"; then
-    dot_hook_warn "  preserving unmanaged Herdr config: $config (see docs/herdr.md)"
+    dot_hook_warn "  preserving unmanaged Herdr config: $config (see ~/.local/share/doc/dotfiles/herdr.md)"
     return 0
   fi
   _herdr_probe || {

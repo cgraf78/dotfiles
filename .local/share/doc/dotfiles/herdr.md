@@ -188,7 +188,7 @@ patches narrow and track the upstream path that can retire them.
 
 ## Update the pin or roll back
 
-[herdr-build.lock](../.config/shdeps/hooks.d/herdr-build.lock) owns the whole
+[herdr-build.lock](../../../../.config/shdeps/hooks.d/herdr-build.lock) owns the whole
 pin. Its first line holds the version reported by `herdr --version` with a
 leading `v`, the GitHub repository, and the exact release tag. Keep the full
 `+` build label if the binary reports one. The other lines hold the

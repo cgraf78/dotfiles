@@ -27,7 +27,7 @@ doctor() {
   display=$(_dr_tilde "$config") || return
   if [[ -e $config || -L $config ]] && ! _herdr_config_owned "$config"; then
     _dr_hint_row warn 'existing Herdr configuration is unmanaged' "$display" \
-      'Keep it as-is or follow the separate adoption steps in docs/herdr.md.'
+      'Adoption steps are in ~/.local/share/doc/dotfiles/herdr.md.'
   elif [[ ! -f $config ]]; then
     _dr_hint_row fail 'managed Herdr configuration is missing' "$display" 'Run dot update.'
   elif HERDR_CONFIG_PATH="$config" _dr_run_bounded 5 "$HERDR_BINARY" config check >/dev/null 2>&1; then

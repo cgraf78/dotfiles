@@ -37,7 +37,7 @@ the owning overlay. Base inputs and hook instances currently cover:
   the pre-sync hook;
 - per-account GitHub transport policy (SSH or token-authenticated HTTPS),
   documented in [`github-transport/README.md`](github-transport/README.md);
-- [Herdr configuration](../../../docs/herdr.md) based on the installed
+- [Herdr configuration](../../../.local/share/doc/dotfiles/herdr.md) based on the installed
   Termnav key profile;
 - the tmux reload and the WSL-only copy of the WezTerm config into the
   Windows home, declared by README-only instance directories.

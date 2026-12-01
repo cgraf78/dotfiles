@@ -115,6 +115,10 @@ else
   _pass 'base dependencies exclude editor and development tooling'
 fi
 
+# Check the Git index, not the home directory. The user may keep unrelated
+# files in ~/docs even though the base checkout must not install any there.
+_assert_base_unowned 'base does not install a top-level docs directory' docs
+
 for hook in \
   .config/shdeps/hooks.d/cargo.sh \
   .config/shdeps/hooks.d/neovim/neovim.sh \
