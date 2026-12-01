@@ -62,6 +62,15 @@ the shared guide for adding settings, changing fonts, and verification.
 `wezterm.lua` is tracked directly. On WSL, `dot update` copies it to the
 Windows home directory so Windows-native WezTerm sees the same config.
 
+## Keyboard protocol
+
+WezTerm honors requests for the Kitty keyboard protocol. Herdr can then
+distinguish otherwise identical inputs such as Ctrl+I and Tab for apps
+that request enhanced input. This does not enable Kitty graphics or
+force CSI-u for other sessions. The shared Shift+Enter binding remains
+in place, and tmux still controls the encoding it sends to its panes.
+[WezTerm keyboard encoding](https://wezterm.org/config/key-encoding.html)
+
 ## Attention Dots
 
 Tabs show the same static dots as the tmux tabs, from the `TERM_PANE_STATE`
