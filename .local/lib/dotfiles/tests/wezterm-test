@@ -122,6 +122,7 @@ _assert_not_contains "shell integration carries no obsolete WezTerm cleanup" \
   "_dot_wezterm_retire_legacy_tmux_context" "$termnav_shell_content"
 
 shell_integration="$HOME/.config/wezterm/shell-integration.sh"
+shell_prompt_common="$HOME/.config/shell/interactive.d/59-prompt.sh"
 shell_home=$(_tmpdir)
 shell_resources="$shell_home/Applications/WezTerm.app/Contents/Resources"
 mkdir -p "$shell_resources"
@@ -138,23 +139,24 @@ for test_shell in bash zsh; do
     shell_args=(-f)
   fi
 
-  # A tmux environment can be inherited by a different terminal (e.g. code .).
+  # A mux environment can be inherited by a different terminal (e.g. code .).
   # Use the actual terminal owner, as dotfiles' OSC 133 publisher does.
-  for terminal_owner in tmux vscode WezTerm; do
-    if [[ "$terminal_owner" == tmux ]]; then
+  for terminal_owner in tmux herdr vscode WezTerm; do
+    if [[ "$terminal_owner" == tmux || "$terminal_owner" == herdr ]]; then
       semantic=1
     else
       semantic="unset"
     fi
     # shellcheck disable=SC2016
     shell_result=$(
-      HOME="$shell_home" TMUX='/fixture/socket,1,0' TERM_PROGRAM="$terminal_owner" \
+      HOME="$shell_home" TMUX='/fixture/socket,1,0' HERDR_PANE_ID=pane-1 TERM_PROGRAM="$terminal_owner" \
         "$test_shell" "${shell_args[@]}" -c '
           unset __wezterm_sourced WEZTERM_SHELL_SKIP_SEMANTIC_ZONES WEZTERM_SHELL_SKIP_CWD
+          . "$2"
           . "$1"
           . "$1"
           printf "after:semantic=%s:hook=%s\n" "${WEZTERM_SHELL_SKIP_SEMANTIC_ZONES-unset}" "${precmd_functions[*]}"
-        ' wezterm-test "$shell_integration"
+        ' wezterm-test "$shell_integration" "$shell_prompt_common"
     )
     _assert_eq "$test_shell/$terminal_owner: scoped bundled prompt marks and exactly one cwd hook" \
       "$(printf 'source:semantic=%s:cwd=unset\nafter:semantic=unset:hook=__wezterm_osc7' "$semantic")" \
@@ -170,9 +172,10 @@ reload_result=$(
     unset __wezterm_sourced WEZTERM_SHELL_SKIP_SEMANTIC_ZONES WEZTERM_SHELL_SKIP_CWD
     precmd_functions=(keep_precmd __wezterm_semantic_precmd __wezterm_user_vars_precmd __wezterm_osc7)
     preexec_functions=(keep_preexec __wezterm_semantic_preexec __wezterm_user_vars_preexec)
+    . "$2"
     . "$1"
     printf "precmd:%s\npreexec:%s\n" "${precmd_functions[*]}" "${preexec_functions[*]}"
-  ' wezterm-test "$shell_integration"
+  ' wezterm-test "$shell_integration" "$shell_prompt_common"
 )
 _assert_eq 'bash reload replaces old WezTerm hooks and preserves other owners' \
   $'source:semantic=1:cwd=unset\nprecmd:keep_precmd __wezterm_osc7\npreexec:keep_preexec' \

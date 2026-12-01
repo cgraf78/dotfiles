@@ -119,18 +119,6 @@ __title_preexec() {
   local cmd=${1//[[:cntrl:]]/}
   print -rn -- $'\e]2;'"${cmd[1,60]}"$'\a'
 }
-# Inside tmux, mark where each command's output starts (OSC 133;C); set_prompt
-# marks where each prompt starts (OSC 133;A). tmux records both on its lines,
-# so copy mode can jump between commands, and consumes them, so they never
-# reach the outer terminal, whose own shell integration (VS Code, WezTerm) is
-# left alone. Only a shell still in a tmux pane marks: TMUX leaks into
-# terminals launched from one (`code .`), whose TERM_PROGRAM differs. tmux
-# releases without prompt marks ignore them.
-__prompt_mark_preexec() {
-  if [[ -n ${TMUX:-} && ${TERM_PROGRAM:-} == tmux ]]; then
-    print -rn -- $'\e]133;C\a'
-  fi
-}
 autoload -Uz add-zsh-hook
 add-zsh-hook preexec __prompt_preexec
 add-zsh-hook preexec __title_preexec
@@ -160,10 +148,16 @@ set_prompt() {
       PROMPT=$'%{\e]0;%n@'"${host}"$': %~\a%}'"$PROMPT"
       ;;
   esac
-  # Prompt-start mark for tmux copy mode (see __prompt_mark_preexec), wrapped
-  # in %{...%} so ZLE counts it as zero-width.
-  if [[ -n ${TMUX:-} && ${TERM_PROGRAM:-} == tmux ]]; then
+  # Wrap marks so ZLE counts them as zero-width. Only Herdr needs the input
+  # boundary and continuation marks to distinguish PS2 from input.
+  if __prompt_marks_owner tmux; then
     PROMPT=$'%{\e]133;A\a%}'"$PROMPT"
+  elif __prompt_marks_owner herdr; then
+    local input=$'%{\e]133;B\a%}' continuation=$'%{\e]133;P;k=c\a%}' secondary=${PS2-}
+    PROMPT=$'%{\e]133;A\a%}'"$PROMPT$input"
+    # set_prompt can run repeatedly, e.g. when changing the hostname alias.
+    secondary=${secondary#"$continuation"}
+    PS2="$continuation${secondary%"$input"}$input"
   fi
 }
 

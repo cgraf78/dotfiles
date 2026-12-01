@@ -27,6 +27,11 @@ cat >"$bin/herdr" <<'EOF'
 case "$*" in
   --version) printf 'herdr %s\n' "$TEST_HERDR_VERSION" ;;
   'config check')
+    if grep -Eq '^copy_last_.*command_output' "$HERDR_CONFIG_PATH" &&
+      { [[ ${TEST_HERDR_COPY_ACTIONS:-0} != 1 ]] ||
+        grep -Fxq 'open_worktree = "prefix+shift+o"' "$HERDR_CONFIG_PATH"; }; then
+      exit 1
+    fi
     if grep -Eq '^\[invalid|^name = "retired-theme"$' "$HERDR_CONFIG_PATH"; then
       printf 'parser diagnostic containing a private fixture value\n' >&2
       exit 1
@@ -64,6 +69,7 @@ cat >"$asset" <<'EOF'
 [keys]
 split_vertical = "prefix+%"
 split_horizontal = 'prefix+"'
+open_worktree = "prefix+alt+o"
 
 [[keys.command]]
 key = "ctrl+l"
@@ -135,6 +141,31 @@ _assert_contains 'activation follows the outer terminal Night Owl palette' 'name
 _assert_not_contains 'activation leaves native theme previews unmasked' '[theme.custom]' "$(cat "$config")"
 _assert_contains 'activation uses distinct status symbols' 'status_indicators = "symbols"' "$(cat "$config")"
 _assert_contains 'activation uses in-client agent notification delivery' 'delivery = "herdr"' "$(cat "$config")"
+_assert_not_contains 'older Herdr still gets a valid config without unknown actions' \
+  'copy_last_command_output' "$(cat "$config")"
+
+_assert_exit 'native command copy actions can be enabled without another knob' 0 "$(
+  TEST_HERDR_COPY_ACTIONS=1 _merge "$ver" >/dev/null
+  echo $?
+)"
+_assert_contains 'Herdr matches the tmux last-command chord' \
+  'copy_last_command_output = "prefix+o"' "$(cat "$config")"
+_assert_contains 'Herdr matches the tmux last-N chord' \
+  'copy_last_n_command_outputs = "prefix+shift+o"' "$(cat "$config")"
+_assert_contains 'Herdr preserves the new worktree chord' \
+  'open_worktree = "prefix+alt+o"' "$(cat "$config")"
+
+cp "$asset" "$fixture/new-profile.toml"
+sed 's/prefix+alt+o/prefix+shift+o/' "$fixture/new-profile.toml" >"$asset"
+_assert_exit 'a cached old profile with a chord conflict does not stop activation' 0 "$(
+  TEST_HERDR_COPY_ACTIONS=1 _merge "$ver" >/dev/null
+  echo $?
+)"
+_assert_not_contains 'a cached old profile never partially overrides its chords' \
+  'copy_last_' "$(cat "$config")"
+mv "$fixture/new-profile.toml" "$asset"
+_merge "$ver" >/dev/null
+
 if command -v python3 >/dev/null 2>&1; then
   # The profile stores Herdr shell commands as TOML basic strings. JSON
   # decodes the same escapes for this single-line fixture. A stripped PATH
