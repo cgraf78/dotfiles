@@ -330,6 +330,19 @@ mv "$fixture/hidden.toml" "$asset"
 _assert_eq 'doctor does not warn about missing Herdr on Android' '' \
   "$(TEST_FIXTURE_PREFIX=/data/data/com.termux/files/usr _doctor "$ver")"
 
+reported='9.8.7+cgraf78.pr123.2'
+printf 'v%s cgraf78/herdr-builds v9.8.7-pr123.2\n' "$reported" >"$conf/hooks.d/herdr-build.lock"
+_assert_contains 'doctor accepts the exact build label' 'managed Herdr configuration is valid' "$(_doctor "$reported")"
+_assert_contains 'doctor requires the label even with a matching numeric version' \
+  "must run as herdr $reported" "$(_doctor '9.8.7')"
+_assert_contains 'doctor rejects a different label on the same numeric version' \
+  "must run as herdr $reported" "$(_doctor '9.8.7+cgraf78.pr123.1')"
+for invalid_version in '9.8.7+' '9.8.7+.build' '9.8.7+build.' '9.8.7+one..two' '9.8.7+one_two' '9.08.7+build'; do
+  printf 'v%s cgraf78/herdr-builds v9.8.7-pr123.2\n' "$invalid_version" >"$conf/hooks.d/herdr-build.lock"
+  _assert_contains "invalid expected version $invalid_version is rejected before executable comparison" \
+    'build lock is missing or invalid' "$(_doctor "$invalid_version")"
+done
+
 echo '=== Shdeps verified release binary ==='
 install_hook=$source_home/.config/shdeps/hooks.d/herdr.sh
 install_root=$fixture/payloads
@@ -453,6 +466,47 @@ _assert_exit 'the rebuilt release replaces the stock build at the same version' 
 )"
 _assert_eq 'the repin retains the existing managed public link' "$old_link" "$(readlink "$fixture_public_bin/herdr")"
 _assert_eq 'the repin installs exactly the rebuilt bytes' "$(cat "$download")" "$(cat "$fixture_public_bin/herdr")"
+
+decorated=$fixture/decorated
+cat >"$decorated" <<'EOF'
+#!/usr/bin/env bash
+[[ $1 == --version ]] || exit 1
+printf 'herdr 9.8.7+cgraf78.pr123.2\n'
+EOF
+decorated_digest=$(sha256sum "$decorated" 2>/dev/null || shasum -a 256 "$decorated")
+decorated_digest=${decorated_digest%% *}
+decorated_url=https://github.com/cgraf78/herdr-builds/releases/download/v9.8.7-pr123.2/herdr-linux-x86_64
+
+# A matching checksum alone is insufficient when the declared CLI output differs.
+printf 'v%s cgraf78/herdr-builds v9.8.7-pr123.2\nlinux-x86_64 %s\n' "$reported" "$digest" \
+  >"$conf/hooks.d/herdr-build.lock"
+wrong_label=$(TEST_FIXTURE_URL=$decorated_url _install "$download" install herdr 2>&1)
+_assert_exit 'matching download bytes cannot excuse the wrong CLI label' 1 "$?"
+_assert_contains 'a download with the wrong label identifies the exact required output' \
+  "downloaded executable does not run as herdr $reported" "$wrong_label"
+_assert_eq 'the wrong-label download leaves the managed binary intact' \
+  "$(cat "$download")" "$(cat "$fixture_public_bin/herdr")"
+
+printf 'v%s cgraf78/herdr-builds v9.8.7-pr123.2\nlinux-x86_64 %s\n' "$reported" "$decorated_digest" \
+  >"$conf/hooks.d/herdr-build.lock"
+_assert_exit 'the previous build does not satisfy a repin to a labeled build' 1 "$(
+  _install "$decorated" exists herdr
+  echo $?
+)"
+_assert_exit 'Shdeps installs a matching labeled build' 0 "$(
+  TEST_FIXTURE_URL=$decorated_url _install "$decorated" install herdr
+  echo $?
+)"
+_assert_eq 'the labeled command reports the exact lock version' "herdr $reported" "$("$fixture_public_bin/herdr" --version)"
+_assert_eq 'Shdeps reports the immutable tag for a labeled build' \
+  'v9.8.7-pr123.2' "$(_install "$decorated" version herdr)"
+cp "$fixture/candidate.lock" "$conf/hooks.d/herdr-build.lock"
+_assert_exit 'the prior undecorated build can still be restored' 0 "$(
+  _install "$download" install herdr
+  echo $?
+)"
+_assert_eq 'rollback restores the prior executable bytes' "$(cat "$download")" "$(cat "$fixture_public_bin/herdr")"
+_assert_eq 'upgrade and rollback preserve the managed link' "$old_link" "$(readlink "$fixture_public_bin/herdr")"
 
 printf 'v9.8.7 https://example.invalid v9.8.7\nlinux-x86_64 %s\n' "$digest" >"$conf/hooks.d/herdr-build.lock"
 invalid_pin=$(_install "$download" install herdr 2>&1)

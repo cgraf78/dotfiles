@@ -178,20 +178,22 @@ patches narrow and track the upstream path that can retire them.
 ## Update the pin or roll back
 
 [herdr-build.lock](../.config/shdeps/hooks.d/herdr-build.lock) owns the whole
-pin. Its first line holds the expected binary version, GitHub repository,
-and exact release tag, in that order. The other lines hold the per-platform
-SHA-256 digests. Update them together. Shdeps checks the bytes as well as
-the embedded version, so it can replace a build even if `herdr --version`
-doesn't change. `shdeps list` shows the selected release tag.
+pin. Its first line holds the version reported by `herdr --version` with a
+leading `v`, the GitHub repository, and the exact release tag. Keep the full
+`+` build label if the binary reports one. The other lines hold the
+per-platform SHA-256 digests. Update them together. Shdeps checks both the
+exact reported version and the bytes, so it can distinguish builds even if
+`herdr --version` doesn't change. `shdeps list` shows the selected release tag.
 
 Prefer the official `herdrdev/herdr` stable release once it includes the
 needed fix. For a temporary backport, use a verified immutable release from
-[Herdr Builds](https://github.com/cgraf78/herdr-builds) and take the version,
-tag, and digests from its published `snapshot.lock`. The current rebuild
+[Herdr Builds](https://github.com/cgraf78/herdr-builds) and take the reported
+version, tag, and digests from its published `snapshot.lock`. Older snapshots
+without `reported_version` report the base version. The current rebuild
 preserves outer-terminal hyperlinks with mouse mode on. It does not carry
 the experimental tab handoff. To return to stock or roll back, restore the
-previous source, tag, and checksums in this same lock format. Run
-`dot test herdr-config`, full `dot test`, and an isolated Shdeps update.
+previous reported version, source, tag, and checksums in this same lock
+format. Run `dot test herdr-config`, full `dot test`, and an isolated Shdeps update.
 Let Shdeps replace the binary through `dot update`, not Herdr's updater.
 
 To go back to tmux, use `ds --mux tmux` or unset your local `DOTFILES_MUX`
