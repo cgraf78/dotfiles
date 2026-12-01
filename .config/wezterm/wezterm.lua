@@ -592,6 +592,9 @@ return {
   macos_window_background_blur = macos_window_background_blur,
 
   -- Behavior
+  -- Honor application keyboard-mode requests so Herdr can distinguish
+  -- chords like Ctrl+I from Tab. Leave non-negotiating sessions unchanged.
+  enable_kitty_keyboard = true,
   bypass_mouse_reporting_modifiers = "SHIFT",
   scrollback_lines = appearance.scrollback_lines,
   term = appearance.terminal_type,
