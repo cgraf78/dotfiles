@@ -89,9 +89,10 @@ tab controls are `Ctrl+B` then `n` or `p`; use its workspace controls only for
 extra groups of tabs. After `Ctrl+B`, press `"` to split below, `%` to split
 right, `,` to rename the tab, `Ctrl+A` for Go To, or `{` / `}` to reorder the
 current tab. `Ctrl+h/j/k/l` moves among Herdr panes and Neovim splits when
-the released Termnav editor adapter is loaded. Use WezTerm's own tab controls
-separately. Automatic tab handoff to WezTerm and nested multiplexers aren't
-supported by this integration.
+the released Termnav editor adapter is loaded. This setup uses stock Herdr.
+Use Herdr's and WezTerm's own tab controls separately. Seamless tab handoff
+across Neovim, Herdr, and WezTerm needs client support stock Herdr does not
+yet provide. Nested multiplexers are also outside this integration.
 
 ### Common tmux tasks in Herdr
 
@@ -99,7 +100,8 @@ supported by this integration.
 | --- | --- |
 | One session, a window per project or agent | One named session, one workspace to start, a tab per project or agent. `Ctrl+B c` creates a tab, `Ctrl+B Shift+N` creates a workspace, and `Ctrl+B w` opens the workspace picker. |
 | Start an agent with a scratch shell beside it | Create a tab and split right with `Ctrl+B %`. Move back left with `Ctrl+h` or click that pane, then run the agent. Starting it inside the shell means you get the shell back when it exits. |
-| Find an agent or pane | Use `Ctrl+B Ctrl+A` for Go To and the built-in agent status. This is not tmux's cross-session attention ranking. |
+| Find an agent or pane | Use `Ctrl+B Ctrl+A` for Go To and the built-in agent status. With an up-to-date Termnav key profile, `Ctrl+B Shift+Left` and `Ctrl+B Shift+Right` cycle through existing agents across workspaces. This is not tmux's cross-session attention ranking. |
+| Open a project worktree or a temporary shell | With an up-to-date key profile, `Ctrl+B Shift+O` opens an existing linked Git worktree from the main checkout. `Ctrl+B g` opens a scratch login shell and `Ctrl+B Shift+g` opens lazygit if installed. |
 | Make a split easier to read | Use `Ctrl+B z` to zoom the active pane, then press it again to restore the split. A narrow terminal uses compact navigation but does not stack a side-by-side split. Zoom is shared by clients on that tab. It leaves both panes running and does not change other tabs. |
 | Copy from scrollback | `Ctrl+B [` enters copy mode. `v` starts a selection and `y` copies it. Herdr sends the text via OSC 52. |
 | Use the mouse | Click a pane to focus, or right-click for the native pane menu. Keep mouse support on. For an app that needs right-click itself, set that exact pane's Right-click input policy instead of changing every pane. |
@@ -154,6 +156,7 @@ update the tag and all supported assets' SHA-256 digests together. Run
 `dot test herdr-config`, full `dot test`, and validate the resulting
 profile with the new Herdr binary on a supported test host before rollout.
 Let Shdeps update the binary rather than using Herdr's standalone updater.
+Do not replace the stock Herdr pin with a patched tab handoff build.
 
 To go back to tmux, use `ds --mux tmux` or unset your local `DOTFILES_MUX`
 override. You do not need to stop Herdr or remove any installation or
