@@ -1673,11 +1673,26 @@ class LeafStyleTest(unittest.TestCase):
                 "-F",
                 "#{pane_id} #{pane_current_command} #{@term_notify_pending}",
             )
-            messages = snapshot("show-messages").splitlines()[-5:]
+            # tmux lists newest messages first. Filter before truncating so
+            # polling and other clients cannot bury this client's dispatch.
+            prefix = f"{client.tty} key a: "
+            messages = []
+            dispatches = 0
+            for line in snapshot("show-messages").splitlines():
+                message = line.partition(": ")[2]
+                if message.startswith(prefix):
+                    command = message.removeprefix(prefix)
+                    # Every jump attempt that reaches the binding logs its
+                    # outer condition, then its selected commands and hooks.
+                    if command.startswith('if-shell -F "#{E:@attention_elsewhere}"'):
+                        dispatches += 1
+                    if len(messages) < 12:
+                        messages.append(command[:240])
             raise AssertionError(
                 f"{error}; expected {expected} for {client.tty}; "
                 f"clients (tty, pane, key table, next, list)={clients!r}; "
-                f"panes (id, command, mark)={panes!r}; messages={messages!r}"
+                f"panes (id, command, mark)={panes!r}; recorded jump dispatches={dispatches}; "
+                f"key a commands (newest first)={messages!r}"
             ) from error
 
     def tree_keys(self, client: Client, *keys: bytes) -> None:
@@ -4184,22 +4199,68 @@ class AttentionJumpObservationTest(unittest.TestCase):
         self.assertEqual([b"\x02", "root %2", "prefix %3", "prefix %2", b"a"], trace)
 
     def test_failed_jump_reports_state_without_resending_the_key(self) -> None:
+        failure = self.timeout_with_messages("")
+        self.assertRegex(failure, r"jump to waiting pane.*fixture snapshot")
+        self.assertEqual(
+            [b"\x02", b"a"], [sent.args[0] for sent in self.client.send.call_args_list]
+        )
+
+    def timeout_with_messages(self, messages: str) -> str:
+        """Render the real failure diagnostic with a supplied tmux message log."""
+
         def observe_once(predicate: Callable[[], bool], description: str) -> None:
             if not predicate():
                 raise AssertionError(f"timed out waiting for {description}")
 
-        result = subprocess.CompletedProcess([], 0, stdout="fixture snapshot\n", stderr="")
+        def tmux(*args: str, **_options) -> subprocess.CompletedProcess[str]:
+            output = messages if args[0] == "show-messages" else "fixture snapshot\n"
+            return subprocess.CompletedProcess(args, 0, stdout=output, stderr="")
+
         with (
             patch(f"{__name__}.wait_until", side_effect=observe_once),
             patch.object(self.test, "client_format", return_value="prefix %2"),
             patch.object(self.test, "current_pane", return_value="%3"),
-            patch.object(self.test, "tmux", return_value=result),
-            self.assertRaisesRegex(AssertionError, r"jump to waiting pane.*fixture snapshot"),
+            patch.object(self.test, "tmux", side_effect=tmux),
+            self.assertRaises(AssertionError) as failure,
         ):
             self.test.jump_to_attention(self.client, "%2", "jump to waiting pane")
-        self.assertEqual(
-            [b"\x02", b"a"], [sent.args[0] for sent in self.client.send.call_args_list]
+        return str(failure.exception)
+
+    def test_timeout_retains_recent_dispatches_for_exact_client_and_key(self) -> None:
+        messages = "\n".join(
+            [
+                "01:04: /dev/pts/test key a: display-message 'Nothing else is waiting'",
+                "01:04: /dev/pts/testing key a: OTHER_CLIENT",
+                "01:04: /dev/pts/test key A: OTHER_KEY",
+                "01:04: client-42 command: display-message '/dev/pts/test key a: OTHER_COMMAND'",
+                '01:04: /dev/pts/test key a: if-shell -F "#{E:@attention_elsewhere}" RECENT',
+                "01:03: /dev/pts/test key a: select-window -t @3",
+                "01:03: /dev/pts/test key a: if-shell " + "x" * 500 + "OVERSIZED_TAIL",
+                *[f"01:02: /dev/pts/test key a: command #{i}" for i in range(24)],
+                '01:01: /dev/pts/test key a: if-shell -F "#{E:@attention_elsewhere}" OLD_DISPATCH',
+                "01:00: client-12 command: STARTUP_NOISE",
+            ]
         )
+        failure = self.timeout_with_messages(messages)
+        self.assertIn("Nothing else is waiting", failure)
+        self.assertIn("recorded jump dispatches=2", failure)
+        self.assertLess(failure.index("Nothing else is waiting"), failure.index("select-window"))
+        for omitted in (
+            "OTHER_CLIENT",
+            "OTHER_KEY",
+            "OTHER_COMMAND",
+            "OLD_DISPATCH",
+            "OVERSIZED_TAIL",
+            "STARTUP_NOISE",
+        ):
+            self.assertNotIn(omitted, failure)
+
+    def test_timeout_with_no_matching_dispatch_keeps_the_state(self) -> None:
+        failure = self.timeout_with_messages("01:04: /dev/pts/testing key a: OTHER_CLIENT")
+        self.assertIn("fixture snapshot", failure)
+        self.assertIn("recorded jump dispatches=0", failure)
+        self.assertIn("key a commands (newest first)=[]", failure)
+        self.assertNotIn("OTHER_CLIENT", failure)
 
 
 class RedrawObservationTest(unittest.TestCase):
