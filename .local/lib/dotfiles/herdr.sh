@@ -30,10 +30,12 @@ _herdr_target() {
 # Keep both in the lock so the installer and config checks agree.
 _herdr_pin() {
   local lock=${1:-$HOME/.config/shdeps/hooks.d/herdr-build.lock}
-  local version repository tag extra
+  local version repository tag extra LC_ALL=C
+  # A stable version can carry a build label without becoming a prerelease.
+  local reported='^v(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}(\+[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*)?$'
   [[ -f $lock && -r $lock ]] &&
     IFS=' ' read -r version repository tag extra <"$lock" &&
-    [[ -z $extra && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ &&
+    [[ -z $extra && $version =~ $reported &&
       $repository =~ ^[a-zA-Z0-9][a-zA-Z0-9-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*$ &&
       $tag =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] || return 1
   REPLY=$version
