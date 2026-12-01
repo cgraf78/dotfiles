@@ -26,6 +26,8 @@ different installed font. Native rendering, title bars, and effects differ
 between applications.
 
 The original palette comes from WezTerm's built-in Night Owl (Gogh) scheme.
+The Herdr merge hook also uses shared palette colors for its UI. Its
+adapter keeps the colors for Herdr-only surfaces and status indicators.
 Shared changes are covered by the terminal profile, iTerm2, and WezTerm suites.
 
 | Shared setting | WezTerm | Terminal | iTerm2 |

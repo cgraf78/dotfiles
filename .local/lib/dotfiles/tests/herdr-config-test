@@ -14,10 +14,15 @@ conf=$home/.config/shdeps
 bin=$fixture/"bin with space 'quotes\" and \\ slash"
 xdg=$home/xdg
 config=$xdg/herdr/config.toml
+appearance=$home/.config/terminal/settings.json
+theme_dir=$home/.config/dot/merge-hooks.d/herdr
 hook=$source_home/.local/lib/dotfiles/merge-hooks.d/herdr.sh
 pin=$source_home/.config/shdeps/hooks.d/herdr-build.lock
 asset=$fixture/herdr.toml
-mkdir -p "$conf/hooks.d" "$bin" "$xdg"
+mkdir -p "$conf/hooks.d" "$bin" "$xdg" "${appearance%/*}"
+cp "$source_home/.config/terminal/settings.json" "$appearance"
+mkdir -p "${theme_dir%/*}"
+cp -R "$source_home/.config/dot/merge-hooks.d/herdr" "$theme_dir"
 _test_load_dot_merge_api || exit 1
 
 cat >"$bin/herdr" <<'EOF'
@@ -29,6 +34,21 @@ case "$*" in
       printf 'parser diagnostic containing a private fixture value\n' >&2
       exit 1
     fi
+    # The native validator rejects adding entries to the sealed probe table.
+    if grep -Fxq 'theme = {}' "$HERDR_CONFIG_PATH" && grep -Eq '^\[theme(\.|\])' "$HERDR_CONFIG_PATH"; then
+      exit 1
+    fi
+    if grep -Fq '"__dotfiles_invalid__"' "$HERDR_CONFIG_PATH" ||
+      { grep -Eq '^ui\.' "$HERDR_CONFIG_PATH" && grep -Fxq '[ui]' "$HERDR_CONFIG_PATH"; } ||
+      { grep -Eq '^(ui\.)?toast\.' "$HERDR_CONFIG_PATH" && grep -Fxq '[ui.toast]' "$HERDR_CONFIG_PATH"; }; then
+      exit 1
+    fi
+    for setting in status_indicators delivery enabled; do
+      # Fixtures only name these fields in their documented UI tables.
+      if (( $(grep -Ec "(^|\.)$setting = " "$HERDR_CONFIG_PATH") > 1 )); then
+        exit 1
+      fi
+    done
     [[ -s $HERDR_CONFIG_PATH ]]
     ;;
   *) exit 99 ;;
@@ -114,6 +134,10 @@ _assert_exit 'a supported account publishes a validated config without enrollmen
 )"
 _assert_file_exists 'activation publishes in the application XDG config directory' "$config"
 _assert_contains 'activation uses Termnav provider settings' 'split_vertical = "prefix+%"' "$(cat "$config")"
+_assert_contains 'activation adds the Night Owl panel colors' 'panel_bg = "#0b2942"' "$(cat "$config")"
+_assert_contains 'activation sets the accent from the shared terminal palette' 'accent = "#82aaff"' "$(cat "$config")"
+_assert_contains 'activation uses distinct status symbols' 'status_indicators = "symbols"' "$(cat "$config")"
+_assert_contains 'activation uses in-client agent notification delivery' 'delivery = "herdr"' "$(cat "$config")"
 if command -v python3 >/dev/null 2>&1; then
   # The profile stores Herdr shell commands as TOML basic strings. JSON
   # decodes the same escapes for this single-line fixture. A stripped PATH
@@ -148,6 +172,81 @@ _assert_eq 'deferred activation leaves the existing config inode intact' "$inode
   "$(stat -c %i "$config" 2>/dev/null || stat -f %i "$config")"
 mv "$fixture/hidden.toml" "$asset"
 
+jq '.colors.ansi[4] = "#123456"' "$appearance" >"$fixture/appearance.json"
+mv "$fixture/appearance.json" "$appearance"
+printf '[ui]\ncopy_on_select = false\n' >"${config%/*}/local.toml"
+_assert_exit 'a shared palette change can be applied with unrelated local settings' 0 "$(
+  _merge "$ver" >/dev/null
+  echo $?
+)"
+_assert_contains 'the changed palette is rendered on the next update' 'accent = "#123456"' "$(cat "$config")"
+_assert_contains 'unrelated local settings are retained' 'copy_on_select = false' "$(cat "$config")"
+_assert_contains 'an unrelated UI setting keeps the default status symbols' 'status_indicators = "symbols"' "$(cat "$config")"
+_assert_contains 'an unrelated UI setting keeps the default toast delivery' 'delivery = "herdr"' "$(cat "$config")"
+
+printf '[ui.toast]\ndelivery = "off"\ndelay_seconds = 2\n' >"${config%/*}/local.toml"
+_assert_exit 'local toast override merges with other defaults' 0 "$(
+  _merge "$ver" >/dev/null
+  echo $?
+)"
+_assert_contains 'explicit toast delivery wins' 'delivery = "off"' "$(cat "$config")"
+_assert_contains 'local toast delay is retained' 'delay_seconds = 2' "$(cat "$config")"
+_assert_not_contains 'managed delivery does not duplicate the local key' 'delivery = "herdr"' "$(cat "$config")"
+_assert_contains 'local toast delivery does not suppress default status symbols' 'status_indicators = "symbols"' "$(cat "$config")"
+
+printf '[ui]\nstatus_indicators = "dots"\n\n[ui.toast]\ndelay_seconds = 3\n' >"${config%/*}/local.toml"
+_assert_exit 'local status override merges with other defaults' 0 "$(
+  _merge "$ver" >/dev/null
+  echo $?
+)"
+_assert_contains 'explicit status style wins' 'status_indicators = "dots"' "$(cat "$config")"
+_assert_not_contains 'managed symbols do not duplicate the local key' 'status_indicators = "symbols"' "$(cat "$config")"
+_assert_contains 'an unrelated toast setting keeps the default delivery' 'delivery = "herdr"' "$(cat "$config")"
+
+printf '[ui.toast]\nenabled = false\n' >"${config%/*}/local.toml"
+_assert_exit 'legacy toast preference merges with other defaults' 0 "$(
+  _merge "$ver" >/dev/null
+  echo $?
+)"
+_assert_contains 'legacy toast switch is retained' 'enabled = false' "$(cat "$config")"
+_assert_not_contains 'managed delivery does not shadow a legacy toast preference' 'delivery = "herdr"' "$(cat "$config")"
+printf '[ui]\ncopy_on_select = false\n' >"${config%/*}/local.toml"
+
+mv "$appearance" "$fixture/appearance.backup"
+printf '{"colors":{"foreground":"invalid"}}\n' >"$appearance"
+cp "$config" "$fixture/valid-theme.toml"
+_assert_exit 'an invalid shared palette fails without publishing' 1 "$(
+  _merge "$ver" >/dev/null 2>&1
+  echo $?
+)"
+_assert_eq 'palette generation failure preserves the previous configuration' \
+  "$(cat "$fixture/valid-theme.toml")" "$(cat "$config")"
+mv "$fixture/appearance.backup" "$appearance"
+
+printf 'alternate\n' >"$theme_dir/theme"
+printf '[theme]\nname = "dracula"\n\n[theme.custom]\naccent = "#123abc"\n' >"$theme_dir/themes/alternate.toml"
+_assert_exit 'a selected custom TOML theme applies without editing the hook' 0 "$(
+  _merge "$ver" >/dev/null
+  echo $?
+)"
+_assert_contains 'the alternate theme config is installed' 'accent = "#123abc"' "$(cat "$config")"
+_assert_not_contains 'the alternate theme replaces the default theme' 'panel_bg = "#0b2942"' "$(cat "$config")"
+cp "$config" "$fixture/valid-theme.toml"
+printf '[invalid\n' >"$theme_dir/themes/alternate.toml"
+_assert_exit 'an invalid theme fails even with unrelated host-local settings' 1 "$(
+  _merge "$ver" >/dev/null 2>&1
+  echo $?
+)"
+_assert_eq 'native theme validation preserves the previous config' \
+  "$(cat "$fixture/valid-theme.toml")" "$(cat "$config")"
+printf 'missing-theme\n' >"$theme_dir/theme"
+_assert_exit 'an unknown theme selection does not publish' 1 "$(
+  _merge "$ver" >/dev/null 2>&1
+  echo $?
+)"
+_assert_eq 'a missing theme preserves the previous config' "$(cat "$fixture/valid-theme.toml")" "$(cat "$config")"
+printf 'night-owl\n' >"$theme_dir/theme"
+
 cp "$config" "$fixture/previous.toml"
 printf '[invalid\n' >"${config%/*}/local.toml"
 invalid=$(_merge "$ver" 2>&1)
@@ -171,6 +270,14 @@ _assert_exit 'explicit adoption via local fragment succeeds' 0 "$(
 )"
 _assert_contains 'adopted config includes existing settings' 'name = "keep-me"' "$(cat "$config")"
 _assert_contains 'adopted config includes provider keys' 'split_vertical = "prefix+%"' "$(cat "$config")"
+_assert_not_contains 'the managed theme does not override a local theme' 'panel_bg = "#0b2942"' "$(cat "$config")"
+printf '[theme.custom.light]\naccent = "#123abc"\n' >"${config%/*}/local.toml"
+_assert_exit 'a local theme subtable is sufficient to replace the managed palette' 0 "$(
+  _merge "$ver" >/dev/null
+  echo $?
+)"
+_assert_contains 'the host-local theme subtable is kept' '[theme.custom.light]' "$(cat "$config")"
+_assert_not_contains 'a custom subtable is not mixed with the default' 'auto_switch = false' "$(cat "$config")"
 
 echo '=== diagnostics do not start a session ==='
 _doctor() (

@@ -34,10 +34,100 @@ _herdr_render() {
   _herdr_render_keys "$profile" "$executable"
 }
 
+_herdr_default_theme() {
+  local settings_dir="$HOME/.config/dot/merge-hooks.d/herdr" name source
+  if [[ ! -r $settings_dir/theme ]] || ! IFS= read -r name <"$settings_dir/theme" ||
+    [[ ! $name =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+    return 1
+  fi
+  source="$settings_dir/themes/$name"
+  if [[ -f $source.toml && -s $source.toml && ! -e $source.jq ]]; then
+    cat -- "$source.toml"
+  elif [[ -f $source.jq && -s $source.jq && ! -e $source.toml ]]; then
+    jq -er -f "$source.jq" "$HOME/.config/terminal/settings.json" 2>/dev/null
+  else
+    return 1
+  fi
+}
+
+_herdr_check_config() {
+  # Native diagnostics can include literal values from a user's local.toml.
+  HERDR_CONFIG_PATH="$1" "$HERDR_BINARY" config check >/dev/null 2>&1
+}
+
+# Try one insertion without editing the user's fragment. A native TOML
+# duplicate rejects an explicit setting. The legacy toast switch can coexist
+# with delivery, so test it independently before adding the canonical default.
+_herdr_try_default() {
+  local temporary=$1 before=$2 after=$3 key=$4 value=$5 legacy=$6 verify_type=$7
+  local candidate="$before$key = $value$after"
+  printf '%s\n' "$candidate" >"$temporary" || return 1
+  _herdr_check_config "$temporary" || return 1
+  if [[ -n $legacy ]]; then
+    printf '%s%s = false%s\n' "$before" "$legacy" "$after" >"$temporary" || return 1
+    _herdr_check_config "$temporary" || return 1
+  fi
+  if ((verify_type)); then
+    # Text that merely looks like a TOML opening can be inside a string.
+    # Adding an invalid enum there would not fail native validation.
+    printf '%s%s = "__dotfiles_invalid__"%s\n' "$before" "$key" "$after" >"$temporary" || return 1
+    _herdr_check_config "$temporary" && return 1
+  fi
+  REPLY=$candidate
+}
+
+# Within an existing UI table, try both legal relative toast key spellings.
+_herdr_try_table_default() {
+  local temporary=$1 before=$2 after=$3 key=$4 value=$5 legacy=$6
+  _herdr_try_default "$temporary" "$before" "$after" "${key#ui.}" "$value" "${legacy#ui.}" 1 ||
+    { [[ $key == ui.toast.* ]] &&
+      _herdr_try_default "$temporary" "$before" "$after" "${key#ui.toast.}" "$value" "${legacy#ui.toast.}" 1; }
+}
+
+# Try a root dotted key first, then the matching explicit table or inline
+# table. Herdr's native parser is the authority on each candidate, including
+# table and key aliases. An explicit setting leaves the original text intact.
+_herdr_add_default() {
+  local base=$1 temporary=$2 key=$3 value=$4 legacy=${5:-} line remainder=$1
+  local before='' after table_header='^[[:space:]]*\[[^[]'
+  local inline_key='^[[:space:]]*[^#=]*(ui|toast|\\[uU])[^=]*='
+  local inline_start inline_end lead inline_tail comma
+  if _herdr_try_default "$temporary" "${base%%$'\n'*}"$'\n' $'\n'"${base#*$'\n'}" \
+    "$key" "$value" "$legacy" 0; then
+    return
+  fi
+  while [[ -n $remainder ]]; do
+    line=${remainder%%$'\n'*}
+    remainder=${remainder#"$line"}
+    remainder=${remainder#$'\n'}
+    after=$'\n'"$remainder"
+    if [[ $line =~ $table_header ]]; then
+      # Let native validation resolve the table name, including escaped
+      # quoted keys, instead of interpreting TOML header syntax ourselves.
+      _herdr_try_table_default "$temporary" "$before$line"$'\n' "$after" "$key" "$value" "$legacy" && return
+    fi
+    if [[ $line =~ $inline_key ]]; then
+      inline_start=$before
+      inline_tail=$line
+      while [[ $inline_tail == *'{'* ]]; do
+        lead=${inline_tail%%\{*}'{'
+        inline_start+=$lead
+        inline_tail=${inline_tail#"$lead"}
+        comma=','
+        [[ $inline_tail =~ ^[[:space:]]*\} ]] && comma=''
+        inline_end="$comma$inline_tail$after"
+        _herdr_try_table_default "$temporary" "$inline_start " "$inline_end" "$key" "$value" "$legacy" && return
+      done
+    fi
+    before+="$line"$'\n'
+  done
+  REPLY=$base
+}
+
 merge() (
   _herdr_target || return 0
 
-  local config generation profile temporary status
+  local config generation profile temporary status local_config base use_default=1
   dot_xdg_path config herdr/config.toml || return
   config=$REPLY
   if [[ -e $config || -L $config ]] && ! _herdr_config_owned "$config"; then
@@ -72,14 +162,28 @@ merge() (
   dot_sibling_tmp_for "$config" || return
   temporary=$REPLY
   trap 'rm -f -- "$temporary"' EXIT
-  if ! _herdr_render "${config%/*}/local.toml" "$profile" "$HERDR_TERMNAV_BINARY" >"$temporary"; then
+  local_config="${config%/*}/local.toml"
+  if ! base=$(_herdr_render "$local_config" "$profile" "$HERDR_TERMNAV_BINARY"); then
     dot_hook_warn '  Herdr config could not be rendered; check local.toml and the installed Termnav profile'
     return 1
   fi
-  # Native parser errors can include literal values from the account's
-  # local.toml. Keep those out of unattended update logs.
-  if ! HERDR_CONFIG_PATH="$temporary" "$HERDR_BINARY" config check >/dev/null 2>&1; then
-    dot_hook_warn '  Herdr rejected the candidate configuration; check local.toml for syntax errors or conflicting keys'
+  _herdr_add_default "$base" "$temporary" ui.status_indicators '"symbols"'
+  _herdr_add_default "$REPLY" "$temporary" ui.toast.delivery '"herdr"' ui.toast.enabled
+  base=$REPLY
+  if [[ -f $local_config ]]; then
+    # A TOML inline table is sealed. The native parser rejects this probe
+    # if any local theme key or subtable already defines that namespace.
+    # Ordinary UI settings pass. The probe itself is never published.
+    printf 'theme = {}\n%s\n' "$base" >"$temporary" || return
+    _herdr_check_config "$temporary" || use_default=0
+  fi
+  printf '%s\n' "$base" >"$temporary" || return
+  if ((use_default)) && ! { printf '\n' && _herdr_default_theme; } >>"$temporary"; then
+    dot_hook_warn '  Herdr could not render the selected theme; check the theme and shared terminal settings'
+    return 1
+  fi
+  if ! _herdr_check_config "$temporary"; then
+    dot_hook_warn '  Herdr rejected the candidate configuration; check theme and local.toml syntax'
     return 1
   fi
   if [[ -f $config && ! -L $config ]] && cmp -s "$temporary" "$config"; then
