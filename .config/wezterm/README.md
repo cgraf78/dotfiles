@@ -206,7 +206,7 @@ terminal-boundary action.
 
 With the managed Herdr key profile and a Termnav release that detects the
 attachment, `Ctrl-Tab`, `Ctrl-Shift-Tab`, `Alt-Shift-[`, and `Alt-Shift-]` go
-directly to stock Herdr. They select or reorder Herdr tabs using its native
+directly to Herdr. They select or reorder Herdr tabs using its native
 bindings, even when an editor is open there. They are never replayed in
 WezTerm or the editor, even if Herdr has no other tab. Use `Ctrl-{` and
 `Ctrl-}` to select outer WezTerm tabs or drag a WezTerm tab to reorder it.

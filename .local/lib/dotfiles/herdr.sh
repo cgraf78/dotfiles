@@ -26,12 +26,22 @@ _herdr_target() {
   REPLY=$system-$arch
 }
 
-# Read the sole version pin as data. Callers may override the installed lock
-# path when a public hook receives its configured source from Shdeps.
+# A release tag may name a rebuild without changing the runtime's version.
+# Keep both in the lock so the installer and config checks agree.
 _herdr_pin() {
   local lock=${1:-$HOME/.config/shdeps/hooks.d/herdr-build.lock}
-  [[ -f $lock && -r $lock ]] && IFS= read -r REPLY <"$lock" &&
-    [[ $REPLY =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+  local version repository tag extra
+  [[ -f $lock && -r $lock ]] &&
+    IFS=' ' read -r version repository tag extra <"$lock" &&
+    [[ -z $extra && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ &&
+      $repository =~ ^[a-zA-Z0-9][a-zA-Z0-9-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*$ &&
+      $tag =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] || return 1
+  REPLY=$version
+  # These outputs are used by the Shdeps install hook, not config consumers.
+  # shellcheck disable=SC2034
+  HERDR_RELEASE_REPO=$repository
+  # shellcheck disable=SC2034
+  HERDR_RELEASE_TAG=$tag
 }
 
 _herdr_version_matches() {

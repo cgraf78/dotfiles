@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Install the supported Herdr binary directly from the pinned upstream release.
+# Install the supported Herdr binary directly from the locked GitHub release.
 
 # shellcheck source=/dev/null
 . "$HOME/.local/lib/dotfiles/herdr.sh" || return
@@ -12,7 +12,7 @@ _herdr_prepare() {
   HERDR_PIN=$REPLY
   HERDR_SHA=$(awk -v label="$label" '$1 == label && NF == 2 {print $2}' "$_HERDR_LOCK") || return
   [[ $HERDR_SHA =~ ^[0-9a-f]{64}$ ]] || return 1
-  HERDR_URL="https://github.com/herdrdev/herdr/releases/download/$HERDR_PIN/herdr-$label"
+  HERDR_URL="https://github.com/$HERDR_RELEASE_REPO/releases/download/$HERDR_RELEASE_TAG/herdr-$label"
 }
 
 _herdr_sha_matches() {
@@ -30,7 +30,8 @@ _herdr_locations() {
   payloads=$(shdeps_install_dir) || return
   public_bin=$(shdeps_bin_dir) || return
   [[ $payloads == /* && $public_bin == /* ]] || return 1
-  # Separate the managed payload from Herdr's native data and session state.
+  # Keep ownership and the public symlink stable when the release source
+  # changes. This install root is separate from Herdr's data and live sessions.
   HERDR_INSTALL_ROOT=${payloads%/}/herdrdev/herdr
   HERDR_PUBLIC=${public_bin%/}/herdr
 }
@@ -57,7 +58,7 @@ exists() {
 
 version() {
   _herdr_target && _herdr_prepare "$REPLY" && _herdr_current || return 1
-  printf '%s\n' "$HERDR_PIN"
+  printf '%s\n' "$HERDR_RELEASE_TAG"
 }
 
 install() (
@@ -67,7 +68,7 @@ install() (
     return 1
   fi
   if [[ -e $HERDR_PUBLIC || -L $HERDR_PUBLIC ]] && ! _herdr_owned_link; then
-    # An existing exact upstream binary satisfies the pin, but neither
+    # An existing exact binary satisfies the pin, but neither
     # update nor prune may take ownership of that user-installed path.
     _herdr_current && return 0
     shdeps_warn "  preserving unmanaged Herdr command: $HERDR_PUBLIC; retire it before installing the pinned build"
