@@ -89,10 +89,11 @@ tab controls are `Ctrl+B` then `n` or `p`; use its workspace controls only for
 extra groups of tabs. After `Ctrl+B`, press `"` to split below, `%` to split
 right, `,` to rename the tab, `Ctrl+A` for Go To, or `{` / `}` to reorder the
 current tab. `Ctrl+h/j/k/l` moves among Herdr panes and Neovim splits when
-the released Termnav editor adapter is loaded. This setup uses stock Herdr.
-Use Herdr's and WezTerm's own tab controls separately. Seamless tab handoff
-across Neovim, Herdr, and WezTerm needs client support stock Herdr does not
-yet provide. Nested multiplexers are also outside this integration.
+the released Termnav editor adapter is loaded. These bindings use Herdr's
+native actions. Use Herdr's and WezTerm's own tab controls separately.
+Seamless tab handoff across Neovim, Herdr, and WezTerm needs client support
+stock Herdr does not yet provide. Nested multiplexers are also outside this
+integration.
 
 ### Common tmux tasks in Herdr
 
@@ -176,13 +177,22 @@ patches narrow and track the upstream path that can retire them.
 
 ## Update the pin or roll back
 
-The first line of [herdr-build.lock](../.config/shdeps/hooks.d/herdr-build.lock)
-is the sole Herdr release pin. To bump it, read the upstream GitHub release and
-update the tag and all supported assets' SHA-256 digests together. Run
-`dot test herdr-config`, full `dot test`, and validate the resulting
-profile with the new Herdr binary on a supported test host before rollout.
-Let Shdeps update the binary rather than using Herdr's standalone updater.
-Do not replace the stock Herdr pin with a patched tab handoff build.
+[herdr-build.lock](../.config/shdeps/hooks.d/herdr-build.lock) owns the whole
+pin. Its first line holds the expected binary version, GitHub repository,
+and exact release tag, in that order. The other lines hold the per-platform
+SHA-256 digests. Update them together. Shdeps checks the bytes as well as
+the embedded version, so it can replace a build even if `herdr --version`
+doesn't change. `shdeps list` shows the selected release tag.
+
+Prefer the official `herdrdev/herdr` stable release once it includes the
+needed fix. For a temporary backport, use a verified immutable release from
+[Herdr Builds](https://github.com/cgraf78/herdr-builds) and take the version,
+tag, and digests from its published `snapshot.lock`. The current rebuild
+preserves outer-terminal hyperlinks with mouse mode on. It does not carry
+the experimental tab handoff. To return to stock or roll back, restore the
+previous source, tag, and checksums in this same lock format. Run
+`dot test herdr-config`, full `dot test`, and an isolated Shdeps update.
+Let Shdeps replace the binary through `dot update`, not Herdr's updater.
 
 To go back to tmux, use `ds --mux tmux` or unset your local `DOTFILES_MUX`
 override. You do not need to stop Herdr or remove any installation or

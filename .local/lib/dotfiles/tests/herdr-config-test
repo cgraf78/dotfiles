@@ -89,7 +89,7 @@ if [[ ! -f $pin ]]; then
   _test_summary
 fi
 cp "$pin" "$conf/hooks.d/herdr-build.lock"
-IFS= read -r ver <"$pin"
+IFS=' ' read -r ver _ <"$pin"
 ver=${ver#v}
 
 android=$(TEST_FIXTURE_PREFIX=/data/data/com.termux/files/usr _merge "$ver" 2>&1)
@@ -330,7 +330,7 @@ mv "$fixture/hidden.toml" "$asset"
 _assert_eq 'doctor does not warn about missing Herdr on Android' '' \
   "$(TEST_FIXTURE_PREFIX=/data/data/com.termux/files/usr _doctor "$ver")"
 
-echo '=== Shdeps verified upstream binary ==='
+echo '=== Shdeps verified release binary ==='
 install_hook=$source_home/.config/shdeps/hooks.d/herdr.sh
 install_root=$fixture/payloads
 fixture_public_bin=$fixture/public
@@ -347,9 +347,11 @@ printf '%s\n' 'not the upstream release' >"$fixture/corrupt"
 digest=$(sha256sum "$download" 2>/dev/null || shasum -a 256 "$download")
 digest=${digest%% *}
 cat >"$conf/hooks.d/herdr-build.lock" <<EOF
-v9.8.7
+v9.8.7 cgraf78/herdr-builds v9.8.7-pr123.1
 linux-x86_64 $digest
 EOF
+candidate_url=https://github.com/cgraf78/herdr-builds/releases/download/v9.8.7-pr123.1/herdr-linux-x86_64
+stock_url=https://github.com/herdrdev/herdr/releases/download/v9.8.7/herdr-linux-x86_64
 
 # Exercise the real Shdeps hook. Only the download, platform probe and Shdeps
 # API roots are doubled. Native archive transport is exercised separately.
@@ -385,7 +387,7 @@ _install() (
       fi
       shift
     done
-    [[ $url == https://github.com/herdrdev/herdr/releases/download/v9.8.7/herdr-linux-x86_64 && -n $output ]] || return 1
+    [[ $url == "${TEST_FIXTURE_URL:-$candidate_url}" && -n $output ]] || return 1
     cp "$mode" "$output"
   }
   # shellcheck source=/dev/null
@@ -419,6 +421,45 @@ _assert_exit 'the installed binary satisfies Shdeps' 0 "$(
   _install "$download" exists herdr
   echo $?
 )"
+_assert_eq 'Shdeps reports the release tag separately from the embedded version' \
+  'v9.8.7-pr123.1' "$(_install "$download" version herdr)"
+
+# The official and rebuilt files report the same --version. Test an actual
+# repin in both directions while retaining the existing managed symlink.
+cp "$conf/hooks.d/herdr-build.lock" "$fixture/candidate.lock"
+stock=$fixture/stock
+cp "$download" "$stock"
+printf '\n# stock payload\n' >>"$stock"
+stock_digest=$(sha256sum "$stock" 2>/dev/null || shasum -a 256 "$stock")
+stock_digest=${stock_digest%% *}
+cat >"$conf/hooks.d/herdr-build.lock" <<EOF
+v9.8.7 herdrdev/herdr v9.8.7
+linux-x86_64 $stock_digest
+EOF
+old_link=$(readlink "$fixture_public_bin/herdr")
+_assert_exit 'a matching embedded version cannot hide a different pinned build' 1 "$(
+  _install "$stock" exists herdr
+  echo $?
+)"
+_assert_exit 'the previous release can be restored without changing the hook' 0 "$(
+  TEST_FIXTURE_URL=$stock_url _install "$stock" install herdr
+  echo $?
+)"
+_assert_eq 'rollback replaces the installed bytes' "$(cat "$stock")" "$(cat "$fixture_public_bin/herdr")"
+cp "$fixture/candidate.lock" "$conf/hooks.d/herdr-build.lock"
+_assert_exit 'the rebuilt release replaces the stock build at the same version' 0 "$(
+  _install "$download" install herdr
+  echo $?
+)"
+_assert_eq 'the repin retains the existing managed public link' "$old_link" "$(readlink "$fixture_public_bin/herdr")"
+_assert_eq 'the repin installs exactly the rebuilt bytes' "$(cat "$download")" "$(cat "$fixture_public_bin/herdr")"
+
+printf 'v9.8.7 https://example.invalid v9.8.7\nlinux-x86_64 %s\n' "$digest" >"$conf/hooks.d/herdr-build.lock"
+invalid_pin=$(_install "$download" install herdr 2>&1)
+_assert_exit 'a malformed release source is rejected' 1 "$?"
+_assert_contains 'invalid lock reports pin resolution failure' 'no supported pinned asset' "$invalid_pin"
+cp "$fixture/candidate.lock" "$conf/hooks.d/herdr-build.lock"
+
 _assert_exit 'Shdeps can remove its command' 0 "$(
   _install "$download" uninstall herdr
   echo $?
