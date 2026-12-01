@@ -1,28 +1,30 @@
 # Herdr TUI alongside tmux
 
-Herdr is optional. Installing it does not change tmux, automatic tmux attach
-on SSH login, the current ET path, or the terminal you use. Agents run under
-your normal user account on the destination host. A WezTerm client on another
-OS only needs SSH, not a local Herdr installation.
+Dotfiles installs Herdr on supported hosts, but tmux remains the default.
+Nothing starts a Herdr server until you choose to use it. Automatic tmux
+attach on SSH login, the existing ET path, and the terminal you use are
+unchanged. Agents run under your normal user account on the destination host.
+A WezTerm client on another OS needs only SSH to connect.
 
-## Enable on the host where agents run
+## Install and update
 
 Run this as the user who will run Herdr, not as root:
 
 ```sh
-ln -s herdr.opt-in "$HOME/.config/shdeps/99-herdr.local.conf"
 dot update
 dot doctor
 ```
 
-The ignored local link enables the Shdeps dependency and the Dot config hook
-together. The pinned upstream Herdr packages cover x86-64 and ARM64 Linux,
-WSL, and macOS where the upstream binary runs. A pre-existing Herdr command in
-the Shdeps bin directory is retained if it already matches the pinned asset.
+The base Shdeps manifest and merge hook cover x86-64 and ARM64 Linux, WSL,
+and macOS. Root and Termux are excluded. A pre-existing Herdr command in the
+Shdeps bin directory is retained if it already matches the pinned asset.
 If it does not match, the installer reports the collision and leaves it
 untouched. `dot doctor` reports the executable actually picked from `PATH`,
 missing prerequisites, and whether the config is managed, without starting a
-server. Termnav must be new enough to ship its Herdr key profile.
+server. When a cached Termnav release doesn't yet ship the Herdr key profile,
+`dot update` leaves the config unchanged. Run `dot update -f` to refresh it
+immediately. If you've disabled Dot's dependency provider, update still works
+without Herdr or Termnav, but you'll need to supply both tools to use this setup.
 
 ### Keep or adopt an existing config
 
@@ -50,6 +52,12 @@ keep your config unmanaged and merge the key profile by hand. No invalid
 candidate replaces an existing managed config.
 
 ## Attach and switch projects
+
+Use `ds --mux herdr` for the local session named `ds` or `ds --mux herdr NAME`
+for another name. Set `DOTFILES_MUX=herdr` to select Herdr for local `ds`
+launches in your shell. Dotfiles defaults to `DOTFILES_MUX=tmux` when no
+preference is set, and an explicit `--mux` wins. For a remote Herdr session,
+use `ds --mux herdr NAME @HOST -c ssh`.
 
 Open a plain SSH login with `sshn HOST`, or disable automatic tmux for a normal
 SSH login with `NO_TMUX=1` where that environment variable is already passed.
@@ -87,12 +95,10 @@ The first line of [herdr-build.lock](../.config/shdeps/hooks.d/herdr-build.lock)
 is the sole Herdr release pin. To bump it, read the upstream GitHub release and
 update the tag and all supported assets' SHA-256 digests together. Run
 `dot test herdr-config`, full `dot test`, and validate the resulting
-profile with the new Herdr binary on an enrolled test host before rollout.
+profile with the new Herdr binary on a supported test host before rollout.
 Let Shdeps update the binary rather than using Herdr's standalone updater.
 
-To roll back, stop selecting Herdr and use tmux normally. Leave enrollment in
-place until any Herdr sessions you still want to use have ended. After you
-remove the ignored enrollment link, the next `dot update` can prune the
-managed executable and link. That does not delete config or session state,
-but it does remove the command you use to reattach. You can restore your
-backup once enrollment is disabled.
+To go back to tmux, use `ds --mux tmux` or unset your local `DOTFILES_MUX`
+override. You do not need to stop Herdr or remove any installation or
+session state. To restore an unmanaged config backup, replace the managed
+config with the backup. Subsequent updates preserve the unmanaged file.

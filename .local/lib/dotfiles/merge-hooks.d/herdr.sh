@@ -35,23 +35,28 @@ _herdr_render() {
 }
 
 merge() (
-  _herdr_enrolled || return 0
-  dot_hook_platform_match 'linux,wsl,macos,!android' || return 0
+  _herdr_target || return 0
 
-  local config generation profile temporary
+  local config generation profile temporary status
   dot_xdg_path config herdr/config.toml || return
   config=$REPLY
   if [[ -e $config || -L $config ]] && ! _herdr_config_owned "$config"; then
     dot_hook_warn "  preserving unmanaged Herdr config: $config (see docs/herdr.md)"
     return 0
   fi
-  if ! _herdr_probe; then
+  _herdr_probe || {
+    status=$?
+    # Dot permits provider-disabled clients. An absent user-managed tool
+    # belongs in doctor, not their update output. Shdeps reports its own
+    # installation errors. A present, incompatible binary is different.
+    ((status == _HERDR_MISSING)) && return 0
     dot_hook_warn "  Herdr: $REPLY"
     return 1
-  fi
+  }
   if ! _herdr_termnav_profile; then
-    dot_hook_warn '  Herdr: the Termnav Herdr profile is missing; update Termnav'
-    return 1
+    # Normal dependency refresh may keep a cached older Termnav release.
+    dot_hook_warn '  Herdr: the Termnav Herdr profile is missing; use dot update -f to refresh now'
+    return 0
   fi
   profile=$REPLY
 

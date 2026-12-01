@@ -362,9 +362,9 @@ TOOL_COMMANDS
   # Root-gated hooks change system state, so the privilege check must precede
   # even the tool probe; ordinary user updates never touch them.
   root_gated_hooks=sshd
-  # An opted-in account must diagnose a missing tool instead of silently
-  # skipping it. The focused Herdr suite owns this separate enrollment gate.
-  enrolled_hooks=herdr
+  # Herdr diagnoses missing tools only on platforms and accounts with a
+  # supported build. Its focused suite owns this separate platform gate.
+  platform_gated_hooks=herdr
   merge_hook_inventory_home=$(_tmpdir)
   mkdir -p "$merge_hook_inventory_home/.local/lib/dotfiles/merge-hooks.d/lib"
   printf '# tracked base hook\n' \
@@ -417,9 +417,9 @@ TOOL_COMMANDS
 
   classified_hooks=$(_dot_test_merge_hook_names "$REAL_HOME")
   _assert_eq "merge hook gates: every base hook is classified" \
-    "$(printf '%s\n%s\n%s\n' "$tool_gated_hooks" "$root_gated_hooks" "$enrolled_hooks" | LC_ALL=C sort)" \
+    "$(printf '%s\n%s\n%s\n' "$tool_gated_hooks" "$root_gated_hooks" "$platform_gated_hooks" | LC_ALL=C sort)" \
     "$classified_hooks"
-  # Overlay and enrollment-gated hooks probe their own tools. An overlay
+  # Overlay and platform-gated hooks probe their own tools. An overlay
   # identity added back here would make base track that overlay's apps again.
   # `declare -f` prints
   # each case label on its own line; any label but the `*` default is taken

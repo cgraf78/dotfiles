@@ -400,6 +400,14 @@ for own_sh in bash zsh; do
   _assert_eq "env ownership ($own_sh): missing values are filled" \
     "$OWN_RG|--bind=ctrl-n:down,ctrl-p:up,ctrl-d:half-page-down,ctrl-u:half-page-up,alt-j:down,alt-k:up" \
     "$(own_run "$own_sh_bin" -c "$PROBE_RG")"
+  _assert_eq "env ownership ($own_sh): tmux is the shell default" \
+    tmux "$(own_run "$own_sh_bin" -c 'printenv DOTFILES_MUX')"
+  _assert_eq "env ownership ($own_sh): interactive shell defaults to tmux too" \
+    tmux "$(own_run "$own_sh_bin" -i -c 'printenv DOTFILES_MUX')"
+  _assert_eq "env ownership ($own_sh): login reload preserves a caller's Herdr selection" \
+    herdr "$(own_run DOTFILES_MUX=herdr "$own_sh_bin" -l -c 'printenv DOTFILES_MUX')"
+  _assert_eq "env ownership ($own_sh): child reload preserves a caller's Herdr selection" \
+    herdr "$(own_run DOTFILES_MUX=herdr "$own_sh_bin" -c 'printenv DOTFILES_MUX')"
   _assert_eq "env ownership ($own_sh): inherited values are kept" \
     "/caller/rg|--caller" \
     "$(own_run RIPGREP_CONFIG_PATH=/caller/rg FZF_DEFAULT_OPTS=--caller \

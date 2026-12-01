@@ -26,6 +26,9 @@ esac
 
 export LANG="${LANG:-en_US.UTF-8}"
 _shell_env_set DS_SSH_AUTO_ATTACH ds
+# This is a launch preference, not SSH attach policy. Preserve even a
+# caller's explicit selection in login shells that reload dotfiles.
+_shell_env_set DOTFILES_MUX "${DOTFILES_MUX-tmux}"
 _shell_env_set RIPGREP_CONFIG_PATH "$HOME/.config/ripgrep/config"
 _shell_env_set FZF_DEFAULT_OPTS '--bind=ctrl-n:down,ctrl-p:up,ctrl-d:half-page-down,ctrl-u:half-page-up,alt-j:down,alt-k:up'
 # A test or tool that points shdeps at a fixture config keeps it in every

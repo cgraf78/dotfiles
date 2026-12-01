@@ -5,7 +5,7 @@ always-active `dotfiles` repository. Executable hooks live under
 `~/.local/lib/dotfiles/merge-hooks.d/`.
 
 Base owns agent-rule aggregation, cron, global ignore policy, SSH, tmux,
-WezTerm, opt-in Herdr, macOS Terminal, iTerm2, and Karabiner integration. Some
+WezTerm, Herdr, macOS Terminal, iTerm2, and Karabiner integration. Some
 instance directories here
 (`ssh/`, `tmux/`, `wezterm/`) hold only a README. Two base hooks have no
 directory in this tree at all: `sshd.sh` installs Termnav's system sshd
@@ -37,7 +37,7 @@ the owning overlay. Base inputs and hook instances currently cover:
   the pre-sync hook;
 - per-account GitHub transport policy (SSH or token-authenticated HTTPS),
   documented in [`github-transport/README.md`](github-transport/README.md);
-- opt-in [Herdr configuration](herdr/README.md) based on the installed
+- [Herdr configuration](herdr/README.md) based on the installed
   Termnav key profile;
 - the tmux reload and the WSL-only copy of the WezTerm config into the
   Windows home, declared by README-only instance directories.

@@ -1,13 +1,29 @@
 # shellcheck shell=bash
-# Shared policy for the opt-in Shdeps hook, Dot merge, and Dot doctor.
+# Shared policy for the Shdeps hook, Dot merge, and Dot doctor.
 
 _HERDR_CONFIG_MARKER='# dot-managed:herdr'
+_HERDR_MISSING=2
 
-_herdr_enrolled() {
-  local shdeps_config=$HOME/.config/shdeps
-  [[ $EUID != 0 && -f $shdeps_config/herdr.opt-in &&
-    -L $shdeps_config/99-herdr.local.conf &&
-    $shdeps_config/99-herdr.local.conf -ef $shdeps_config/herdr.opt-in ]]
+# Shdeps filters the manifest by OS and account. These checks share the exact
+# upstream build support with the config and doctor hooks. WSL uses Linux
+# assets; Termux also reports Linux but has no managed Herdr build.
+_herdr_target() {
+  [[ $EUID != 0 && -z ${ANDROID_ROOT:-}${TERMUX_VERSION:-} &&
+    ${PREFIX:-} != */com.termux/* && ${OSTYPE:-} != linux-android* ]] || return 1
+  local system arch
+  system=$(uname -s) || return
+  arch=$(uname -m) || return
+  case $system in
+    Linux) system=linux ;;
+    Darwin) system=macos ;;
+    *) return 1 ;;
+  esac
+  case $arch in
+    x86_64 | amd64) arch=x86_64 ;;
+    aarch64 | arm64) arch=aarch64 ;;
+    *) return 1 ;;
+  esac
+  REPLY=$system-$arch
 }
 
 # Read the sole version pin as data. Callers may override the installed lock
@@ -26,12 +42,14 @@ _herdr_version_matches() {
 }
 
 # Resolve the effective executable so a different PATH entry doesn't silently
-# use an incompatible runtime. REPLY explains failure without starting it.
+# use an incompatible runtime. Return a distinct status when tools are absent
+# so optional dependency providers can leave config unchanged. REPLY explains
+# the result without starting a server.
 _herdr_probe() {
   local expected
   HERDR_BINARY=$(type -P herdr) || {
     REPLY='the Herdr executable is missing from PATH'
-    return 1
+    return "$_HERDR_MISSING"
   }
   _herdr_pin || {
     REPLY='the Herdr build lock is missing or invalid'

@@ -1,24 +1,15 @@
 # shellcheck shell=bash
-# Install the opted-in Herdr binary directly from the pinned upstream release.
+# Install the supported Herdr binary directly from the pinned upstream release.
 
 # shellcheck source=/dev/null
 . "$HOME/.local/lib/dotfiles/herdr.sh" || return
 
 _HERDR_LOCK=${BASH_SOURCE[0]%/*}/herdr-build.lock
 
-_herdr_asset() {
-  local platform arch label
-  _herdr_pin "$_HERDR_LOCK" || return 1
+_herdr_prepare() {
+  local label=$1
+  _herdr_locations && _herdr_pin "$_HERDR_LOCK" || return 1
   HERDR_PIN=$REPLY
-  platform=$(shdeps_platform) || return
-  arch=$(uname -m) || return
-  case $platform:$arch in
-    linux:x86_64 | linux:amd64 | wsl:x86_64 | wsl:amd64) label=linux-x86_64 ;;
-    linux:aarch64 | linux:arm64 | wsl:aarch64 | wsl:arm64) label=linux-aarch64 ;;
-    macos:x86_64 | macos:amd64) label=macos-x86_64 ;;
-    macos:aarch64 | macos:arm64) label=macos-aarch64 ;;
-    *) return 1 ;;
-  esac
   HERDR_SHA=$(awk -v label="$label" '$1 == label && NF == 2 {print $2}' "$_HERDR_LOCK") || return
   [[ $HERDR_SHA =~ ^[0-9a-f]{64}$ ]] || return 1
   HERDR_URL="https://github.com/herdrdev/herdr/releases/download/$HERDR_PIN/herdr-$label"
@@ -60,18 +51,18 @@ _herdr_current() {
 }
 
 exists() {
-  _herdr_enrolled || return 0
-  _herdr_locations && _herdr_asset && _herdr_current
+  _herdr_target || return 0
+  _herdr_prepare "$REPLY" && _herdr_current
 }
 
 version() {
-  _herdr_enrolled && _herdr_locations && _herdr_asset && _herdr_current || return 1
+  _herdr_target && _herdr_prepare "$REPLY" && _herdr_current || return 1
   printf '%s\n' "$HERDR_PIN"
 }
 
 install() (
-  _herdr_enrolled || return 0
-  if ! _herdr_locations || ! _herdr_asset; then
+  _herdr_target || return 0
+  if ! _herdr_prepare "$REPLY"; then
     shdeps_warn '  Herdr: no supported pinned asset; check herdr-build.lock'
     return 1
   fi

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Herdr remains a per-account opt-in and only replaces its own config.
+# Herdr is standard on supported accounts and only replaces its own config.
 # Each hook invocation intentionally gets its own fixture PATH and HOME.
 # shellcheck disable=SC2030,SC2031
 set -o pipefail
@@ -59,18 +59,13 @@ _merge() (
   # Override the fixture's platform marker, not its native tools. The suite
   # exercises desktop activation even when executing under Termux.
   export PREFIX=${TEST_FIXTURE_PREFIX:-}
+  export TERMUX_VERSION=${TEST_FIXTURE_TERMUX_VERSION:-} ANDROID_ROOT=${TEST_FIXTURE_ANDROID_ROOT:-}
+  [[ ${OSTYPE:-} != linux-android* ]] || OSTYPE=linux-gnu
   export TEST_HERDR_ASSET=$asset TEST_HERDR_VERSION=$1
   # shellcheck source=/dev/null
   . "$hook" || return
   merge
 )
-
-_assert_exit 'no enrollment is an unconditional no-op' 0 "$(
-  _merge 0.0.0 >"$fixture/no-op" 2>&1
-  echo $?
-)"
-_assert_file_missing 'no enrollment never creates config' "$config"
-_assert_eq 'no enrollment does not diagnose missing dependencies' '' "$(cat "$fixture/no-op")"
 
 if [[ ! -f $pin ]]; then
   _fail 'the supported Herdr version is owned by the build lock'
@@ -79,13 +74,19 @@ fi
 cp "$pin" "$conf/hooks.d/herdr-build.lock"
 IFS= read -r ver <"$pin"
 ver=${ver#v}
-cp "$source_home/.config/shdeps/herdr.opt-in" "$conf/herdr.opt-in"
-ln -s herdr.opt-in "$conf/99-herdr.local.conf"
 
 android=$(TEST_FIXTURE_PREFIX=/data/data/com.termux/files/usr _merge "$ver" 2>&1)
-_assert_exit 'an enrolled Android account is skipped' 0 "$?"
+_assert_exit 'Android is excluded from managed activation' 0 "$?"
 _assert_eq 'Android skip is silent' '' "$android"
 _assert_file_missing 'Android activation does not write a config' "$config"
+_assert_exit 'a Termux version marker alone skips activation' 0 "$(
+  TEST_FIXTURE_TERMUX_VERSION=1 _merge 0.0.0 >/dev/null
+  echo $?
+)"
+_assert_exit 'an Android root marker alone skips activation' 0 "$(
+  TEST_FIXTURE_ANDROID_ROOT=/system _merge 0.0.0 >/dev/null
+  echo $?
+)"
 
 wrong=$(_merge 0.0.0 2>&1)
 _assert_exit 'incompatible executable fails activation' 1 "$?"
@@ -94,18 +95,20 @@ _assert_file_missing 'incompatible executable cannot publish a template' "$confi
 
 mv "$bin/herdr" "$fixture/herdr.bin"
 missing=$(_merge "$ver" 2>&1)
-_assert_exit 'missing Herdr fails activation' 1 "$?"
-_assert_contains 'missing Herdr has a diagnostic' 'Herdr executable is missing' "$missing"
+_assert_exit 'a tools-disabled account can still update without Herdr' 0 "$?"
+_assert_eq 'missing Herdr leaves unrelated updates quiet' '' "$missing"
+_assert_file_missing 'missing Herdr does not generate a config' "$config"
 mv "$fixture/herdr.bin" "$bin/herdr"
 
 mv "$asset" "$fixture/hidden.toml"
 missing=$(_merge "$ver" 2>&1)
-_assert_exit 'missing Termnav asset fails activation' 1 "$?"
+_assert_exit 'a cached older Termnav release does not fail dot update' 0 "$?"
 _assert_contains 'missing Termnav asset names the prerequisite' 'Termnav Herdr profile' "$missing"
+_assert_contains 'deferred activation offers immediate refresh' 'dot update -f' "$missing"
 _assert_file_missing 'missing Termnav asset cannot publish a partial config' "$config"
 mv "$fixture/hidden.toml" "$asset"
 
-_assert_exit 'enrollment publishes a validated config' 0 "$(
+_assert_exit 'a supported account publishes a validated config without enrollment' 0 "$(
   _merge "$ver" >/dev/null
   echo $?
 )"
@@ -136,6 +139,15 @@ _assert_exit 'a second merge succeeds' 0 "$(
 _assert_eq 'unchanged activation retains config inode' "$inode" \
   "$(stat -c %i "$config" 2>/dev/null || stat -f %i "$config")"
 
+mv "$asset" "$fixture/hidden.toml"
+_assert_exit 'a missing Termnav asset also defers an existing configuration' 0 "$(
+  _merge "$ver" >"$fixture/deferred" 2>&1
+  echo $?
+)"
+_assert_eq 'deferred activation leaves the existing config inode intact' "$inode" \
+  "$(stat -c %i "$config" 2>/dev/null || stat -f %i "$config")"
+mv "$fixture/hidden.toml" "$asset"
+
 cp "$config" "$fixture/previous.toml"
 printf '[invalid\n' >"${config%/*}/local.toml"
 invalid=$(_merge "$ver" 2>&1)
@@ -148,7 +160,7 @@ rm "${config%/*}/local.toml"
 
 printf '[theme]\nname = "keep-me"\n' >"$config"
 unmanaged=$(_merge "$ver" 2>&1)
-_assert_exit 'enrollment leaves an unmanaged config functional' 0 "$?"
+_assert_exit 'automatic convergence leaves an unmanaged config functional' 0 "$?"
 _assert_contains 'unmanaged config preservation is reported' 'unmanaged Herdr config' "$unmanaged"
 _assert_eq 'existing unmanaged config remains byte-for-byte' '[theme]'$'\n''name = "keep-me"' "$(cat "$config")"
 
@@ -165,6 +177,9 @@ _doctor() (
   export DOT_DOCTOR_RESULT_FILE=$fixture/doctor.tsv
   _test_load_dot_doctor_api "$source_home" || return
   export HOME=$home XDG_CONFIG_HOME=$xdg PATH="$bin:$DOT_TEST_SYSTEM_PATH"
+  export PREFIX=${TEST_FIXTURE_PREFIX:-}
+  unset TERMUX_VERSION ANDROID_ROOT
+  [[ ${OSTYPE:-} != linux-android* ]] || OSTYPE=linux-gnu
   export TEST_HERDR_ASSET=$asset TEST_HERDR_VERSION=$1
   # The fixture executables cannot start a server, so direct invocation is
   # sufficient here. The live coordinator owns deadline enforcement.
@@ -184,9 +199,15 @@ _assert_contains 'doctor identifies the resolved executable' "$bin/herdr" "$heal
 _assert_contains 'doctor confirms managed Herdr config' 'managed Herdr configuration is valid' "$healthy"
 unknown=$(_doctor '0.0.0')
 _assert_contains 'doctor explains an incompatible runtime' 'Herdr prerequisite failed' "$unknown"
-rm "$conf/99-herdr.local.conf"
-_assert_eq 'doctor reports no Herdr checks on an unenrolled account' '' "$(_doctor "$ver")"
-ln -s herdr.opt-in "$conf/99-herdr.local.conf"
+mv "$bin/herdr" "$fixture/herdr.bin"
+missing=$(_doctor "$ver")
+_assert_contains 'doctor warns rather than fails for missing user-managed tooling' $'warn\tHerdr executable is unavailable' "$missing"
+mv "$fixture/herdr.bin" "$bin/herdr"
+mv "$asset" "$fixture/hidden.toml"
+_assert_contains 'doctor offers a forced retry when Termnav lacks the profile' 'dot update -f' "$(_doctor "$ver")"
+mv "$fixture/hidden.toml" "$asset"
+_assert_eq 'doctor does not warn about missing Herdr on Android' '' \
+  "$(TEST_FIXTURE_PREFIX=/data/data/com.termux/files/usr _doctor "$ver")"
 
 echo '=== Shdeps verified upstream binary ==='
 install_hook=$source_home/.config/shdeps/hooks.d/herdr.sh
@@ -213,11 +234,12 @@ EOF
 # API roots are doubled. Native archive transport is exercised separately.
 _install() (
   export HOME=$home PATH="$bin:$DOT_TEST_SYSTEM_PATH"
+  export PREFIX=${TEST_FIXTURE_PREFIX:-}
+  unset TERMUX_VERSION ANDROID_ROOT
+  [[ ${OSTYPE:-} != linux-android* ]] || OSTYPE=linux-gnu
   local mode=$1
   shift
   # The real sourced hook invokes these Shdeps API stubs and the curl double.
-  # shellcheck disable=SC2329
-  shdeps_platform() { printf 'linux\n'; }
   # shellcheck disable=SC2329
   shdeps_install_dir() { printf '%s\n' "$install_root"; }
   # shellcheck disable=SC2329
@@ -225,7 +247,13 @@ _install() (
   # shellcheck disable=SC2329
   shdeps_warn() { printf '%s\n' "$*" >&2; }
   # shellcheck disable=SC2329
-  uname() { [[ $* == '-m' ]] && printf 'x86_64\n'; }
+  uname() {
+    case $* in
+      -s) printf '%s\n' "${TEST_FIXTURE_SYSTEM:-Linux}" ;;
+      -m) printf '%s\n' "${TEST_FIXTURE_ARCH:-x86_64}" ;;
+      *) return 1 ;;
+    esac
+  }
   # shellcheck disable=SC2329
   curl() {
     local output='' url=${!#}
@@ -254,6 +282,12 @@ bad=$(_install "$fixture/corrupt" install herdr 2>&1)
 _assert_exit 'delivery with wrong hash fails' 1 "$?"
 _assert_contains 'delivery with wrong hash is diagnosed' 'checksum mismatch' "$bad"
 _assert_file_missing 'rejected download has no public command' "$fixture_public_bin/herdr"
+
+_assert_exit 'an unsupported architecture does not require a binary' 0 "$(
+  TEST_FIXTURE_ARCH=riscv64 _install "$download" install herdr
+  echo $?
+)"
+_assert_file_missing 'an unsupported architecture does not install' "$fixture_public_bin/herdr"
 
 _assert_exit 'the pinned release publishes an executable' 0 "$(
   _install "$download" install herdr

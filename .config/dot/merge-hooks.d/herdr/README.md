@@ -1,9 +1,8 @@
 # Herdr
 
-The `herdr` merge hook generates the enrolled account's Herdr configuration
+The `herdr` merge hook generates configuration for supported user accounts
 from the installed Termnav `examples/herdr.toml` asset. That release owns the
 key map. An optional `local.toml` beside Herdr's runtime config contributes
-host-local settings before the key map. Nothing in this directory enrolls a
-machine or account.
+host-local settings before the key map. This hook never starts a Herdr server.
 
 See [the Herdr setup and adoption guide](../../../../docs/herdr.md).

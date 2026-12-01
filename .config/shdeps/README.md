@@ -26,5 +26,6 @@ Custom or augmented dependencies place their lifecycle code in
 [`hooks.d/`](hooks.d/README.md). Machine-only dependency declarations may use
 an ignored local `.conf` file.
 
-[Herdr](../../docs/herdr.md) is opt-in. Its tracked `herdr.opt-in` file is inert
-until this account links it to `99-herdr.local.conf`.
+[Herdr](../../docs/herdr.md) is installed by the base manifest on supported
+user accounts. The custom hook keeps the upstream binary pinned and verifies
+its SHA-256 digest before installation. tmux is still the default multiplexer.

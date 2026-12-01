@@ -3,17 +3,23 @@ dot_doctor_source doctor.d/lib/compat.sh || return
 dot_doctor_source herdr.sh || return
 
 doctor() {
-  _herdr_enrolled || return 0
+  _herdr_target || return 0
   _dr_section 'Herdr'
 
-  local config display
-  if ! _herdr_probe _dr_run_bounded 5; then
-    _dr_hint_row fail 'Herdr prerequisite failed' "$REPLY" 'Run dot update and check PATH.'
+  local config display status
+  _herdr_probe _dr_run_bounded 5 || {
+    status=$?
+    if ((status == _HERDR_MISSING)); then
+      _dr_hint_row warn 'Herdr executable is unavailable' "$REPLY" \
+        'Run dot update, or install Herdr before use if dependency management is disabled.'
+    else
+      _dr_hint_row fail 'Herdr prerequisite failed' "$REPLY" 'Run dot update and check PATH.'
+    fi
     return
-  fi
+  }
   _dr_ok 'pinned Herdr executable' "$(_dr_tilde "$HERDR_BINARY")" || return
   if ! _herdr_termnav_profile _dr_run_bounded 5; then
-    _dr_hint_row fail 'Termnav Herdr profile is missing' '' 'Update Termnav with dot update.'
+    _dr_hint_row warn 'Termnav Herdr profile is missing' '' 'Run dot update -f to refresh Termnav now.'
     return
   fi
   dot_xdg_path config herdr/config.toml || return
