@@ -25,7 +25,7 @@ import termios
 import time
 import unittest
 from collections.abc import Callable
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import tmux_version
 from tmux_paths import short_temporary_parent
@@ -1634,6 +1634,52 @@ class LeafStyleTest(unittest.TestCase):
         client.send(b"\x02" + keys)
         client.pump(0.1)
 
+    def jump_to_attention(self, client: Client, expected: str, description: str) -> None:
+        """Send one suffix after the attached client and target are ready."""
+        readiness = "#{client_key_table} #{E:@attention_next_pane}"
+
+        def ready() -> bool:
+            client.pump(0.02)
+            return self.client_format(client, readiness) == f"prefix {expected}"
+
+        def arrived() -> bool:
+            client.pump(0.02)
+            return self.current_pane(client) == expected
+
+        def snapshot(*args: str) -> str:
+            try:
+                result = self.tmux(*args, check=False, timeout=1)
+            except (OSError, subprocess.SubprocessError) as error:
+                return f"unavailable ({error})"
+            return result.stdout.strip() or result.stderr.strip()
+
+        # Focus and attention derive from server state, not from the earlier
+        # raw marks. Wait for one read of both before the irreversible input:
+        # retrying 'a' after a slow jump could skip past the expected pane.
+        try:
+            client.send(b"\x02")
+            wait_until(ready, f"{description}: accepted prefix and next pane {expected}")
+            client.send(b"a")
+            wait_until(arrived, description)
+        except (AssertionError, OSError, subprocess.SubprocessError) as error:
+            clients = snapshot(
+                "list-clients",
+                "-F",
+                f"#{{client_tty}} #{{pane_id}} {readiness} #{{E:@attention_panes}}",
+            )
+            panes = snapshot(
+                "list-panes",
+                "-a",
+                "-F",
+                "#{pane_id} #{pane_current_command} #{@term_notify_pending}",
+            )
+            messages = snapshot("show-messages").splitlines()[-5:]
+            raise AssertionError(
+                f"{error}; expected {expected} for {client.tty}; "
+                f"clients (tty, pane, key table, next, list)={clients!r}; "
+                f"panes (id, command, mark)={panes!r}; messages={messages!r}"
+            ) from error
+
     def tree_keys(self, client: Client, *keys: bytes) -> None:
         """Type into choose-tree one key at a time.
 
@@ -1660,23 +1706,19 @@ class LeafStyleTest(unittest.TestCase):
         self.tmux("set-option", "-p", "-t", blocked, "@term_notify_pending", "blocked")
         self.tmux("set-option", "-p", "-t", done, "@term_notify_pending", "done")
 
-        def jump(expected: str, description: str) -> None:
-            self.press(client, b"a")
-            wait_until(lambda: self.current_pane(client) == expected, description)
-
         # Severity wins over tab order: red in window 2 comes before yellow
         # beside you in window 1, and green comes last.
-        jump(blocked, "jump to the red pane first")
+        self.jump_to_attention(client, blocked, "jump to the red pane first")
         self.assertEqual("blocked", self.pending(blocked))
-        jump(waiting, "jump on to the yellow pane")
+        self.jump_to_attention(client, waiting, "jump on to the yellow pane")
         self.assertEqual("waiting", self.pending(waiting))
-        jump(done, "jump on to the green pane")
+        self.jump_to_attention(client, done, "jump on to the green pane")
         wait_until(lambda: self.pending(done) == "", "arrival acknowledges the green pane")
         # Sticky panes stay marked, so repeated presses cycle through them
         # rather than bouncing between the first two.
-        jump(blocked, "wrap around to the red pane")
-        jump(waiting, "cycle on to the yellow pane")
-        jump(blocked, "cycle back to the red pane")
+        self.jump_to_attention(client, blocked, "wrap around to the red pane")
+        self.jump_to_attention(client, waiting, "cycle on to the yellow pane")
+        self.jump_to_attention(client, blocked, "cycle back to the red pane")
 
         # With only the current pane left the key says so and stays put.
         self.tmux("set-option", "-pu", "-t", waiting, "@term_notify_pending")
@@ -4111,6 +4153,52 @@ class LeafStyleTest(unittest.TestCase):
             (2, 28, 48),
             self.rendered_background(restored_render),
             repr(restored_render),
+        )
+
+
+class AttentionJumpObservationTest(unittest.TestCase):
+    """Check when the PTY fixture sends its one-shot attention gesture."""
+
+    def setUp(self) -> None:
+        self.test = LeafStyleTest()
+        self.client = Mock(spec=Client)
+        self.client.tty = "/dev/pts/test"
+
+    def test_waits_for_accepted_prefix_and_current_successor(self) -> None:
+        trace = []
+        self.client.send.side_effect = trace.append
+
+        def observe(_client: Client, _format: str) -> str:
+            state = states.pop(0)
+            trace.append(state)
+            return state
+
+        # For the first accepted prefix read the expected pane is still
+        # missing. Seeing it before the prefix was accepted is not enough.
+        states = ["root %2", "prefix %3", "prefix %2"]
+        with (
+            patch.object(self.test, "client_format", side_effect=observe),
+            patch.object(self.test, "current_pane", return_value="%2"),
+        ):
+            self.test.jump_to_attention(self.client, "%2", "jump to waiting pane")
+        self.assertEqual([b"\x02", "root %2", "prefix %3", "prefix %2", b"a"], trace)
+
+    def test_failed_jump_reports_state_without_resending_the_key(self) -> None:
+        def observe_once(predicate: Callable[[], bool], description: str) -> None:
+            if not predicate():
+                raise AssertionError(f"timed out waiting for {description}")
+
+        result = subprocess.CompletedProcess([], 0, stdout="fixture snapshot\n", stderr="")
+        with (
+            patch(f"{__name__}.wait_until", side_effect=observe_once),
+            patch.object(self.test, "client_format", return_value="prefix %2"),
+            patch.object(self.test, "current_pane", return_value="%3"),
+            patch.object(self.test, "tmux", return_value=result),
+            self.assertRaisesRegex(AssertionError, r"jump to waiting pane.*fixture snapshot"),
+        ):
+            self.test.jump_to_attention(self.client, "%2", "jump to waiting pane")
+        self.assertEqual(
+            [b"\x02", b"a"], [sent.args[0] for sent in self.client.send.call_args_list]
         )
 
 
