@@ -26,6 +26,22 @@ server. When a cached Termnav release doesn't yet ship the Herdr key profile,
 immediately. If you've disabled Dot's dependency provider, update still works
 without Herdr or Termnav, but you'll need to supply both tools to use this setup.
 
+### Apply changes to running sessions
+
+`dot update` publishes the binary and config without restarting a session.
+Use **Reload config** in an attached client's menu to apply reloadable settings
+to that client and its server. To reload one named server from the shell,
+first list sessions with `herdr session list`, then name the exact target:
+
+```sh
+herdr --session NAME server reload-config
+```
+
+If you only need a fresh client, detach and attach again. Replacing the Herdr
+binary on disk does not replace a running server. Do not stop it to apply a
+routine update. Wait until its agents and shells have finished if you need to
+replace the server itself.
+
 ### Keep or adopt an existing config
 
 `dot update` leaves existing unmanaged files and symlinks untouched. To adopt
@@ -77,6 +93,40 @@ the released Termnav editor adapter is loaded. Use WezTerm's own tab controls
 separately. Automatic tab handoff to WezTerm and nested multiplexers aren't
 supported by this integration.
 
+### Common tmux tasks in Herdr
+
+| In tmux | In Herdr |
+| --- | --- |
+| One session, a window per project or agent | One named session, one workspace to start, a tab per project or agent. `Ctrl+B c` creates a tab, `Ctrl+B Shift+N` creates a workspace, and `Ctrl+B w` opens the workspace picker. |
+| Start an agent with a scratch shell beside it | Create a tab and split right with `Ctrl+B %`. Move back left with `Ctrl+h` or click that pane, then run the agent. Starting it inside the shell means you get the shell back when it exits. |
+| Find an agent or pane | Use `Ctrl+B Ctrl+A` for Go To and the built-in agent status. This is not tmux's cross-session attention ranking. |
+| Make a split easier to read | Use `Ctrl+B z` to zoom the active pane, then press it again to restore the split. A narrow terminal uses compact navigation but does not stack a side-by-side split. Zoom is shared by clients on that tab. It leaves both panes running and does not change other tabs. |
+| Copy from scrollback | `Ctrl+B [` enters copy mode. `v` starts a selection and `y` copies it. Herdr sends the text via OSC 52. |
+| Use the mouse | Click a pane to focus, or right-click for the native pane menu. Keep mouse support on. For an app that needs right-click itself, set that exact pane's Right-click input policy instead of changing every pane. |
+| Screenshot paste through Termnav or prompt-mark navigation | Keep tmux for those workflows. Ordinary terminal text paste and Herdr's scrollback search still work. |
+
+Herdr copies a mouse selection on release by default. If you prefer tmux's
+explicit copy, set `copy_on_select` in the `[ui]` table of `local.toml`.
+Only add the table header if it is not there yet.
+
+```toml
+[ui]
+copy_on_select = false
+```
+
+Run `dot update` to regenerate the managed config, then reload the intended
+session as described above. Drag to select and press Ctrl+C to copy.
+Clipboard delivery depends on the terminal honoring OSC 52.
+
+When a phone and a desktop both type in the same tab, the active client
+can resize the shared terminal. Neovim or other apps may reflow when
+control changes hands. Use another tab if both views need independent
+sizes while you work.
+
+To adjust the visual theme, use Herdr's native `[theme]` settings in the
+same `local.toml`. Again, run `dot update` before reloading. This changes
+Herdr's chrome, not WezTerm's terminal palette or Neovim's colors.
+
 Detach with `Ctrl+B` then `d` in the managed profile, or `Ctrl+B` then `q` in
 stock Herdr. Detaching leaves agents and shells running. `herdr --session
 NAME server stop` is different. It ends processes in that named session, so
@@ -85,9 +135,16 @@ use it only when you're done with them.
 On a Moshi-connected host with hooks installed, launch the agent directly in a
 Herdr pane. Reconnect to the same host in Moshi, choose the named session in its
 Herdr picker, then open that pane's Chat View. Existing sessions running before
-the agent hooks were installed must be restarted to report Chat View events.
+the agent hooks were installed do not have those hooks loaded. Restart only
+the affected agent, not its enclosing Herdr session or server.
 The phone and WezTerm both connect to the same live agent. Termnav is not
-required on the phone.
+required on the phone. If a session is missing from the picker, check
+`herdr session list --json` through a non-interactive SSH login using the
+same user and host as Moshi. The picker inventories running sessions over
+SSH. Seeing a session there does not prove its agent is reporting Chat View
+events. For Herdr Core (`hc`), compare the Core entries in
+`moshi-hook mux ls --json` instead. Core and native Herdr TUI session
+inventories are not interchangeable.
 
 ## Update the pin or roll back
 
