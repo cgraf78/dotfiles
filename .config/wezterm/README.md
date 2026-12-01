@@ -177,11 +177,12 @@ overlay, not in the base dotfiles repo.
 
 ## Tab Bubbling
 
-WezTerm owns `Ctrl-Tab` only when the active pane is not controlled by Neovim
-or tmux. A one-window tmux gives Termnav's native one-shot navigation router the
-exact triggering client and source scope. The router walks local tmux ancestry
-before the SSH relay and finally emits the provider-owned `TERMNAV_TAB_SELECT`
-request at the terminal boundary. `termnav_routes.setup()` owns the matching
+Outside a Herdr attachment, WezTerm owns `Ctrl-Tab` only when the active pane
+is not controlled by Neovim or tmux. A one-window tmux gives Termnav's native
+one-shot navigation router the exact triggering client and source scope. The
+router walks local tmux ancestry before the SSH relay and emits the
+provider-owned `TERMNAV_TAB_SELECT` request at the terminal boundary.
+`termnav_routes.setup()` owns the matching
 WezTerm event handler, keeping the protocol implementation out of dotfiles.
 Pane navigation uses the same traversal but stops at the outermost tmux edge;
 Termnav does not assume WezTerm panes share tmux's directional semantics.
@@ -193,15 +194,24 @@ encoding sends the C0 file-separator byte (`0x1c`). The base tmux config
 leaves it unbound so foreground apps, including Herdr's `hc attach`, receive
 it directly.
 
-WezTerm also owns `Alt-Shift-[` and `Alt-Shift-]` tab moves only outside
-Neovim/tmux panes. In terminal-owned panes the key is forwarded inward as
-Meta-left-brace or Meta-right-brace so Neovim BufferLine or tmux windows can
-reorder themselves. One-window tmux sessions route outward through
+Outside Herdr, WezTerm also owns `Alt-Shift-[` and `Alt-Shift-]` tab moves
+only outside Neovim/tmux panes. In terminal-owned panes the key is forwarded
+inward as Meta-left-brace or Meta-right-brace so Neovim BufferLine or tmux
+windows can reorder themselves. One-window tmux sessions route outward through
 the shared Termnav router; at the terminal boundary it emits the provider-owned
 `TERMNAV_TAB_MOVE` user variable. Multi-window application and tmux scopes own
 their first/last no-op, preventing movement from leaking to an ancestor. VS Code
 still has no command for reordering terminal tabs, so it safely consumes that
 terminal-boundary action.
+
+With the managed Herdr key profile and a Termnav release that detects the
+attachment, `Ctrl-Tab`, `Ctrl-Shift-Tab`, `Alt-Shift-[`, and `Alt-Shift-]` go
+directly to stock Herdr. They select or reorder Herdr tabs using its native
+bindings, even when an editor is open there. They are never replayed in
+WezTerm or the editor, even if Herdr has no other tab. Use `Ctrl-{` and
+`Ctrl-}` to select outer WezTerm tabs or drag a WezTerm tab to reorder it.
+An older Termnav without Herdr detection leaves all four keys on their
+existing paths. Herdr does not take over mouse or pane movement controls.
 
 ## Clipboard Ownership
 

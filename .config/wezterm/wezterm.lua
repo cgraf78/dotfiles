@@ -190,24 +190,32 @@ local function load_paste_image()
 end
 local paste_image = load_paste_image()
 
--- Dotfiles owns key policy; termnav owns the pane metadata protocol that tells
--- us whether the active pane is currently controlled by nvim.
-local function nvim_tmux_or_wezterm(nvim_key, nvim_mods, tmux_key, tmux_mods, wezterm_action)
+-- Termnav owns attachment detection. Older releases lack this classifier and
+-- keep the existing Neovim, tmux and outer WezTerm behavior.
+local function is_herdr(pane)
+  return type(termnav_routes.is_herdr) == "function" and termnav_routes.is_herdr(pane)
+end
+
+local function select_tab(mods, wezterm_action, herdr_sequence)
   return wezterm.action_callback(function(window, pane)
+    if is_herdr(pane) then
+      -- The stock Herdr TUI handles the gesture itself. Send the exact input
+      -- it recognizes and never replay it in WezTerm or another application.
+      window:perform_action(act.SendString(herdr_sequence), pane)
+      return
+    end
     local owner = termnav_routes.terminal_owner(pane)
-    if owner == "nvim" then
-      window:perform_action(act.SendKey({ key = nvim_key, mods = nvim_mods }), pane)
-    elseif owner == "tmux" then
-      window:perform_action(act.SendKey({ key = tmux_key, mods = tmux_mods }), pane)
+    if owner == "nvim" or owner == "tmux" then
+      window:perform_action(act.SendKey({ key = "Tab", mods = mods }), pane)
     else
       window:perform_action(wezterm_action, pane)
     end
   end)
 end
 
-local function terminal_or_wezterm(terminal_action, wezterm_action)
+local function terminal_or_wezterm(terminal_action, wezterm_action, also_herdr)
   return wezterm.action_callback(function(window, pane)
-    if termnav_routes.terminal_owner(pane) ~= "terminal" then
+    if (also_herdr and is_herdr(pane)) or termnav_routes.terminal_owner(pane) ~= "terminal" then
       window:perform_action(terminal_action, pane)
     else
       window:perform_action(wezterm_action, pane)
@@ -363,7 +371,7 @@ local keys = {}
 -- Use pass_key() when WezTerm should document app ownership by forwarding the
 -- key, release_key() when the built-in default only needs to be disabled,
 -- SendString only for a known escape-sequence workaround, and
--- nvim_tmux_or_wezterm() when the same chord should keep a useful WezTerm action
+-- select_tab() when the same chord should keep a useful WezTerm action
 -- outside terminal-owned contexts.
 --
 -- macOS-specific escape-sequence workarounds live in the macOS block below so
@@ -384,20 +392,20 @@ append_all(keys, {
   -- existing <leader>xx and <leader>fE mappings remain portable fallbacks.
   release_key("p", "CTRL|SHIFT"), -- nvim: command palette instead of WezTerm launcher.
 
-  -- Conditional ownership: buffers belong to nvim while it is focused, and to
-  -- tmux windows while tmux owns the pane. WezTerm tabs own the chord elsewhere.
+  -- Herdr owns these four gestures at its attachment. Otherwise Neovim,
+  -- tmux, and WezTerm keep their existing ownership.
+  bind("Tab", "CTRL", select_tab("CTRL", act.ActivateTabRelative(1), "\27[9;5u")),
+  bind("Tab", "CTRL|SHIFT", select_tab("CTRL|SHIFT", act.ActivateTabRelative(-1), "\27[9;6u")),
   bind(
-    "Tab",
-    "CTRL",
-    nvim_tmux_or_wezterm("Tab", "CTRL", "Tab", "CTRL", act.ActivateTabRelative(1))
+    "{",
+    "ALT|SHIFT",
+    terminal_or_wezterm(act.SendString("\x1b{"), act.MoveTabRelative(-1), true)
   ),
   bind(
-    "Tab",
-    "CTRL|SHIFT",
-    nvim_tmux_or_wezterm("Tab", "CTRL|SHIFT", "Tab", "CTRL|SHIFT", act.ActivateTabRelative(-1))
+    "}",
+    "ALT|SHIFT",
+    terminal_or_wezterm(act.SendString("\x1b}"), act.MoveTabRelative(1), true)
   ),
-  bind("{", "ALT|SHIFT", terminal_or_wezterm(act.SendString("\x1b{"), act.MoveTabRelative(-1))),
-  bind("}", "ALT|SHIFT", terminal_or_wezterm(act.SendString("\x1b}"), act.MoveTabRelative(1))),
   -- Pane movement belongs only to nvim or tmux. Send one stable Meta-uppercase
   -- encoding into those applications and consume it at a plain terminal so a
   -- local layout gesture can never be mistaken for movement across SSH or a

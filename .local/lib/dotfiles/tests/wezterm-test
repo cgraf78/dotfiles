@@ -756,6 +756,9 @@ return {
       is_tmux = function(pane)
         return pane.route == "tmux"
       end,
+      is_herdr = os.getenv("TEST_NO_HERDR_HELPER") ~= "1" and function(pane)
+        return pane.herdr == true
+      end or nil,
       terminal_owner = function(pane)
         _G.termnav_owner_calls = (_G.termnav_owner_calls or 0) + 1
         return pane.route
@@ -773,7 +776,7 @@ return {
   end,
 }
 LUA
-  nvim_key_result=$(HOME="$nvim_key_home/missing-home" _wezterm_lua "
+  nvim_key_probe="
     local fake_action = {
       ClearSelection = { action = 'ClearSelection' },
       DisableDefaultAssignment = { action = 'DisableDefaultAssignment' },
@@ -961,7 +964,68 @@ LUA
     performed = {}
     pane_move_left(window, { route = 'terminal' })
     print(performed[1].action)
-  ")
+
+    local function tab_actions(label, pane, expected)
+      local left = find_binding(config_table.keys, '{', 'ALT|SHIFT')
+      local right = find_binding(config_table.keys, '}', 'ALT|SHIFT')
+      performed = {}
+      ctrl_tab(window, pane)
+      ctrl_shift_tab(window, pane)
+      left(window, pane)
+      right(window, pane)
+      assert(#performed == #expected, label .. ': each key must perform exactly one action')
+      for index, action in ipairs(performed) do
+        local kind, value = table.unpack(expected[index])
+        local actual = action.value
+        if action.action == 'SendKey' then
+          assert(actual.key == 'Tab', label .. ': tab is the original terminal key')
+          actual = actual.mods
+        end
+        assert(action.action == kind and actual == value, label .. ': wrong action for key ' .. index)
+      end
+    end
+
+    local esc = string.char(27)
+    local outer_tabs = {
+      { 'ActivateTabRelative', 1 }, { 'ActivateTabRelative', -1 },
+      { 'MoveTabRelative', -1 }, { 'MoveTabRelative', 1 },
+    }
+    local terminal_tabs = {
+      { 'SendKey', 'CTRL' }, { 'SendKey', 'CTRL|SHIFT' },
+      { 'SendString', esc .. '{' }, { 'SendString', esc .. '}' },
+    }
+    local herdr_tabs = {
+      { 'SendString', esc .. '[9;5u' }, { 'SendString', esc .. '[9;6u' },
+      { 'SendString', esc .. '{' }, { 'SendString', esc .. '}' },
+    }
+    tab_actions('plain terminal', { route = 'terminal', herdr = false }, outer_tabs)
+    tab_actions('tmux', { route = 'tmux', herdr = false }, terminal_tabs)
+    tab_actions('Neovim', { route = 'nvim', herdr = false }, terminal_tabs)
+    local herdr_pane = { route = 'terminal', herdr = true }
+    if os.getenv('TEST_NO_HERDR_HELPER') == '1' then
+      tab_actions('older provider with no classifier', herdr_pane, outer_tabs)
+    else
+      tab_actions('active Herdr', herdr_pane, herdr_tabs)
+    end
+
+    -- Herdr owns just the four tab gestures. Explicit outer tab keys, pane
+    -- movement and the mouse must keep their same actions.
+    local outer_left = find_binding(config_table.keys, '{', 'CTRL')
+    local outer_right = find_binding(config_table.keys, '}', 'CTRL')
+    assert(outer_left.action == 'ActivateTabRelative' and outer_left.value == -1)
+    assert(outer_right.action == 'ActivateTabRelative' and outer_right.value == 1)
+    performed = {}
+    pane_move_left(window, herdr_pane)
+    pane_move_right(window, herdr_pane)
+    assert(#performed == 2 and performed[1].action == 'Nop' and performed[2].action == 'Nop')
+    local mouse = config_table.mouse_bindings
+    assert(config_table.bypass_mouse_reporting_modifiers == 'SHIFT')
+    assert(#mouse == 3 and mouse[1].action.action == 'Nop' and mouse[3].action.action == 'Nop')
+    assert(mouse[2].action.action == 'CompleteSelectionOrOpenLinkAtMouseCursor')
+    print('tab actions remain scoped')
+  "
+  nvim_key_result=$(HOME="$nvim_key_home/missing-home" TEST_NO_HERDR_HELPER=0 _wezterm_lua "$nvim_key_probe")
+  legacy_tab_result=$(HOME="$nvim_key_home/missing-home" TEST_NO_HERDR_HELPER=1 _wezterm_lua "$nvim_key_probe")
   expected=$(
     printf '%s\n' \
       'negotiated-kitty=true' 'forced-csi-u=false' \
@@ -977,10 +1041,13 @@ LUA
       'ActivateTabRelative:-1' \
       'SendString:\x1bH' \
       'SendString:\x1bL' \
-      'Nop'
+      'Nop' \
+      'tab actions remain scoped'
   )
-  _assert_eq "wezterm preserves terminal chords and owns client clipboard actions" \
+  _assert_eq "wezterm routes all four native Herdr tab keys without taking other controls" \
     "$expected" "$nvim_key_result"
+  _assert_eq "wezterm preserves existing chords when the Termnav classifier is absent" \
+    "$expected" "$legacy_tab_result"
 
   # Ctrl-V belongs to Termnav's image-paste action when its module loads, and
   # stays a plain text paste when it does not; Cmd-V is always plain text.
