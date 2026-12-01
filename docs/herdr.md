@@ -125,9 +125,15 @@ can resize the shared terminal. Neovim or other apps may reflow when
 control changes hands. Use another tab if both views need independent
 sizes while you work.
 
-The managed Herdr profile uses Night Owl by default, drawing its common
+The managed Herdr profile uses distinct agent status symbols, shows agent
+notifications inside Herdr, and uses Night Owl. The palette draws its common
 colors from the same [terminal settings](../.config/terminal/README.md) as
-WezTerm. To override it on one host, put Herdr's native `[theme]` or
+WezTerm. Set `status_indicators` under `[ui]` or `delivery` under `[ui.toast]`
+in `local.toml` to override either preference independently. Existing
+`[ui.toast]` `enabled` settings are also respected. Other UI settings do not
+suppress these defaults.
+
+To override the theme on one host, put Herdr's native `[theme]` or
 `[theme.custom]` settings in `local.toml`. A local theme replaces the managed
 palette. Run `dot update` before reloading the intended session. This only
 changes Herdr's interface, not WezTerm's palette or Neovim's colors.
@@ -152,6 +158,14 @@ SSH. Seeing a session there does not prove its agent is reporting Chat View
 events. For Herdr Core (`hc`), compare the Core entries in
 `moshi-hook mux ls --json` instead. Core and native Herdr TUI session
 inventories are not interchangeable.
+
+## Extending Herdr
+
+Start with stock Herdr configuration, a supported upstream API, or a maintained
+integration that fits the workflow. Keep reusable policy in the tools that
+already own it, such as Termnav for terminal routing. Consider a patch only
+after testing the supported options and documenting why none fits. Keep such
+patches narrow and track the upstream path that can retire them.
 
 ## Update the pin or roll back
 

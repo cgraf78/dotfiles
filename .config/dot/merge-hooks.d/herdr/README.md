@@ -4,8 +4,11 @@ The `herdr` merge hook generates configuration for supported user accounts
 from the installed Termnav `examples/herdr.toml` asset. That release owns the
 key map. An optional `local.toml` beside Herdr's runtime config contributes
 host-local settings before the key map. The hook generates a Night Owl theme
-from the shared terminal palette, unless a local theme replaces it. This hook
-never starts a Herdr server.
+from the shared terminal palette, unless a local theme replaces it. It also
+defaults to status symbols and in-client notification toasts. Explicit local
+`ui.status_indicators`, `ui.toast.delivery`, and legacy `ui.toast.enabled`
+settings take precedence for the corresponding setting. This hook never starts
+a Herdr server.
 
 ## Adding a theme
 
