@@ -61,7 +61,7 @@ _tool_init ds ds init bash
 _tool_init zoxide zoxide init bash
 
 if [[ -f ~/.bash-preexec.sh ]]; then
-  if [[ "$_UNAME" != "Linux" || -n "$TMUX" ]]; then
+  if [[ "$_UNAME" != "Linux" || -n ${TMUX:-} ]] || __prompt_marks_owner herdr; then
     # shellcheck disable=SC1090  # symlinked/generated local file path
     source ~/.bash-preexec.sh
   fi

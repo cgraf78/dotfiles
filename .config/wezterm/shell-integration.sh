@@ -23,9 +23,9 @@ _wezterm_remove_hooks() {
 }
 
 _wezterm_source_integration() {
-  # Dotfiles marks prompts for tmux copy mode. A shell that merely inherited
-  # TMUX (for example via code .) still uses its own terminal's integration.
-  if [ -n "${TMUX:-}" ] && [ "${TERM_PROGRAM:-}" = tmux ]; then
+  # Dotfiles marks prompts in the owning multiplexer. Preserve WezTerm's cwd
+  # hook without also emitting its marks inside that multiplexer.
+  if __prompt_marks_owner "${TERM_PROGRAM:-}"; then
     # Bash and Zsh scope this variable for the sourced integration.
     # shellcheck disable=SC2034
     local WEZTERM_SHELL_SKIP_SEMANTIC_ZONES=1 2>/dev/null || true

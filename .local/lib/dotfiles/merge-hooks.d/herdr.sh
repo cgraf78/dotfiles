@@ -5,7 +5,7 @@ dot_hook_source herdr.sh || return
 # Termnav's portable command token to its resolved public executable. The
 # executable is a POSIX shell word inside the profile's TOML basic string.
 _herdr_render_keys() {
-  local profile=$1 executable=$2 key_prefix='command = "' line matched=0
+  local profile=$1 executable=$2 extra=${3:-} key_prefix='command = "' line matched=0
   local word="'${executable//\'/\'\\\'\'}'"
   word=${word//\\/\\\\}
   word=${word//\"/\\\"}
@@ -15,6 +15,9 @@ _herdr_render_keys() {
       matched=1
     fi
     printf '%s\n' "$line" || return
+    if [[ $line == '[keys]' && -n $extra ]]; then
+      printf '%s\n' "$extra" || return
+    fi
   done <"$profile"
   ((matched))
 }
@@ -31,7 +34,7 @@ _herdr_render() {
     printf 'onboarding = false\n' || return
   fi
   printf '\n' || return
-  _herdr_render_keys "$profile" "$executable"
+  _herdr_render_keys "$profile" "$executable" "${4:-}"
 }
 
 # Settings rewrites name in place. Carry only that native scalar from our
@@ -136,7 +139,7 @@ _herdr_add_default() {
 merge() (
   _herdr_target || return 0
 
-  local config generation profile temporary status local_config base theme use_default=1
+  local config generation profile temporary status local_config base theme candidate use_default=1
   dot_xdg_path config herdr/config.toml || return
   config=$REPLY
   if [[ -e $config || -L $config ]] && ! _herdr_config_owned "$config"; then
@@ -175,6 +178,15 @@ merge() (
   if ! base=$(_herdr_render "$local_config" "$profile" "$HERDR_TERMNAV_BINARY"); then
     dot_hook_warn '  Herdr config could not be rendered; check local.toml and the installed Termnav profile'
     return 1
+  fi
+  # Treat the two chords as one contribution. Stock/older Herdr does not
+  # recognize the actions, and an older Termnav profile still claims O for
+  # worktrees. A native config check detects both cases without version gates.
+  local copy_keys=$'copy_last_command_output = "prefix+o"\ncopy_last_n_command_outputs = "prefix+shift+o"'
+  candidate=$(_herdr_render "$local_config" "$profile" "$HERDR_TERMNAV_BINARY" "$copy_keys") || return
+  printf '%s\n' "$candidate" >"$temporary" || return
+  if _herdr_check_config "$temporary"; then
+    base=$candidate
   fi
   _herdr_add_default "$base" "$temporary" ui.status_indicators '"symbols"'
   _herdr_add_default "$REPLY" "$temporary" ui.toast.delivery '"herdr"' ui.toast.enabled

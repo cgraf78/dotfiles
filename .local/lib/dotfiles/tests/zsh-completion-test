@@ -266,6 +266,7 @@ _assert_contains "zsh autosuggestions: first bind removes recurring prompt hook"
 result=$(
   zsh -fc '
     emulate -L zsh
+    source "$1/.config/shell/interactive.d/59-prompt.sh"
     __git_prompt_fd=""
     zle() { return 0; }
     __git_prompt() { :; }

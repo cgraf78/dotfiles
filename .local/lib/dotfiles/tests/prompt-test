@@ -7,6 +7,12 @@
 REAL_HOME="${DOT_TEST_SOURCE_HOME:-$HOME}"
 REAL_GIT=$(PATH=$DOT_TEST_SYSTEM_PATH command -v git)
 TEST_TMPDIR=$(_tmpdir)
+PROMPT_SHELL_DIR="$REAL_HOME/.config/shell/interactive.d"
+# Model the real startup order when a fixture tests a shell-specific prompt.
+for fixture_shell in bash zsh; do
+  printf '. "%s/59-prompt.sh"\n. "%s/60-prompt.%s"\n' \
+    "$PROMPT_SHELL_DIR" "$PROMPT_SHELL_DIR" "$fixture_shell" >"$TEST_TMPDIR/prompt.$fixture_shell"
+done
 
 echo ""
 echo "=== prompt: home dotfiles git path ==="
@@ -1035,7 +1041,7 @@ if command -v zsh >/dev/null 2>&1; then
   echo ""
   echo "=== prompt: zsh async worker lifecycle ==="
 
-  ASYNC60="$REAL_HOME/.config/shell/interactive.d/60-prompt.zsh"
+  ASYNC60="$TEST_TMPDIR/prompt.zsh"
   ASYNC_ENV=(env -u XDG_RUNTIME_DIR TMPDIR="$TEST_TMPDIR")
 
   async_defs=$(zsh -f -c '. "$1"; (( $+functions[__git_prompt_async_start] )) && print DEFS-OK' \
@@ -1052,8 +1058,8 @@ if command -v zsh >/dev/null 2>&1; then
     zmodload zsh/datetime 2>/dev/null
     PROBE=$1; ASYNC60=$2
     zle() { return 0; }
-    __git_prompt() { print $sysparams[pid] >$PROBE; sleep 10; print " (x)"; }
     . "$ASYNC60" >/dev/null 2>&1
+    __git_prompt() { print $sysparams[pid] >$PROBE; sleep 10; print " (x)"; }
     __git_prompt_async_start
     integer n=0
     while [[ ! -s $PROBE && n -lt 250 ]]; do sleep 0.02; ((n++)); done
@@ -1131,8 +1137,8 @@ if command -v zsh >/dev/null 2>&1; then
   async_bytes_out=$("${ASYNC_ENV[@]}" zsh -f -c '
     ASYNC60=$1; BYTES=$2
     zle() { return 0; }
-    __git_prompt() { print -rn -- "$BYTES"; }
     . "$ASYNC60" >/dev/null 2>&1
+    __git_prompt() { print -rn -- "$BYTES"; }
     __git_prompt_async_start
     integer n=0
     while [[ ! -s $__git_prompt_pidfile && n -lt 250 ]]; do sleep 0.02; ((n++)); done
@@ -1160,8 +1166,8 @@ if command -v zsh >/dev/null 2>&1; then
   async_exit_out=$("${ASYNC_ENV[@]}" zsh -f -c '
     ASYNC60=$1
     zle() { return 0; }
-    __git_prompt() { sleep 3; }
     . "$ASYNC60" >/dev/null 2>&1
+    __git_prompt() { sleep 3; }
     __git_prompt_async_start
     integer n=0
     while [[ ! -s $__git_prompt_pidfile && n -lt 250 ]]; do sleep 0.02; ((n++)); done
@@ -1184,8 +1190,8 @@ echo "=== prompt: multiplexer pane titles ==="
 # Under tmux the title labels the pane, so each command line is published as
 # it starts (control characters stripped, 60 columns) and the prompt resets it
 # afterwards. Plain terminals keep their existing prompt-only title.
-TITLE_ZSH="$REAL_HOME/.config/shell/interactive.d/60-prompt.zsh"
-TITLE_BASH="$REAL_HOME/.config/shell/interactive.d/60-prompt.bash"
+TITLE_ZSH="$TEST_TMPDIR/prompt.zsh"
+TITLE_BASH="$TEST_TMPDIR/prompt.bash"
 long_cmd=$(printf 'x%.0s' {1..80})
 if command -v zsh >/dev/null 2>&1; then
   # shellcheck disable=SC2016 # $-expansions belong to the zsh -c body.
@@ -1274,6 +1280,51 @@ _assert_not_contains "marks: a leaked TMUX in another terminal adds no mark" '13
 # shellcheck disable=SC2016 # $-expansions belong to the bash -c body.
 _assert_contains "marks: bash registers the mark hook once" 'COUNT=1' \
   "$(bash --norc --noprofile -c '. "$1" >/dev/null 2>&1; . "$1" >/dev/null 2>&1; n=0; for f in "${preexec_functions[@]}"; do [[ $f == __prompt_mark_preexec ]] && ((n++)); done; echo COUNT=$n' _ "$TITLE_BASH")"
+
+echo ""
+echo "=== prompt: Herdr command zones ==="
+
+for mark_shell in bash zsh; do
+  command -v "$mark_shell" >/dev/null 2>&1 || continue
+  case "$mark_shell" in
+    bash)
+      mark_args=(--noprofile --norc)
+      mark_a='\[\e]133;A\a\]' mark_b='\[\e]133;B\a\]' mark_p='\[\e]133;P;k=c\a\]'
+      ;;
+    zsh)
+      mark_args=(-f)
+      mark_a=$'%{\e]133;A\a%}' mark_b=$'%{\e]133;B\a%}' mark_p=$'%{\e]133;P;k=c\a%}'
+      ;;
+  esac
+  # shellcheck disable=SC2016 # Expansions are for the shell under test.
+  mark_script='PS2="test continuation> "; . "$1"; . "$2"; set_prompt host; set_prompt host
+    printf "%s\n" "$PS1" "PS2=$PS2"
+    __prompt_mark_preexec true'
+  mark_run() {
+    TERM=xterm-256color TERM_PROGRAM="$1" HERDR_PANE_ID="$2" TMUX=/tmp/mark-test \
+      "$mark_shell" "${mark_args[@]}" -c "$mark_script" _ \
+      "$REAL_HOME/.config/shell/interactive.d/59-prompt.sh" \
+      "$REAL_HOME/.config/shell/interactive.d/60-prompt.$mark_shell"
+  }
+  mark_output=$(mark_run herdr pane-1)
+  _assert_eq "$mark_shell: Herdr starts the primary prompt zone" \
+    "$mark_a" "${mark_output:0:${#mark_a}}"
+  _assert_contains "$mark_shell: Herdr starts input at the end of the primary prompt" \
+    "$mark_b"$'\nPS2=' "$mark_output"
+  if [[ "$mark_shell" == bash ]]; then
+    _assert_contains 'bash: a final-line-only Readline redraw still emits a prompt mark' \
+      "\\n$mark_p" "$mark_output"
+  fi
+  _assert_contains "$mark_shell: Herdr marks continuation input without duplicating markers on reset" \
+    "PS2=${mark_p}test continuation> ${mark_b}"$'\n' "$mark_output"
+  _assert_eq "$mark_shell: Herdr marks output start" \
+    $'\e]133;C\a' "${mark_output##*$'\n'}"
+  _assert_not_contains "$mark_shell: a leaked Herdr pane id in another terminal adds no markers" \
+    '133;' "$(mark_run vscode pane-1)"
+  _assert_not_contains "$mark_shell: Herdr name alone is insufficient for markers" \
+    '133;' "$(mark_run herdr '')"
+done
+unset -f mark_run
 
 echo ""
 echo "=== prompt: long-command notification ==="

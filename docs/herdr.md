@@ -102,11 +102,22 @@ integration.
 | One session, a window per project or agent | One named session, one workspace to start, a tab per project or agent. `Ctrl+B c` creates a tab, `Ctrl+B Shift+N` creates a workspace, and `Ctrl+B w` opens the workspace picker. |
 | Start an agent with a scratch shell beside it | Create a tab and split right with `Ctrl+B %`. Move back left with `Ctrl+h` or click that pane, then run the agent. Starting it inside the shell means you get the shell back when it exits. |
 | Find an agent or pane | Use `Ctrl+B Ctrl+A` for Go To and the built-in agent status. With an up-to-date Termnav key profile, `Ctrl+B Shift+Left` and `Ctrl+B Shift+Right` cycle through existing agents across workspaces. This is not tmux's cross-session attention ranking. |
-| Open a project worktree or a temporary shell | With an up-to-date key profile, `Ctrl+B Shift+O` opens an existing linked Git worktree from the main checkout. `Ctrl+B g` opens a scratch login shell and `Ctrl+B Shift+g` opens lazygit if installed. |
+| Open a project worktree or a temporary shell | With an up-to-date key profile, `Ctrl+B Alt+o` opens an existing linked Git worktree from the main checkout. `Ctrl+B g` opens a scratch login shell and `Ctrl+B Shift+g` opens lazygit if installed. |
 | Make a split easier to read | Use `Ctrl+B z` to zoom the active pane, then press it again to restore the split. A narrow terminal uses compact navigation but does not stack a side-by-side split. Zoom is shared by clients on that tab. It leaves both panes running and does not change other tabs. |
 | Copy from scrollback | `Ctrl+B [` enters copy mode. `v` starts a selection and `y` copies it. Herdr sends the text via OSC 52. |
+| Copy the last command and its output | `Ctrl+B o` copies one command. `Ctrl+B Shift+O` asks how many, then copies those commands and their output oldest first. |
 | Use the mouse | Click a pane to focus, or right-click for the native pane menu. Keep mouse support on. For an app that needs right-click itself, set that exact pane's Right-click input policy instead of changing every pane. |
 | Screenshot paste through Termnav or prompt-mark navigation | Keep tmux for those workflows. Ordinary terminal text paste and Herdr's scrollback search still work. |
+
+Command copy uses the prompt boundaries published by the Dotfiles Bash and
+Zsh prompts. It works with the managed Herdr build and current Termnav profile
+without an extra setting. After updating, try it in a fresh named Herdr session
+so both the server and its new shell use the updated code. If the worktree
+shortcut still uses `Shift+O`, use `dot update -f` to refresh the Termnav profile.
+Copy considers prompt-delimited blocks in the last 10,000 rendered rows.
+It excludes the current prompt or a running command. Like the tmux shortcut,
+it can include typed input abandoned before the next prompt. The terminal
+you press the shortcut in receives the copy via OSC 52.
 
 Herdr copies a mouse selection on release by default. If you prefer tmux's
 explicit copy, set `copy_on_select` in the `[ui]` table of `local.toml`.
@@ -190,10 +201,11 @@ needed fix. For a temporary backport, use a verified immutable release from
 [Herdr Builds](https://github.com/cgraf78/herdr-builds) and take the reported
 version, tag, and digests from its published `snapshot.lock`. Older snapshots
 without `reported_version` report the base version. The current rebuild
-preserves outer-terminal hyperlinks with mouse mode on. It does not carry
-the experimental tab handoff. To return to stock or roll back, restore the
-previous reported version, source, tag, and checksums in this same lock
-format. Run `dot test herdr-config`, full `dot test`, and an isolated Shdeps update.
+preserves outer-terminal hyperlinks with mouse mode on and supports native
+command copy. It does not carry the experimental tab handoff. To return to
+stock or roll back, restore the previous version, source, tag, and checksums
+in this same lock format. Run `dot test herdr-config`, full `dot test`, and an
+isolated Shdeps update.
 Let Shdeps replace the binary through `dot update`, not Herdr's updater.
 
 To go back to tmux, use `ds --mux tmux` or unset your local `DOTFILES_MUX`

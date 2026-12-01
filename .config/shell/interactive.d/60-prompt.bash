@@ -59,19 +59,7 @@ __title_preexec() {
 }
 [[ " ${preexec_functions[*]} " != *" __title_preexec "* ]] && preexec_functions+=(__title_preexec)
 
-# Inside tmux, mark where each command's output starts (OSC 133;C); set_prompt
-# marks where each prompt starts (OSC 133;A). tmux records both on its lines,
-# so copy mode can jump between commands, and consumes them, so they never
-# reach the outer terminal, whose own shell integration (VS Code, WezTerm) is
-# left alone. Only a shell still in a tmux pane marks: TMUX leaks into
-# terminals launched from one (`code .`), whose TERM_PROGRAM differs. tmux
-# releases without prompt marks ignore them. Needs bash-preexec for the output
-# mark; the prompt mark applies regardless.
-__prompt_mark_preexec() {
-  if [[ -n ${TMUX:-} && ${TERM_PROGRAM:-} == tmux ]]; then
-    printf '\033]133;C\007'
-  fi
-}
+# Needs bash-preexec for the output mark; prompt marks apply regardless.
 [[ " ${preexec_functions[*]} " != *" __prompt_mark_preexec "* ]] && preexec_functions+=(__prompt_mark_preexec)
 [[ " ${precmd_functions[*]} " != *" __prompt_precmd "* ]] && precmd_functions+=(__prompt_precmd)
 
@@ -101,7 +89,13 @@ set_prompt() {
   # escape sequences from visible line-length calculation.
   # shellcheck disable=SC2016  # PS1 intentionally contains literal command substitutions
   local exit_code='$( (( __cmd_exit )) && printf '"'"'\001\033[1;31m\002[%s]\001\033[0m\002 '"'"' "$__cmd_exit")'
-  PS1="${exit_code}"'\[\033[2m\]\u@'"$host"'\[\033[0m\]:\[\033[1;36m\]\w\[\033[0m\]$(__git_prompt)${__cmd_time}\n\[\033[01;$(( __cmd_exit ? 31 : 32 ))m\]\$\[\033[0m\] '
+  # Readline redraws only the final line on resize. Without a prompt marker
+  # there, that line's `$` can overwrite a cell while still in input mode.
+  local continuation=''
+  if __prompt_marks_owner herdr; then
+    continuation='\[\e]133;P;k=c\a\]'
+  fi
+  PS1="${exit_code}"'\[\033[2m\]\u@'"$host"'\[\033[0m\]:\[\033[1;36m\]\w\[\033[0m\]$(__git_prompt)${__cmd_time}\n'"$continuation"'\[\033[01;$(( __cmd_exit ? 31 : 32 ))m\]\$\[\033[0m\] '
   # Set the terminal title at every prompt. Under tmux or screen this also
   # clears whatever title the last command's program left on the pane.
   case "$TERM" in
@@ -109,10 +103,16 @@ set_prompt() {
       PS1="\[\e]0;\u@$host: \w\a\]$PS1"
       ;;
   esac
-  # Prompt-start mark for tmux copy mode (see __prompt_mark_preexec), wrapped
-  # in \[...\] so readline counts it as zero-width.
-  if [[ -n ${TMUX:-} && ${TERM_PROGRAM:-} == tmux ]]; then
+  # Wrap marks so readline counts them as zero-width. Only Herdr needs the
+  # input boundary and continuation marks to distinguish PS2 from input.
+  if __prompt_marks_owner tmux; then
     PS1="\[\e]133;A\a\]$PS1"
+  elif [[ -n $continuation ]]; then
+    local input='\[\e]133;B\a\]' secondary=${PS2-}
+    PS1="\[\e]133;A\a\]$PS1$input"
+    # set_prompt can run repeatedly, e.g. when changing the hostname alias.
+    secondary=${secondary#"$continuation"}
+    PS2="$continuation${secondary%"$input"}$input"
   fi
 }
 

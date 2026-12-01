@@ -14,6 +14,26 @@ _PC_YELLOW=$'\001\033[33m\002'
 _PC_GREEN=$'\001\033[32m\002'
 _PC_RED=$'\001\033[31m\002'
 
+# The pane ID may leak into a child terminal (for example, via `code .`).
+# Only the terminal that owns the shell should receive our OSC 133 marks.
+# The argument is the requested owner, or TERM_PROGRAM to accept either mux.
+__prompt_marks_owner() {
+  [[ ${TERM_PROGRAM:-} == "$1" ]] || return 1
+  case "$1" in
+    tmux) [[ -n ${TMUX:-} ]] ;;
+    herdr) [[ -n ${HERDR_PANE_ID:-} ]] ;;
+    *) return 1 ;;
+  esac
+}
+
+# A/C mark prompt and output boundaries for tmux. Herdr also needs B, added
+# by the line editor's prompt, to separate typed input from the prompt text.
+__prompt_mark_preexec() {
+  if __prompt_marks_owner "${TERM_PROGRAM:-}"; then
+    printf '\033]133;C\007'
+  fi
+}
+
 _DOT_GIT_PROMPT_BIN=git
 _DOT_GIT_PROMPT_REAL_BIN=git
 _DOT_GIT_PROMPT_PATH_SNAPSHOT=""
