@@ -39,7 +39,7 @@ _herdr_render() {
 
 # Settings rewrites name in place. Carry only that native scalar from our
 # own simple table, never a host's local theme or the old RGB overlay.
-# Terminal uses the outer terminal's palette without tinting other choices.
+# Add the Night Owl panel only when rendering the managed Terminal theme.
 _herdr_render_theme() {
   local config=$1 probe=$2 marker='# dot-managed:herdr-theme-v1' default='"terminal"' name=''
   if [[ -f $config && ! -L $config ]]; then
@@ -59,7 +59,11 @@ _herdr_render_theme() {
     printf '[theme]\nname = %s\n' "$name" >"$probe" || return
     _herdr_check_config "$probe" || name=''
   fi
-  printf '\n%s\n[theme]\nname = %s\nauto_switch = false\n' "$marker" "${name:-$default}"
+  name=${name:-$default}
+  printf '\n%s\n[theme]\nname = %s\nauto_switch = false\n' "$marker" "$name" || return
+  if [[ $name == "$default" ]]; then
+    printf '\n[theme.custom]\npanel_bg = "#10243A"\n'
+  fi
 }
 
 _herdr_check_config() {
