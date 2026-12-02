@@ -407,8 +407,8 @@ __git_prompt() {
   printf '%s' "$out"
 }
 
-# Inside tmux, a long-running command rings the terminal and marks its pane
-# pending when it finishes, through tmux-tools' term-notify-sound, so a build
+# Inside tmux or Herdr, a long-running command rings the terminal when it
+# finishes, through tmux-tools' term-notify-sound, so a build
 # or test left running in a side pane gets noticed like an agent waiting for
 # you. Its exit status lets tmux distinguish failure from ordinary attention.
 # PROMPT_NOTIFY_SECONDS sets the threshold in seconds (default 30; 0 turns it
@@ -438,23 +438,31 @@ __cmd_notify_wanted() {
 # or application before a command finishes still notifies. Interactive
 # programs (an editor, a pager, an fzf picker, ssh) are normally used from
 # the pane you are looking at, so they do not notify, without a list of
-# program names to keep current. Only a shell still in a tmux pane counts:
-# TMUX and TMUX_PANE leak into programs launched from one, such as an editor
-# started with `code .`, whose own terminals replace TERM_PROGRAM. Best
-# effort: without tmux, tmux-tools, or a terminal, nothing happens.
+# program names to keep current. Herdr exposes the selected pane but not
+# the outer client's terminal focus, so suppress bells on that pane. Only
+# shells still owned by the relevant multiplexer count.
 # Args: $1 - elapsed seconds, $2 - exit status.
 __cmd_notify() {
-  [[ -n "${TMUX:-}" && -n "${TMUX_PANE:-}" && "${TERM_PROGRAM:-}" == tmux ]] || return 0
   __cmd_notify_wanted "$1" "$2" || return 0
-  # Activity is in whole seconds, and moving between two tmux terminals
-  # updates both in the same second, so a tie counts as watched when any of
-  # the tied clients is focused on this pane.
-  tmux list-clients -F '#{client_activity} #{client_flags} #{pane_id}' 2>/dev/null |
-    awk -v pane="$TMUX_PANE" '
-      $1 > newest { newest = $1; watched = 0 }
-      $1 == newest && $2 ~ /(^|,)focused(,|$)/ && $3 == pane { watched = 1 }
-      END { exit !watched }' &&
+  if __prompt_marks_owner herdr; then
+    # Never query the default session from a shell without an explicit route.
+    [[ ${HERDR_ENV:-} == 1 && ${HERDR_SOCKET_PATH:-} == /* ]] || return 0
+    herdr pane get "$HERDR_PANE_ID" 2>/dev/null |
+      jq -e --arg pane "$HERDR_PANE_ID" \
+        '.result.pane | .pane_id == $pane and .focused == true' >/dev/null 2>&1 &&
+      return 0
+  elif __prompt_marks_owner tmux && [[ -n ${TMUX_PANE:-} ]]; then
+    # Activity is in whole seconds: a tie counts as watched when any
+    # of the tied clients is focused on this pane.
+    tmux list-clients -F '#{client_activity} #{client_flags} #{pane_id}' 2>/dev/null |
+      awk -v pane="$TMUX_PANE" '
+        $1 > newest { newest = $1; watched = 0 }
+        $1 == newest && $2 ~ /(^|,)focused(,|$)/ && $3 == pane { watched = 1 }
+        END { exit !watched }' &&
+      return 0
+  else
     return 0
+  fi
   command -v term-notify-sound >/dev/null 2>&1 || return 0
   local notify_status=0
   term-notify-sound --exit-status "$2" >/dev/null 2>&1 || notify_status=$?
