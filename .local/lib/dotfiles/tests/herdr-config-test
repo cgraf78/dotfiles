@@ -303,23 +303,58 @@ _assert_eq 'validation failure does not replace known-good config' \
 rm "${config%/*}/local.toml"
 
 printf '[theme]\nname = "keep-me"\n' >"$config"
-unmanaged=$(_merge "$ver" 2>&1)
-_assert_exit 'automatic convergence leaves an unmanaged config functional' 0 "$?"
-_assert_contains 'unmanaged config preservation is reported' 'unmanaged Herdr config' "$unmanaged"
-_assert_eq 'existing unmanaged config remains byte-for-byte' '[theme]'$'\n''name = "keep-me"' "$(cat "$config")"
-
-mv "$config" "${config%/*}/local.toml"
-_assert_exit 'explicit adoption via local fragment succeeds' 0 "$(
-  _merge "$ver" >/dev/null
+cp "$config" "$fixture/original.toml"
+printf 'onboarding = false\n' >"${config%/*}/local.toml"
+conflict=$(_merge "$ver" 2>&1)
+_assert_exit 'different local fragment blocks adoption' 1 "$?"
+_assert_contains 'conflict identifies local.toml' 'local.toml' "$conflict"
+_assert_exit 'conflict leaves original config intact' 0 "$(
+  cmp -s "$config" "$fixture/original.toml"
+  echo $?
+)"
+rm "${config%/*}/local.toml"
+printf '[invalid\n' >"$config"
+rejected=$(_merge "$ver" 2>&1)
+_assert_exit 'native validation rejects invalid adoption' 1 "$?"
+_assert_contains 'failed adoption explains that the original is retained' 'original retained' "$rejected"
+_assert_eq 'failed adoption retains the invalid original' '[invalid' "$(cat "$config")"
+_assert_exit 'failed adoption does not create local.toml' 1 "$(
+  if test -e "${config%/*}/local.toml"; then echo 0; else echo 1; fi
+)"
+rm "$config"
+ln -s "$fixture/original.toml" "$config"
+_assert_exit 'merge will not adopt through a symlink' 1 "$(
+  _merge "$ver" >/dev/null 2>&1
+  echo $?
+)"
+_assert_exit 'merge preserves the symlink' 0 "$(
+  if test -L "$config"; then echo 0; else echo 1; fi
+)"
+rm "$config"
+cp "$fixture/original.toml" "$config"
+_assert_exit 'normal merge adopts unmanaged config' 0 "$(
+  rc=0
+  _merge "$ver" >/dev/null || rc=$?
+  echo "$rc"
+)"
+_assert_exit 'adoption saves the original bytes' 0 "$(
+  cmp -s "${config%/*}/local.toml" "$fixture/original.toml"
   echo $?
 )"
 _assert_contains 'adopted config includes existing settings' 'name = "keep-me"' "$(cat "$config")"
 _assert_contains 'adopted config includes provider keys' 'split_vertical = "prefix+%"' "$(cat "$config")"
+cp "$fixture/original.toml" "$config"
+_assert_exit 'a retry accepts an identical saved original' 0 "$(
+  _merge "$ver" >/dev/null
+  echo $?
+)"
+_assert_contains 'retry publishes managed keys' 'split_vertical = "prefix+%"' "$(cat "$config")"
 _assert_not_contains 'the managed theme does not override a local theme' 'panel_bg = "#0b2942"' "$(cat "$config")"
 printf '[theme.custom.light]\naccent = "#123abc"\n' >"${config%/*}/local.toml"
 _assert_exit 'a local theme subtable is sufficient to replace the managed palette' 0 "$(
-  _merge "$ver" >/dev/null
-  echo $?
+  rc=0
+  _merge "$ver" >/dev/null || rc=$?
+  echo "$rc"
 )"
 _assert_contains 'the host-local theme subtable is kept' '[theme.custom.light]' "$(cat "$config")"
 _assert_not_contains 'a custom subtable is not mixed with the default' 'auto_switch = false' "$(cat "$config")"
