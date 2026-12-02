@@ -1427,6 +1427,22 @@ notify_with 0 "a shell outside tmux stays silent" '' env -u TMUX -u TMUX_PANE
 notify_with 0 "a leaked tmux env (editor launched from tmux) stays silent" '' \
   env TMUX=/tmp/notify-test TMUX_PANE=%7 TERM_PROGRAM=vscode
 
+cat >"$notify_bin/herdr" <<'EOF'
+#!/bin/sh
+[ "$*" = "pane get w1:p7" ] || exit 2
+[ "$HERDR_SOCKET_PATH" = /tmp/dot-test-herdr-notify.sock ] || exit 2
+printf '{"result":{"pane":{"pane_id":"w1:p7","focused":%s}}}\n' "$HERDR_FOCUSED"
+EOF
+chmod +x "$notify_bin/herdr"
+in_herdr=(env -u TMUX -u TMUX_PANE TERM_PROGRAM=herdr HERDR_ENV=1 HERDR_PANE_ID=w1:p7
+  HERDR_SOCKET_PATH=/tmp/dot-test-herdr-notify.sock)
+notify_with 1 "a nonfocused Herdr pane rings" '' "${in_herdr[@]}" HERDR_FOCUSED=false
+notify_with 0 "a selected Herdr pane stays silent" '' "${in_herdr[@]}" HERDR_FOCUSED=true
+notify_with 0 "leaked Herdr identity outside its TUI stays silent" '' \
+  "${in_herdr[@]}" TERM_PROGRAM=vscode HERDR_FOCUSED=false
+notify_with 0 "Herdr without an explicit socket stays silent" '' \
+  "${in_herdr[@]}" HERDR_SOCKET_PATH= HERDR_FOCUSED=false
+
 # Preserve the command outcome through the notifier interface in both shells.
 for notify_shell in "${notify_shells[@]}"; do
   for notify_rc in 0 2 255; do

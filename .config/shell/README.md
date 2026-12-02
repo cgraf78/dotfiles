@@ -17,6 +17,14 @@ Files ending in `.sh` are shell-neutral, `.bash` files load only in Bash, and
 `.zsh` files load only in Zsh. Keep startup work cheap and use the shared
 tool-initialization cache for generated shell code.
 
+## Long-command bells
+
+The prompt rings through `term-notify-sound` when a command completes in a
+background tmux or Herdr pane. Set `PROMPT_NOTIFY_SECONDS` to change the
+threshold from 30 seconds, or to 0 to turn it off. Tmux can also tell
+whether the outer terminal is focused. Herdr only reports its selected
+pane, so that pane stays silent even if the outer terminal is unfocused.
+
 ## GitHub Authentication
 
 Base's `env.d/60-github.sh` reads the first line of the optional local
