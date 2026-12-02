@@ -140,12 +140,9 @@ merge() (
   _herdr_target || return 0
 
   local config generation profile temporary status local_config base theme candidate use_default=1
+  local adoption='' fragment local_generation
   dot_xdg_path config herdr/config.toml || return
   config=$REPLY
-  if [[ -e $config || -L $config ]] && ! _herdr_config_owned "$config"; then
-    dot_hook_warn "  preserving unmanaged Herdr config: $config (see ~/.local/share/doc/dotfiles/herdr.md)"
-    return 0
-  fi
   _herdr_probe || {
     status=$?
     # Dot permits provider-disabled clients. An absent user-managed tool
@@ -164,18 +161,38 @@ merge() (
 
   umask 077
   mkdir -p -- "${config%/*}" || return
-  generation=$(dot_file_generation "$config") || return
-  # The target could have appeared while resolving the prerequisites. The
-  # conditional publish still compares this generation after validation.
-  if [[ -e $config || -L $config ]] && ! _herdr_config_owned "$config"; then
-    dot_hook_warn "  preserving unmanaged Herdr config: $config"
-    return 0
-  fi
+  generation=$(dot_file_generation "$config") || {
+    dot_hook_warn "  Herdr cannot safely update $config"
+    return 1
+  }
   dot_sibling_tmp_for "$config" || return
   temporary=$REPLY
-  trap 'rm -f -- "$temporary"' EXIT
+  trap 'rm -f -- "$temporary"; if [[ -n $adoption ]]; then rm -f -- "$adoption"; fi' EXIT
   local_config="${config%/*}/local.toml"
-  if ! base=$(_herdr_render "$local_config" "$profile" "$HERDR_TERMNAV_BINARY"); then
+  fragment=$local_config
+  if [[ -e $config || -L $config ]] && ! _herdr_config_owned "$config"; then
+    if [[ ! -f $config || -L $config ]]; then
+      dot_hook_warn "  Herdr cannot adopt a non-regular or symlinked config: $config"
+      return 1
+    fi
+    local_generation=$(dot_file_generation "$local_config") || {
+      dot_hook_warn "  Herdr cannot safely adopt settings into $local_config"
+      return 1
+    }
+    dot_sibling_tmp_for "$local_config" || return
+    adoption=$REPLY
+    cat -- "$config" >"$adoption" || return
+    # Identical files can be left by an interrupted adoption. Never guess
+    # how to reconcile two distinct user configurations.
+    if [[ -e $local_config || -L $local_config ]]; then
+      if [[ ! -f $local_config || -L $local_config ]] || ! cmp -s "$adoption" "$local_config"; then
+        dot_hook_warn "  Herdr cannot adopt $config over an existing $local_config"
+        return 1
+      fi
+    fi
+    fragment=$adoption
+  fi
+  if ! base=$(_herdr_render "$fragment" "$profile" "$HERDR_TERMNAV_BINARY"); then
     dot_hook_warn '  Herdr config could not be rendered; check local.toml and the installed Termnav profile'
     return 1
   fi
@@ -183,7 +200,7 @@ merge() (
   # recognize the actions, and an older Termnav profile still claims O for
   # worktrees. A native config check detects both cases without version gates.
   local copy_keys=$'copy_last_command_output = "prefix+o"\ncopy_last_n_command_outputs = "prefix+shift+o"'
-  candidate=$(_herdr_render "$local_config" "$profile" "$HERDR_TERMNAV_BINARY" "$copy_keys") || return
+  candidate=$(_herdr_render "$fragment" "$profile" "$HERDR_TERMNAV_BINARY" "$copy_keys") || return
   printf '%s\n' "$candidate" >"$temporary" || return
   if _herdr_check_config "$temporary"; then
     base=$candidate
@@ -191,7 +208,7 @@ merge() (
   _herdr_add_default "$base" "$temporary" ui.status_indicators '"symbols"'
   _herdr_add_default "$REPLY" "$temporary" ui.toast.delivery '"herdr"' ui.toast.enabled
   base=$REPLY
-  if [[ -f $local_config ]]; then
+  if [[ -f $fragment ]]; then
     # A TOML inline table is sealed. The native parser rejects this probe
     # if any local theme key or subtable already defines that namespace.
     # Ordinary UI settings pass. The probe itself is never published.
@@ -207,11 +224,25 @@ merge() (
   fi
   printf '%s\n' "$base" >"$temporary" || return
   if ! _herdr_check_config "$temporary"; then
+    if [[ -n $adoption ]]; then
+      dot_hook_warn "  Herdr could not adopt $config; check for conflicts with managed settings (original retained)"
+      return 1
+    fi
     dot_hook_warn '  Herdr rejected the candidate configuration; check theme and local.toml syntax'
     return 1
   fi
   if [[ -f $config && ! -L $config ]] && cmp -s "$temporary" "$config"; then
     return 0
+  fi
+  if [[ -n $adoption ]]; then
+    # Save the original before replacing it. The generation checks refuse
+    # edits made while rendering, including a newly created local fragment.
+    [[ $(dot_file_generation "$config") == "$generation" ]] || return 1
+    if [[ -e $local_config || -L $local_config ]]; then
+      [[ $(dot_file_generation "$local_config") == "$local_generation" ]] || return 1
+    else
+      dot_commit_tmp_if_generation "$adoption" "$local_config" "$local_generation" || return
+    fi
   fi
   dot_commit_tmp_if_generation "$temporary" "$config" "$generation" || return
   dot_hook_log '  Herdr config checked'

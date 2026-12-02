@@ -44,28 +44,19 @@ replace the server itself.
 
 ### Keep or adopt an existing config
 
-`dot update` leaves existing unmanaged files and symlinks untouched. To adopt
-an existing regular config deliberately, first back it up outside the generated
-path, then move the original into `local.toml` beside it:
+`dot update` adopts an existing regular `config.toml` automatically. It
+validates the merged result with Herdr, saves the original bytes in
+`local.toml`, and then publishes the managed config. Future updates use
+`local.toml` for host-local settings. Edit that file, not the generated config.
+An explicit local theme takes precedence over the native theme picker on
+future updates. Remove the local theme section to let the picker manage it.
+Without local settings the generated profile disables first-run onboarding.
 
-```sh
-config_root="${XDG_CONFIG_HOME:-$HOME/.config}/herdr"
-cp -p "$config_root/config.toml" "$config_root/config.before-dotfiles.toml"
-mv "$config_root/config.toml" "$config_root/local.toml"
-dot update
-```
-
-Do not run this migration over an existing `local.toml` or backup. Combine or
-back up those files separately first. Without local settings the generated
-profile disables first-run onboarding. Put local theme and other settings in
-`local.toml`; don't edit generated `config.toml`. The Termnav profile owns the
-`[keys]` table. If your settings define a conflicting table or key, `dot`
-rejects the candidate without printing local settings into the update log.
-Check `local.toml` privately with
-`HERDR_CONFIG_PATH="$config_root/local.toml" herdr config check` and look for
-overlap with the key profile. Either remove that overlap in your local copy or
-keep your config unmanaged and merge the key profile by hand. No invalid
-candidate replaces an existing managed config.
+The hook leaves the original untouched if the config is a symlink, if
+`local.toml` already has different content, or if the candidate fails
+validation. The Termnav profile owns `[keys]`, so local key tables may need
+reconciling. Back up both files before resolving a conflict and re-run
+`dot update`. Update logs do not include the contents of local settings.
 
 ## Attach and switch projects
 
@@ -218,5 +209,4 @@ Let Shdeps replace the binary through `dot update`, not Herdr's updater.
 
 To go back to tmux, use `ds --mux tmux` or unset your local `DOTFILES_MUX`
 override. You do not need to stop Herdr or remove any installation or
-session state. To restore an unmanaged config backup, replace the managed
-config with the backup. Subsequent updates preserve the unmanaged file.
+session state. The adopted original remains available in `local.toml`.
