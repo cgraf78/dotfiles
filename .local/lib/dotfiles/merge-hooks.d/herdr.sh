@@ -142,13 +142,121 @@ _herdr_add_default() {
   REPLY=$base
 }
 
+_HERDR_ID_PLUGIN=pane-identity
+
+# A dead local socket or stalled Git fetch must not hold up Dot updates.
+_herdr_bound() {
+  local seconds=$1
+  shift
+  if [[ ${DOT_RUN_BOUNDED:-} == /* && -x $DOT_RUN_BOUNDED ]]; then
+    "$DOT_RUN_BOUNDED" "$seconds" "$@"
+  elif command -v timeout >/dev/null 2>&1; then
+    timeout "$seconds" "$@"
+  elif command -v gtimeout >/dev/null 2>&1; then
+    gtimeout "$seconds" "$@"
+  else
+    return 125
+  fi
+}
+
+# Use Herdr's registry and installer instead of editing plugin checkouts.
+# Query offline so a stale or inherited live session cannot decide registry
+# ownership. Status 2 preserves a deliberate opt-out; 3 is a first install
+# that needs a one-time refresh for panes already open in the session.
+_herdr_identity_plugin() (
+  local config_home=$1
+  local repo=Ghost-LZW/pane-identity ref=ab9271bfe428071aec1186ecd946bbf3cc0480e9 # v0.1.0
+  local socket_dir inventory action git_vars var
+  socket_dir=$(mktemp -d "${TMPDIR:-/tmp}/herdr-registry.XXXXXXXX") || return 1
+  trap 'rmdir -- "$socket_dir"' EXIT
+  # A Dot worker's temp path can exceed the Unix socket pathname limit.
+  # A relative path can only resolve inside this private, empty directory.
+  cd -P -- "$socket_dir" || return 1
+  local -a offline=(env -u HERDR_SESSION -u HERDR_CONFIG_PATH -u HERDR_CLIENT_SOCKET_PATH
+    "XDG_CONFIG_HOME=$config_home" "HERDR_SOCKET_PATH=./no-server.sock" "$HERDR_BINARY")
+  inventory=$("${offline[@]}" plugin list --plugin "$_HERDR_ID_PLUGIN" --json 2>/dev/null) || return 1
+  action=$(jq -er --arg repo "$repo" --arg pin "$ref" '
+    .result.plugins |
+    if . == [] then "first_install"
+    elif type != "array" or length != 1 then empty
+    else .[0] |
+      if .source.kind != "github" or
+          ((.source.owner + "/" + .source.repo) | ascii_downcase) != ($repo | ascii_downcase) or
+          (.source.subdir // "") != "" then "foreign"
+      elif .enabled != true then "disabled"
+      elif .source.resolved_commit == $pin and .source.requested_ref == $pin and
+          ((.warnings // []) | length) == 0 then "current"
+      else "install"
+      end
+    end' <<<"$inventory") || return 1
+  case $action in
+    current) return 0 ;;
+    disabled) return 2 ;;
+    foreign)
+      dot_hook_warn '  Herdr: keeping the user-managed Pane Identity plugin'
+      return 2
+      ;;
+  esac
+
+  # Dot can run hooks with a repository in scope. Herdr's child git commands
+  # must initialize and fetch their own checkout, never the caller's index.
+  local -a clean_git=(env)
+  git_vars=$(git -C "$PWD" rev-parse --local-env-vars) || return 1
+  while IFS= read -r var; do
+    [[ $var == GIT_* ]] && clean_git+=(-u "$var")
+  done <<<"$git_vars"
+  _herdr_bound 45 "${clean_git[@]}" GIT_TERMINAL_PROMPT=0 "${offline[@]}" \
+    plugin install "$repo" --ref "$ref" --yes >/dev/null 2>&1 || return 1
+  inventory=$("${offline[@]}" plugin list --plugin "$_HERDR_ID_PLUGIN" --json 2>/dev/null) || return 1
+  jq -e --arg pin "$ref" '
+    .result.plugins | length == 1 and
+    .[0].enabled == true and .[0].source.resolved_commit == $pin and .[0].source.requested_ref == $pin
+  ' >/dev/null <<<"$inventory" || return 1
+  [[ $action != first_install ]] || return 3
+)
+
+# Reload only through named local targets after publishing checked config.
+# The server rereads its own config, so none of the caller's mux routing is
+# used. A session can exit after listing or be too old to reload completely.
+_herdr_reload_sessions() (
+  local config_home=$1 refresh=$2 sessions names name response reload
+  local -a cli=(env -u HERDR_SESSION -u HERDR_CONFIG_PATH -u HERDR_SOCKET_PATH -u HERDR_CLIENT_SOCKET_PATH
+    "XDG_CONFIG_HOME=$config_home" "$HERDR_BINARY")
+  if ! sessions=$(_herdr_bound 5 "${cli[@]}" session list --json 2>/dev/null) ||
+    ! names=$(jq -r '.sessions[] | select(.running == true) | .name' <<<"$sessions" 2>/dev/null); then
+    dot_hook_warn '  Herdr: could not list sessions for config reload'
+    return 0
+  fi
+  [[ -n $names ]] || return 0
+  while IFS= read -r name; do
+    [[ $name =~ ^[A-Za-z0-9._-]+$ && $name != . && $name != .. ]] || continue
+    reload=failed
+    if response=$(_herdr_bound 5 "${cli[@]}" --session "$name" server reload-config 2>/dev/null); then
+      reload=$(jq -r '.result.status // "failed"' <<<"$response" 2>/dev/null)
+    fi
+    case $reload in
+      applied) ;;
+      partial) dot_hook_warn "  Herdr: $name applied only part of the config reload" ;;
+      *)
+        dot_hook_warn "  Herdr: could not reload config for $name; retry with dot update -f"
+        continue
+        ;;
+    esac
+    if ((refresh)) &&
+      ! _herdr_bound 5 "${cli[@]}" --session "$name" plugin action invoke "$_HERDR_ID_PLUGIN.refresh" >/dev/null 2>&1; then
+      dot_hook_warn "  Herdr: could not refresh pane IDs for $name"
+    fi
+  done <<<"$names"
+)
+
 merge() (
   _herdr_target || return 0
 
   local config generation profile temporary status local_config base theme candidate use_default=1
-  local adoption='' fragment local_generation
+  local adoption='' fragment local_generation config_home plugin_status=0 refresh=0
   dot_xdg_path config herdr/config.toml || return
   config=$REPLY
+  config_home=${config%/herdr/config.toml}
   _herdr_probe || {
     status=$?
     # Dot permits provider-disabled clients. An absent user-managed tool
@@ -214,6 +322,22 @@ merge() (
   _herdr_add_default "$base" "$temporary" ui.status_indicators '"symbols"'
   _herdr_add_default "$REPLY" "$temporary" ui.toast.delivery '"herdr"' ui.toast.enabled
   base=$REPLY
+  printf '%s\n' "$base" >"$temporary" || return
+  if _herdr_check_config "$temporary"; then
+    _herdr_identity_plugin "$config_home" || plugin_status=$?
+    if ((plugin_status != 2)); then
+      # Keep the presentation steady across an offline or failed repin. An
+      # explicit plugin opt-out and local UI overrides still take priority.
+      _herdr_add_default "$base" "$temporary" ui.pane_borders '"always"'
+      base=$REPLY
+    fi
+    if ((plugin_status == 1)); then
+      dot_hook_warn '  Herdr: could not install the pinned Pane Identity plugin'
+    fi
+    # The native refresh action also resumes a paused plugin. Invoke it
+    # only to initialize an installation without a previous registration.
+    ((plugin_status != 3)) || refresh=1
+  fi
   if [[ -f $fragment ]]; then
     # A TOML inline table is sealed. The native parser rejects this probe
     # if any local theme key or subtable already defines that namespace.
@@ -238,6 +362,9 @@ merge() (
     return 1
   fi
   if [[ -f $config && ! -L $config ]] && cmp -s "$temporary" "$config"; then
+    if ((refresh)) || [[ ${DOT_FORCE:-0} == 1 ]]; then
+      _herdr_reload_sessions "$config_home" "$refresh"
+    fi
     return 0
   fi
   if [[ -n $adoption ]]; then
@@ -252,4 +379,5 @@ merge() (
   fi
   dot_commit_tmp_if_generation "$temporary" "$config" "$generation" || return
   dot_hook_log '  Herdr config checked'
+  _herdr_reload_sessions "$config_home" "$refresh"
 )
