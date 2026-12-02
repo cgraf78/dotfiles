@@ -147,8 +147,11 @@ Herdr defaults to **Terminal** in its Theme settings. This follows the
 outer terminal's ANSI palette, foreground, and background, so it picks up
 Night Owl in the managed WezTerm setup. In other clients it follows their own
 palettes. Stock Herdr's picker only lists built-in themes, so use **Terminal**
-to return to Night Owl. Preview another theme in Settings and press Enter
-to keep it. Subsequent `dot update` runs preserve that choice.
+to return to Night Owl. Managed Terminal adds a subtle navy background to
+the tab row and other shared Herdr chrome. Herdr shares that token across
+live theme previews. If you save another built-in theme, the next
+`dot update` preserves your choice and removes the Terminal-only color from
+the config. Reload it in Herdr to apply the change to the running session.
 If a Herdr version no longer recognizes the chosen theme, it falls back to
 **Terminal**.
 
