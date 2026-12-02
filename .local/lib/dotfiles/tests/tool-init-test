@@ -313,4 +313,75 @@ else
   echo "  SKIP: zsh not installed"
 fi
 
+printf '\n=== Atuin history in Herdr ===\n'
+# Keep the fake server and history isolated even if dot test was launched in
+# Herdr. A request that lacks an explicit socket must never reach this fake.
+if command -v jq >/dev/null; then
+  HOME=$DOT_TEST_SOURCE_HOME
+  export TERM_PROGRAM=herdr HERDR_ENV=1 HERDR_PANE_ID=w1:p2
+  export HERDR_SOCKET_PATH="$TEST_TMPDIR/named.sock"
+  export ATUIN_TEST_LOG="$TEST_TMPDIR/atuin.log"
+  export ATUIN_TEST_PLUGIN="$HOME/.local/lib/dotfiles/herdr-atuin"
+  export ATUIN_SESSION=origin
+  export READLINE_LINE=$'two words\nwith a quote: \x27'
+  cat >"$BIN/herdr" <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+    "pane get") printf '{"result":{"pane":{"pane_id":"w1:p2","focused":%s}}}\n' "${ATUIN_TEST_FOCUSED:-true}" ;;
+    "plugin list") printf '{"result":{"plugins":[]}}\n' ;;
+    "plugin link") printf "linked\n" >>"$ATUIN_TEST_LOG" ;;
+    "plugin pane")
+      printf "popup\n" >>"$ATUIN_TEST_LOG"
+      while (($#)); do
+        if [[ $1 == --env ]]; then shift; export "$1"; fi
+        shift
+      done
+      if [[ ${ATUIN_TEST_NO_START:-} == 1 ]]; then exit 0; fi
+      printf -v HERDR_PLUGIN_CONTEXT_JSON '{"focused_pane_id":"%s"}' "${ATUIN_TEST_POPUP_FOCUS:-w1:p2}"
+      export HERDR_PLUGIN_CONTEXT_JSON
+      bash "$ATUIN_TEST_PLUGIN/popup.sh" || :
+      ;;
+    *) exit 2 ;;
+esac
+EOF
+  cat >"$BIN/atuin" <<'EOF'
+#!/usr/bin/env bash
+printf '%s|%s|%s|%s\n' "$ATUIN_SHELL" "$ATUIN_SESSION" "$ATUIN_QUERY" "$*" >>"$ATUIN_TEST_LOG"
+if [[ ${ATUIN_TEST_CANCEL:-} == 1 ]]; then exit 1; fi
+printf '__atuin_accept__:echo picked\n' >&2
+EOF
+  chmod +x "$BIN/herdr" "$BIN/atuin"
+  # shellcheck disable=SC1090 # function-under-test lives under HOME.
+  . "$HOME/.config/shell/interactive.d/65-atuin-herdr.sh"
+  __atuin_search_cmd() { printf 'stock\n'; }
+  _atuin_herdr_widget
+  _assert_eq "Atuin popup: returns native accept token to its caller" \
+    "__atuin_accept__:echo picked" "$(__atuin_search_cmd --filter-mode session)"
+  _assert_contains "Atuin popup: preserves session, query, and argv" \
+    $'bash|origin|two words\nwith a quote: \x27|search --filter-mode session -i' \
+    "$(cat "$ATUIN_TEST_LOG")"
+  _assert_eq "Atuin popup: cancellation returns no editable text" \
+    "" "$(ATUIN_TEST_CANCEL=1 __atuin_search_cmd 2>/dev/null)"
+  _assert_eq "Atuin popup: no socket falls back to ordinary inline search" \
+    "__atuin_accept__:echo picked" "$(HERDR_SOCKET_PATH='' __atuin_search_cmd)"
+  _assert_eq "Atuin popup: nonfocused origin falls back to inline search" \
+    "__atuin_accept__:echo picked" "$(ATUIN_TEST_FOCUSED=false __atuin_search_cmd)"
+  _assert_eq "Atuin popup: focus changed before launch, no result" \
+    "" "$(ATUIN_TEST_POPUP_FOCUS=w1:p3 __atuin_search_cmd 2>/dev/null)"
+  _assert_eq "Atuin popup: API accepted but process never started, no result" \
+    "" "$(ATUIN_TEST_NO_START=1 __atuin_search_cmd 2>/dev/null)"
+  _assert_eq "Atuin popup: only focused searches requested a popup" \
+    $'linked\npopup\nlinked\npopup\nlinked\npopup\nlinked\npopup' \
+    "$(awk '/^(linked|popup)$/' "$ATUIN_TEST_LOG")"
+  _assert_eq "Atuin popup: focused-race and no-start never run inline afterward" \
+    4 "$(awk '/^bash\|/{n++} END {print n+0}' "$ATUIN_TEST_LOG")"
+  _assert_eq "Atuin popup: an inner tmux keeps the stock widget" stock "$(
+    TERM_PROGRAM=tmux
+    __atuin_search_cmd() { printf 'stock\n'; }
+    _atuin_herdr_widget
+    __atuin_search_cmd
+  )"
+else
+  echo "  SKIP: jq not installed"
+fi
 _test_summary

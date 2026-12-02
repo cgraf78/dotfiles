@@ -57,6 +57,7 @@ _tool_init fzf fzf --zsh
 _tool_init ds ds init zsh
 _tool_init zoxide zoxide init zsh
 _tool_init atuin atuin init zsh --disable-up-arrow
+_atuin_herdr_widget
 
 # ── Plugins (after tools — ordering within section matters) ───────────────
 # autosuggestions → fast-syntax-highlighting (wraps ZLE widgets) →
