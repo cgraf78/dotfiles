@@ -28,10 +28,12 @@ without Herdr or Termnav, but you'll need to supply both tools to use this setup
 
 ### Apply changes to running sessions
 
-`dot update` publishes the binary and config without restarting a session.
-Use **Reload config** in an attached client's menu to apply reloadable settings
-to that client and its server. To reload one named server from the shell,
-first list sessions with `herdr session list`, then name the exact target:
+`dot update` publishes the binary and validated config without restarting a
+session. When the config changes, it reloads running local Herdr sessions in
+the managed config directory. A byte-identical update leaves sessions alone
+unless this is the first Pane Identity install or the update was forced with
+`dot update -f`. No session is started or stopped. For a manual reload,
+use **Reload config** in the client menu or use the exact session name:
 
 ```sh
 herdr --session NAME server reload-config
@@ -198,6 +200,31 @@ Herdr session, while the result goes back only to the shell that opened it.
 If Herdr cannot open the popup, the shell uses Atuin's inline search. The
 first use links the maintained `dotfiles.atuin` plugin locally. To opt out,
 disable that plugin in Herdr. This does not change Atuin in tmux.
+
+### Visible pane IDs
+
+Dot manages [Pane Identity](https://github.com/Ghost-LZW/pane-identity) through
+Herdr's native plugin installer. Its exact Git commit is pinned in the
+`herdr.sh` merge hook. Change that pin deliberately and test it with the
+managed Herdr build. Routine updates never track the plugin's moving branch.
+The plugin needs Python 3.11 or newer on the Herdr server.
+
+The pane ID appears first in each border, including single-pane tabs by
+default. It is a display title, so your manual names remain intact. Local
+border preferences still take precedence, and another plugin's metadata
+title can temporarily take precedence over the ID. Tabs keep their human
+names. Use the host, named session, and full pane ID when directing an
+agent, for example “read pane `w1:p3` in `nas:ds`.” A pane moved into
+another workspace gets a new canonical ID.
+
+On first installation, Dot reloads and refreshes existing local sessions.
+Later updates do not resume a paused plugin. To pause or resume it for a
+session, use `herdr --session NAME plugin action invoke pane-identity.clear`
+or `pane-identity.refresh` with the same command. Clear its displayed IDs
+before disabling it in the registry. If a first reload was interrupted,
+retry with `dot update -f` and use the session's `pane-identity.refresh`
+action if needed. Check `herdr --session NAME plugin log list --plugin pane-identity`
+for plugin errors.
 
 ### Automate exact panes
 

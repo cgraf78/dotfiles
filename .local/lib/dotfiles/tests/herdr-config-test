@@ -26,6 +26,35 @@ cat >"$bin/herdr" <<'EOF'
 #!/usr/bin/env bash
 case "$*" in
   --version) printf 'herdr %s\n' "$TEST_HERDR_VERSION" ;;
+  'plugin list --plugin pane-identity --json')
+    [[ -z ${HERDR_SESSION:-} && -n ${HERDR_SOCKET_PATH:-} && ! -e $HERDR_SOCKET_PATH ]] || exit 8
+    if [[ -f $TEST_PLUGIN_REGISTRY ]]; then
+      cat -- "$TEST_PLUGIN_REGISTRY"
+    else
+      printf '%s\n' '{"result":{"plugins":[]}}'
+    fi
+    ;;
+  'plugin install Ghost-LZW/pane-identity --ref '*)
+    [[ $# == 6 && $5 =~ ^[0-9a-f]{40}$ && $6 == --yes && -z ${GIT_DIR+x} ]] || exit 8
+    printf '%s\n' "$5" >>"$TEST_PLUGIN_INSTALLED"
+    [[ ${TEST_PLUGIN_FAIL:-0} != 1 ]] || exit 9
+    printf '{"result":{"plugins":[{"plugin_id":"pane-identity","enabled":true,"source":{"kind":"github","owner":"Ghost-LZW","repo":"pane-identity","requested_ref":"%s","resolved_commit":"%s"}}]}}\n' \
+      "$5" "$5" >"$TEST_PLUGIN_REGISTRY"
+    ;;
+  'session list --json')
+    [[ -z ${HERDR_SESSION+x}${HERDR_SOCKET_PATH+x} ]] || exit 8
+    empty='{"sessions":[]}'
+    printf '%s\n' "${TEST_HERDR_SESSIONS:-$empty}"
+    ;;
+  '--session default server reload-config' | '--session dev server reload-config')
+    if [[ ! -f $TEST_CONFIG || ! -z ${HERDR_SOCKET_PATH+x} ]]; then exit 8; fi
+    printf 'reload %s\n' "$2" >>"$TEST_HERDR_ACTIONS"
+    printf '{"result":{"type":"config_reload","status":"%s","diagnostics":[]}}\n' \
+      "${TEST_HERDR_RELOAD_RESULT:-applied}"
+    ;;
+  '--session default plugin action invoke pane-identity.refresh' | '--session dev plugin action invoke pane-identity.refresh')
+    printf 'refresh %s\n' "$2" >>"$TEST_HERDR_ACTIONS"
+    ;;
   'config check')
     if grep -Eq '^copy_last_.*command_output' "$HERDR_CONFIG_PATH" &&
       { [[ ${TEST_HERDR_COPY_ACTIONS:-0} != 1 ]] ||
@@ -45,7 +74,7 @@ case "$*" in
       { grep -Eq '^(ui\.)?toast\.' "$HERDR_CONFIG_PATH" && grep -Fxq '[ui.toast]' "$HERDR_CONFIG_PATH"; }; then
       exit 1
     fi
-    for setting in status_indicators delivery enabled; do
+    for setting in status_indicators delivery enabled pane_borders; do
       # Fixtures only name these fields in their documented UI tables.
       if (( $(grep -Ec "(^|\.)$setting = " "$HERDR_CONFIG_PATH") > 1 )); then
         exit 1
@@ -85,6 +114,8 @@ _merge() (
   export TERMUX_VERSION=${TEST_FIXTURE_TERMUX_VERSION:-} ANDROID_ROOT=${TEST_FIXTURE_ANDROID_ROOT:-}
   [[ ${OSTYPE:-} != linux-android* ]] || OSTYPE=linux-gnu
   export TEST_HERDR_ASSET=$asset TEST_HERDR_VERSION=$1
+  export TEST_PLUGIN_REGISTRY="$fixture/plugins.json" TEST_PLUGIN_INSTALLED="$fixture/plugin-install.log"
+  export TEST_CONFIG=$config TEST_HERDR_ACTIONS="$fixture/actions.log"
   # shellcheck source=/dev/null
   . "$hook" || return
   merge
@@ -131,10 +162,16 @@ _assert_contains 'deferred activation offers immediate refresh' 'dot update -f' 
 _assert_file_missing 'missing Termnav asset cannot publish a partial config' "$config"
 mv "$fixture/hidden.toml" "$asset"
 
+test_sessions='{"sessions":[{"name":"default","running":true},{"name":"dev","running":true},{"name":"stopped","running":false}]}'
+export TEST_HERDR_SESSIONS="$test_sessions"
 _assert_exit 'a supported account publishes a validated config without enrollment' 0 "$(
-  _merge "$ver" >/dev/null
+  HERDR_SESSION=wrong HERDR_SOCKET_PATH="$fixture/foreign.sock" \
+    GIT_DIR="$fixture/unrelated.git" _merge "$ver" >/dev/null
   echo $?
 )"
+_assert_eq 'first install reloads then refreshes only running local sessions' \
+  $'reload default\nrefresh default\nreload dev\nrefresh dev' "$(cat "$fixture/actions.log")"
+unset TEST_HERDR_SESSIONS
 _assert_file_exists 'activation publishes in the application XDG config directory' "$config"
 _assert_contains 'activation uses Termnav provider settings' 'split_vertical = "prefix+%"' "$(cat "$config")"
 _assert_contains 'activation follows the outer terminal Night Owl palette' 'name = "terminal"' "$(cat "$config")"
@@ -142,6 +179,8 @@ _assert_contains 'Terminal adds the subtle Night Owl chrome' 'panel_bg = "#10243
 _assert_contains 'inactive Terminal tabs match the strip' 'surface0 = "#10243A"' "$(cat "$config")"
 _assert_contains 'activation uses distinct status symbols' 'status_indicators = "symbols"' "$(cat "$config")"
 _assert_contains 'activation uses in-client agent notification delivery' 'delivery = "herdr"' "$(cat "$config")"
+_assert_contains 'installed pane ID plugin makes single-pane borders visible' 'pane_borders = "always"' "$(cat "$config")"
+_assert_file_exists 'managed plugin installation records one immutable commit' "$fixture/plugin-install.log"
 _assert_not_contains 'older Herdr still gets a valid config without unknown actions' \
   'copy_last_command_output' "$(cat "$config")"
 
@@ -155,6 +194,56 @@ _assert_contains 'Herdr matches the tmux last-N chord' \
   'copy_last_n_command_outputs = "prefix+shift+o"' "$(cat "$config")"
 _assert_contains 'Herdr preserves the new worktree chord' \
   'open_worktree = "prefix+alt+o"' "$(cat "$config")"
+_assert_eq 'a second update does not fetch the already pinned plugin' \
+  1 "$(awk 'END {print NR}' "$fixture/plugin-install.log")"
+
+export TEST_HERDR_SESSIONS="$test_sessions"
+: >"$fixture/actions.log"
+_assert_exit 'an unchanged update stays quiet without unpausing pane identity' 0 "$(
+  TEST_HERDR_COPY_ACTIONS=1 _merge "$ver" >/dev/null
+  echo $?
+)"
+_assert_eq 'no-op update does not touch running Herdr sessions' '' "$(cat "$fixture/actions.log")"
+_assert_exit 'a forced update retries hot reload even with no change' 0 "$(
+  TEST_HERDR_COPY_ACTIONS=1 DOT_FORCE=1 _merge "$ver" >/dev/null
+  echo $?
+)"
+_assert_eq 'force reload does not refresh or resume already installed plugins' \
+  $'reload default\nreload dev' "$(cat "$fixture/actions.log")"
+: >"$fixture/actions.log"
+rejected=$(TEST_HERDR_RELOAD_RESULT=failed _merge "$ver" 2>&1)
+_assert_exit 'a session that could not reload does not undo the new config' 0 "$?"
+_assert_contains 'failed reload is visible in update output' 'could not reload' "$rejected"
+_assert_eq 'failed reload neither attempts refresh nor starts or stops a session' \
+  $'reload default\nreload dev' "$(cat "$fixture/actions.log")"
+unset TEST_HERDR_SESSIONS
+
+# A failed fetch must not change the previous presentation, while a
+# deliberate disable or a conflicting registry owner must be respected.
+plugin_registry="$fixture/plugins.json"
+cp "$plugin_registry" "$fixture/good-plugin.json"
+jq '.result.plugins[0].warnings = ["missing manifest"]' "$fixture/good-plugin.json" >"$plugin_registry"
+repair=$(TEST_PLUGIN_FAIL=1 _merge "$ver" 2>&1)
+_assert_exit 'failed plugin repair does not prevent config convergence' 0 "$?"
+_assert_contains 'failed plugin repair leaves an actionable warning' 'could not install' "$repair"
+_assert_contains 'failed repair does not drop existing single-pane borders' 'pane_borders = "always"' "$(cat "$config")"
+_assert_exit 'update repairs an unavailable manifest at the pinned commit' 0 "$(
+  _merge "$ver" >/dev/null
+  echo $?
+)"
+_assert_file_content 'repair restores the complete pin record' "$(cat "$fixture/good-plugin.json")" "$plugin_registry"
+jq '.result.plugins[0].enabled = false' "$fixture/good-plugin.json" >"$plugin_registry"
+plugin_before=$(cat "$plugin_registry")
+_merge "$ver" >/dev/null
+_assert_file_content 'updates do not enable a disabled plugin' "$plugin_before" "$plugin_registry"
+_assert_not_contains 'disabling the plugin suppresses the managed border default' 'pane_borders' "$(cat "$config")"
+jq '.result.plugins[0].source.kind = "local"' "$fixture/good-plugin.json" >"$plugin_registry"
+plugin_before=$(cat "$plugin_registry")
+foreign_plugin=$(_merge "$ver" 2>&1)
+_assert_exit 'a local plugin with the same ID remains supported' 0 "$?"
+_assert_contains 'leaving a local plugin is diagnosed' 'keeping the user-managed' "$foreign_plugin"
+_assert_file_content 'a local plugin is never replaced by GitHub' "$plugin_before" "$plugin_registry"
+cp "$fixture/good-plugin.json" "$plugin_registry"
 
 cp "$asset" "$fixture/new-profile.toml"
 sed 's/prefix+alt+o/prefix+shift+o/' "$fixture/new-profile.toml" >"$asset"
