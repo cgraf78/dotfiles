@@ -70,10 +70,18 @@ candidate replaces an existing managed config.
 ## Attach and switch projects
 
 Use `ds --mux herdr` for the local session named `ds` or `ds --mux herdr NAME`
-for another name. Set `DOTFILES_MUX=herdr` to select Herdr for local `ds`
-launches in your shell. Dotfiles defaults to `DOTFILES_MUX=tmux` when no
-preference is set, and an explicit `--mux` wins. For a remote Herdr session,
-use `ds --mux herdr NAME @HOST -c ssh`.
+for another name. Set `DOTFILES_MUX=herdr` in the shell that launches `ds` to
+prefer Herdr for local and remote session launches. From a plain shell with
+that setting, `ds @nas` opens the Herdr session named `ds`, and `ds NAME @nas`
+opens the session named `NAME`. This still uses the host's configured
+transport, including ET. Both ends need an up-to-date `ds`, and Herdr must
+be installed on the destination.
+
+Dotfiles defaults to `DOTFILES_MUX=tmux`, and an explicit `--mux` wins. To
+choose Herdr and SSH explicitly, use `ds --mux herdr NAME @HOST -c ssh`.
+The preference does not change automatic tmux attach on plain SSH login or
+unqualified remote management commands like `ds -l @nas`. Use
+`ds --mux herdr -l @nas` to list Herdr sessions remotely.
 
 Open a plain SSH login with `sshn HOST`, or disable automatic tmux for a normal
 SSH login with `NO_TMUX=1` where that environment variable is already passed.
