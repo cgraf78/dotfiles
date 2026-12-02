@@ -27,7 +27,9 @@ cat >"$bin/herdr" <<'EOF'
 case "$*" in
   --version) printf 'herdr %s\n' "$TEST_HERDR_VERSION" ;;
   'plugin list --plugin pane-identity --json')
-    [[ -z ${HERDR_SESSION:-} && -n ${HERDR_SOCKET_PATH:-} && ! -e $HERDR_SOCKET_PATH ]] || exit 8
+    tmp_home=$(cd -P -- "$TMPDIR" && pwd -P) || exit 8
+    [[ -z ${HERDR_SESSION:-} && ${HERDR_SOCKET_PATH:-} == ./no-server.sock &&
+      $PWD == "$tmp_home"/herdr-registry.* && ! -e $HERDR_SOCKET_PATH ]] || exit 8
     if [[ -f $TEST_PLUGIN_REGISTRY ]]; then
       cat -- "$TEST_PLUGIN_REGISTRY"
     else

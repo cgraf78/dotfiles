@@ -167,10 +167,13 @@ _herdr_identity_plugin() (
   local config_home=$1
   local repo=Ghost-LZW/pane-identity ref=ab9271bfe428071aec1186ecd946bbf3cc0480e9 # v0.1.0
   local socket_dir inventory action git_vars var
-  socket_dir=$(mktemp -d /tmp/herdr-registry.XXXXXXXX) || return 1
+  socket_dir=$(mktemp -d "${TMPDIR:-/tmp}/herdr-registry.XXXXXXXX") || return 1
   trap 'rmdir -- "$socket_dir"' EXIT
+  # A Dot worker's temp path can exceed the Unix socket pathname limit.
+  # A relative path can only resolve inside this private, empty directory.
+  cd -P -- "$socket_dir" || return 1
   local -a offline=(env -u HERDR_SESSION -u HERDR_CONFIG_PATH -u HERDR_CLIENT_SOCKET_PATH
-    "XDG_CONFIG_HOME=$config_home" "HERDR_SOCKET_PATH=$socket_dir/no-server.sock" "$HERDR_BINARY")
+    "XDG_CONFIG_HOME=$config_home" "HERDR_SOCKET_PATH=./no-server.sock" "$HERDR_BINARY")
   inventory=$("${offline[@]}" plugin list --plugin "$_HERDR_ID_PLUGIN" --json 2>/dev/null) || return 1
   action=$(jq -er --arg repo "$repo" --arg pin "$ref" '
     .result.plugins |
@@ -198,7 +201,7 @@ _herdr_identity_plugin() (
   # Dot can run hooks with a repository in scope. Herdr's child git commands
   # must initialize and fetch their own checkout, never the caller's index.
   local -a clean_git=(env)
-  git_vars=$(git -C "$socket_dir" rev-parse --local-env-vars) || return 1
+  git_vars=$(git -C "$PWD" rev-parse --local-env-vars) || return 1
   while IFS= read -r var; do
     [[ $var == GIT_* ]] && clean_git+=(-u "$var")
   done <<<"$git_vars"
