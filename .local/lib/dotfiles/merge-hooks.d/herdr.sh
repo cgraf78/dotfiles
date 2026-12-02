@@ -42,6 +42,7 @@ _herdr_render() {
 # Add the Night Owl panel only when rendering the managed Terminal theme.
 _herdr_render_theme() {
   local config=$1 probe=$2 marker='# dot-managed:herdr-theme-v1' default='"terminal"' name=''
+  local navy='#10243A'
   if [[ -f $config && ! -L $config ]]; then
     name=$(awk -v marker="$marker" '
       $0 == marker {
@@ -62,7 +63,8 @@ _herdr_render_theme() {
   name=${name:-$default}
   printf '\n%s\n[theme]\nname = %s\nauto_switch = false\n' "$marker" "$name" || return
   if [[ $name == "$default" ]]; then
-    printf '\n[theme.custom]\npanel_bg = "#10243A"\n'
+    # Use the same shade for the strip and its inactive tab cells.
+    printf '\n[theme.custom]\npanel_bg = "%s"\nsurface0 = "%s"\n' "$navy" "$navy"
   fi
 }
 
