@@ -71,5 +71,6 @@ fi
 # which accumulates duplicates on re-source. reloadsh unsets this guard.
 if [[ -z "${__atuin_sourced:-}" ]]; then
   _tool_init atuin atuin init bash --disable-up-arrow
+  _atuin_herdr_widget
   __atuin_sourced=1
 fi

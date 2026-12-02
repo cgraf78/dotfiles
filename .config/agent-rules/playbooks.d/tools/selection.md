@@ -155,10 +155,11 @@ interfaces.
   supported transports.
 - `herdr`: optional multiplexer at runtime, installed by normal Dot updates
   on supported user hosts. Inspect named TUI sessions with `herdr session list`
-  and scope further commands to the intended session and pane. Detach or
-  reload for ordinary maintenance. Stopping a server ends its processes.
-  See `~/.local/share/doc/dotfiles/herdr.md` for availability, config ownership,
-  and Moshi discovery.
+  and use native `herdr --session NAME pane` or `agent` commands against an
+  exact pane or agent ID. Name the session even when a command can default to
+  the focused pane. Detach or reload for ordinary maintenance. Stopping a
+  server ends its processes. See `~/.local/share/doc/dotfiles/herdr.md` for
+  exact-pane recipes, config ownership, and Moshi discovery.
 - `termnav`: Shdeps-managed navigation and editor integration for tmux
   and Herdr TUI. The Herdr directional adapter stops at its own pane boundary.
   For exact public entry points, use `termnav navigate --help` and

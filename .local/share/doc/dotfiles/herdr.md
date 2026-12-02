@@ -189,6 +189,35 @@ already own it, such as Termnav for terminal routing. Consider a patch only
 after testing the supported options and documenting why none fits. Keep such
 patches narrow and track the upstream path that can retire them.
 
+### Shell history
+
+`Ctrl+R` in a focused Bash or Zsh pane runs Atuin in a Herdr popup. Tab
+returns the selection for editing, Enter follows Atuin's `enter_accept`
+setting, and Escape cancels. The popup is shared by clients viewing the same
+Herdr session, while the result goes back only to the shell that opened it.
+If Herdr cannot open the popup, the shell uses Atuin's inline search. The
+first use links the maintained `dotfiles.atuin` plugin locally. To opt out,
+disable that plugin in Herdr. This does not change Atuin in tmux.
+
+### Automate exact panes
+
+Use Herdr's own commands. Discover the intended named session with
+`herdr session list` and resolve IDs with `herdr --session NAME pane list`
+or `herdr --session NAME agent list`. Read a pane with
+`herdr --session NAME pane read PANE --source recent`. For a shell, use
+`pane send-text PANE TEXT` and send Enter separately with
+`pane send-keys PANE Enter` only if submission is intended. For an agent,
+prefer `agent prompt TARGET TEXT --wait --timeout 30000`. It observes agent
+states, not turn IDs, so check that the agent is not already working if the
+wait must correspond to a new submission. For a shell marker, use
+`pane wait-output PANE --match MARKER --timeout 30000` with a fresh marker,
+since it also checks retained output.
+
+For tests that launch Herdr, use isolated XDG config, data, state, and
+runtime directories. Set the test's own API and client socket paths, and
+check them before stopping a server. An explicit `--session` derives its
+socket from the config root, even if socket environment overrides are set.
+
 ## Update the pin or roll back
 
 [herdr-build.lock](../../../../.config/shdeps/hooks.d/herdr-build.lock) owns the whole
