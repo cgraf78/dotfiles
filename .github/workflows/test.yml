@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   shell:
-    uses: cgraf78/actions/.github/workflows/shell-ci.yml@e9c539904ca43843e65f36b8b8d729db21007cd5
+    uses: cgraf78/actions/.github/workflows/shell-ci.yml@14bf72e1944695b51fb9cb0af158742c4a27022b
     with:
       # This repository owns only base and profile/control-plane tests. The
       # public capability repositories run their own focused suites, so this
@@ -141,7 +141,7 @@ jobs:
           persist-credentials: false
 
       # GitHub resolves literal `uses:` refs before repository files are read.
-      - uses: cgraf78/actions/.github/actions/verify-consumer-sync@e9c539904ca43843e65f36b8b8d729db21007cd5
+      - uses: cgraf78/actions/.github/actions/verify-consumer-sync@14bf72e1944695b51fb9cb0af158742c4a27022b
 
   installed-profiles:
     name: Installed profiles
@@ -183,7 +183,7 @@ jobs:
           persist-credentials: false
 
       - name: Install bootstrap prerequisites
-        uses: cgraf78/actions/.github/actions/shell-ci-prereqs@e9c539904ca43843e65f36b8b8d729db21007cd5
+        uses: cgraf78/actions/.github/actions/shell-ci-prereqs@14bf72e1944695b51fb9cb0af158742c4a27022b
         with:
           matrix-name: ${{ matrix.name }}
           profiles: base,jq,python,zsh,lua,openssh-netcat-lsof,procps,cron,fd,ripgrep,hostname
@@ -214,7 +214,7 @@ jobs:
     # one-liner; `dot update` installs everything else through pkg, as on a
     # phone. See cold-bootstrap for why nothing else may be seeded.
     name: Cold Termux
-    uses: cgraf78/actions/.github/workflows/termux-ci.yml@e9c539904ca43843e65f36b8b8d729db21007cd5
+    uses: cgraf78/actions/.github/workflows/termux-ci.yml@14bf72e1944695b51fb9cb0af158742c4a27022b
     with:
       command: |-
         set -euo pipefail
