@@ -805,8 +805,8 @@ TMUX
 
   if command -v jq >/dev/null 2>&1; then
     karabiner_src="$REAL_HOME/.config/dot/merge-hooks.d/karabiner/profiles.d/10-windows-dotfiles.json"
-    # A terminal app must participate in both terminal-only shortcuts and
-    # exceptions, without acquiring a remap that doesn't already affect its peer.
+    # Share terminal exclusions and aliases except where WezTerm already owns
+    # paste in its frontend and Sheprd needs a dedicated native paste mapping.
     karabiner_sheprd_mismatches=$(
       jq -c \
         --arg wezterm '^com\.github\.wez\.wezterm$' \
@@ -815,6 +815,7 @@ TMUX
           .profiles[]
           | select(.name == "Windows (Dotfiles)")
           | .complex_modifications.rules[]
+          | select(.description != "V (Ctrl, Ctrl+Shift) [Only Sheprd]")
           | .description as $rule
           | .manipulators[].conditions[]?
           | (.bundle_identifiers // []) as $bundles
@@ -825,27 +826,64 @@ TMUX
         ]
       ' "$karabiner_src"
     )
-    _assert_eq "karabiner: Sheprd matches WezTerm in every app condition" \
+    _assert_eq "karabiner: Sheprd matches WezTerm outside its paste rule" \
       '[]' "$karabiner_sheprd_mismatches"
 
-    karabiner_ctrl_b_sheprd_exemption=$(
-      jq -r '
+    karabiner_sheprd_paste=$(
+      jq -c --arg sheprd '^so\.pen\.herdr-gpui$' '
+        [
+          .profiles[]
+          | select(.name == "Windows (Dotfiles)")
+          | .complex_modifications.rules[]
+          | select(.description == "V (Ctrl, Ctrl+Shift) [Only Sheprd]")
+          | if (.manipulators | length) == 2 and all(.manipulators[];
+              .type == "basic" and .from.key_code == "v"
+              and (.from.modifiers.optional // []) == []
+              and .to == [{key_code: "v", modifiers: ["command"]}]
+              and .conditions == [{type: "frontmost_application_if", bundle_identifiers: [$sheprd]}])
+            then .manipulators[].from.modifiers.mandatory
+            else "invalid Sheprd paste rule" end
+        ]
+      ' "$karabiner_src"
+    )
+    _assert_eq "karabiner: both Sheprd paste chords invoke native paste only in Sheprd" \
+      '[["control"],["control","shift"]]' "$karabiner_sheprd_paste"
+
+    karabiner_sheprd_terminal_remaps=$(
+      jq -c --arg app 'so.pen.herdr-gpui' '
         [
           .profiles[]
           | select(.name == "Windows (Dotfiles)")
           | .complex_modifications.rules[].manipulators[]
-          | select(.from.key_code == "b" and .from.modifiers.mandatory == ["control"])
-          | select(.to[0].key_code == "b" and .to[0].modifiers == ["command"])
-          | .conditions[]
-          | select(.type == "frontmost_application_unless")
-          | select(
-              any(.bundle_identifiers[]; . as $pattern | "so.pen.herdr-gpui" | test($pattern)) | not
-            )
+          | select((.from.key_code == "b" or .from.key_code == "c")
+            and .from.modifiers.mandatory == ["control"])
+          | select(all(.conditions[]?;
+              any(.bundle_identifiers[]?; . as $pattern | $app | test($pattern)) as $matches
+              | if .type == "frontmost_application_if" then $matches
+                elif .type == "frontmost_application_unless" then ($matches | not)
+                else true end))
+          | .from.key_code
+        ]
+      ' "$karabiner_src"
+    )
+    _assert_eq "karabiner: Ctrl+B prefix and Ctrl+C interrupt still reach Sheprd" \
+      '[]' "$karabiner_sheprd_terminal_remaps"
+
+    karabiner_sheprd_copy=$(
+      jq -r --arg sheprd '^so\.pen\.herdr-gpui$' '
+        [
+          .profiles[]
+          | select(.name == "Windows (Dotfiles)")
+          | .complex_modifications.rules[].manipulators[]
+          | select(.from.key_code == "c" and .from.modifiers.mandatory == ["control", "shift"])
+          | select(.to == [{key_code: "c", modifiers: ["command"]}])
+          | select(any(.conditions[]; .type == "frontmost_application_if"
+              and (.bundle_identifiers | index($sheprd) != null)))
         ] | length
       ' "$karabiner_src"
     )
-    _assert_eq "karabiner: Ctrl+B reaches the Sheprd terminal unchanged" \
-      "0" "$karabiner_ctrl_b_sheprd_exemption"
+    _assert_eq "karabiner: Ctrl+Shift+C invokes native copy in Sheprd" \
+      "1" "$karabiner_sheprd_copy"
 
     karabiner_ctrl_arrow_vscode_exemptions=$(
       jq -r '
