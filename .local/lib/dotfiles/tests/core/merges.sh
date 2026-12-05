@@ -805,6 +805,48 @@ TMUX
 
   if command -v jq >/dev/null 2>&1; then
     karabiner_src="$REAL_HOME/.config/dot/merge-hooks.d/karabiner/profiles.d/10-windows-dotfiles.json"
+    # A terminal app must participate in both terminal-only shortcuts and
+    # exceptions, without acquiring a remap that doesn't already affect its peer.
+    karabiner_sheprd_mismatches=$(
+      jq -c \
+        --arg wezterm '^com\.github\.wez\.wezterm$' \
+        --arg sheprd '^so\.pen\.herdr-gpui$' '
+        [
+          .profiles[]
+          | select(.name == "Windows (Dotfiles)")
+          | .complex_modifications.rules[]
+          | .description as $rule
+          | .manipulators[].conditions[]?
+          | (.bundle_identifiers // []) as $bundles
+          | ($bundles | map(select(. == $sheprd)) | length) as $copies
+          | (if ($bundles | index($wezterm)) == null then 0 else 1 end) as $expected
+          | select($copies != $expected)
+          | {rule: $rule, condition: .type, expected: $expected, actual: $copies}
+        ]
+      ' "$karabiner_src"
+    )
+    _assert_eq "karabiner: Sheprd matches WezTerm in every app condition" \
+      '[]' "$karabiner_sheprd_mismatches"
+
+    karabiner_ctrl_b_sheprd_exemption=$(
+      jq -r '
+        [
+          .profiles[]
+          | select(.name == "Windows (Dotfiles)")
+          | .complex_modifications.rules[].manipulators[]
+          | select(.from.key_code == "b" and .from.modifiers.mandatory == ["control"])
+          | select(.to[0].key_code == "b" and .to[0].modifiers == ["command"])
+          | .conditions[]
+          | select(.type == "frontmost_application_unless")
+          | select(
+              any(.bundle_identifiers[]; . as $pattern | "so.pen.herdr-gpui" | test($pattern)) | not
+            )
+        ] | length
+      ' "$karabiner_src"
+    )
+    _assert_eq "karabiner: Ctrl+B reaches the Sheprd terminal unchanged" \
+      "0" "$karabiner_ctrl_b_sheprd_exemption"
+
     karabiner_ctrl_arrow_vscode_exemptions=$(
       jq -r '
         def vscode_bundle_ids:
