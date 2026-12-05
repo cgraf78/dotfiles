@@ -38,7 +38,7 @@ _assert_not_contains "tmux: base fragment does not invoke Neovim" \
 # pane before showing the window, so the window's old active pane is never
 # current and keeps its mark (the PTY suite presses it).
 _assert_contains "tmux: prefix a selects the pane before its window in its own session" \
-  '#{?#{E:@attention_next_here},select-pane -t ' "$tmux_content"
+  '#{?#{E:@attention_jump_here},select-pane -t ' "$tmux_content"
 # tmux 3.6b segfaults expanding a session loop's "current session" form,
 # #{S:all,current} or #{S/n:all,current}, when the format has no client
 # (nobody attached, from a hook or a script); tmux fixed it upstream after
@@ -1162,7 +1162,7 @@ if $tmux_usable; then
     fi
     tmux_cmd kill-pane -t "$marks_pane"
     _assert_contains 'tmux: runtime prefix a jumps to the next pane needing attention' \
-      '@attention_next' "$(printf '%s\n' "$prefix_keys" | awk '$4 == "a"')"
+      '@attention_jump_snapshot' "$(printf '%s\n' "$prefix_keys" | awk '$4 == "a"')"
     # Ctrl-Shift-B types the prefix into a nested or remote tmux and starts
     # this tmux's own prefix elsewhere. Older tmux lists the chord as S-C-b.
     ctrl_shift_b=$(printf '%s\n' "$root_keys" | awk '$4 == "C-S-b" || $4 == "S-C-b"')
@@ -1788,6 +1788,8 @@ if $tmux_usable && command -v python3 >/dev/null 2>&1; then
     test_a_glance_keeps_attention_that_needs_an_action \
     test_sticky_attention_ends_with_its_agent \
     test_prefix_a_visits_pending_panes_in_order \
+    test_prefix_a_rejects_a_partial_attention_destination \
+    test_prefix_a_recaptures_before_navigating \
     test_prefix_a_jumps_across_sessions \
     test_prefix_a_leaves_other_clients_where_they_are \
     test_status_names_other_sessions_needing_attention \

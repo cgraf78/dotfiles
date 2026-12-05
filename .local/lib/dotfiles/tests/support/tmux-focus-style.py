@@ -1682,9 +1682,9 @@ class LeafStyleTest(unittest.TestCase):
                 message = line.partition(": ")[2]
                 if message.startswith(prefix):
                     command = message.removeprefix(prefix)
-                    # Every jump attempt that reaches the binding logs its
-                    # outer condition, then its selected commands and hooks.
-                    if command.startswith('if-shell -F "#{E:@attention_elsewhere}"'):
+                    # Count entry into the binding separately from any
+                    # recapture, generated commands, and hooks it queues.
+                    if command.startswith('if-shell -F "#{pane_id}"'):
                         dispatches += 1
                     if len(messages) < 12:
                         messages.append(command[:240])
@@ -1743,6 +1743,64 @@ class LeafStyleTest(unittest.TestCase):
             "empty-queue message",
         )
         self.assertEqual(blocked, self.current_pane(client))
+
+    def test_prefix_a_rejects_a_partial_attention_destination(self) -> None:
+        """A failed format expansion must not visit or acknowledge any pane."""
+        client = Client(self)
+        self.clients.append(client)
+        client.set_focus(True)
+        origin = self.current_pane(client)
+        destination = self.program_pane("codex", window=True)
+        self.tmux("set-option", "-p", "-t", destination, "@term_notify_pending", "done")
+        wait_until(
+            lambda: self.client_format(client, "#{E:@attention_next_pane}") == destination,
+            "attention destination before injecting a partial expansion",
+        )
+        # A timed-out expansion can leave the remaining list where exactly
+        # one destination was expected. Feed that same shape to the binding.
+        partial = f":{self.window_of(destination)}.{destination} :{self.window_of(origin)}.{origin}"
+        self.tmux("set-option", "-g", "@attention_elsewhere", partial)
+        client.send(b"\x02")
+        wait_until(
+            lambda: self.client_format(client, "#{client_key_table}") == "prefix",
+            "attention prefix before malformed snapshot",
+        )
+        client.send(b"a")
+        self.wait_drawn(
+            client,
+            b"Attention jump timed out",
+            "malformed target rejected without navigation",
+        )
+        self.assertEqual(origin, self.current_pane(client))
+        self.assertEqual("done", self.pending(destination))
+        self.assertEqual(
+            "",
+            self.tmux("show-options", "-pqv", "-t", origin, "@attention_jump_snapshot").stdout,
+        )
+
+    def test_prefix_a_recaptures_before_navigating(self) -> None:
+        """An invalid first capture can recover from one keypress."""
+        client = Client(self)
+        self.clients.append(client)
+        client.set_focus(True)
+        origin = self.current_pane(client)
+        destination = self.program_pane("codex", window=True)
+        self.tmux("set-option", "-p", "-t", destination, "@term_notify_pending", "done")
+        target = f":{self.window_of(destination)}.{destination}"
+        # First return a malformed value. The recapture can see that
+        # snapshot on the origin pane and returns the complete destination.
+        self.tmux(
+            "set-option",
+            "-g",
+            "@attention_elsewhere",
+            f"#{{?#{{@attention_jump_snapshot}},{target},{target} {target}}}",
+        )
+        self.jump_to_attention(client, destination, "recaptured destination")
+        wait_until(lambda: self.pending(destination) == "", "recaptured pane acknowledged")
+        self.assertEqual(
+            "",
+            self.tmux("show-options", "-pqv", "-t", origin, "@attention_jump_snapshot").stdout,
+        )
 
     def new_session(self, name: str, program: str = "sleep") -> str:
         """Start a detached session and return its pane id.
@@ -4233,11 +4291,12 @@ class AttentionJumpObservationTest(unittest.TestCase):
                 "01:04: /dev/pts/testing key a: OTHER_CLIENT",
                 "01:04: /dev/pts/test key A: OTHER_KEY",
                 "01:04: client-42 command: display-message '/dev/pts/test key a: OTHER_COMMAND'",
-                '01:04: /dev/pts/test key a: if-shell -F "#{E:@attention_elsewhere}" RECENT',
+                '01:04: /dev/pts/test key a: if-shell -F "#{pane_id}" RECENT',
+                "01:04: /dev/pts/test key a: set-option -pF @attention_jump_snapshot RECAPTURE",
                 "01:03: /dev/pts/test key a: select-window -t @3",
                 "01:03: /dev/pts/test key a: if-shell " + "x" * 500 + "OVERSIZED_TAIL",
                 *[f"01:02: /dev/pts/test key a: command #{i}" for i in range(24)],
-                '01:01: /dev/pts/test key a: if-shell -F "#{E:@attention_elsewhere}" OLD_DISPATCH',
+                '01:01: /dev/pts/test key a: if-shell -F "#{pane_id}" OLD_DISPATCH',
                 "01:00: client-12 command: STARTUP_NOISE",
             ]
         )
