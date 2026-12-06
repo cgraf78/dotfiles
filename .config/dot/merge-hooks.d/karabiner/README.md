@@ -7,23 +7,32 @@ uses the native Karabiner top-level shape with a `profiles` array.
 The executable hook implementation lives at
 `~/.local/lib/dotfiles/merge-hooks.d/karabiner.sh`.
 
-Treat terminal clients such as WezTerm, Ghostty, and Sheprd
-(`so.pen.herdr-gpui`) alike in the Windows profile's app conditions. Normal
-terminal chords like Ctrl+B must reach the client unchanged, while
-Ctrl+Shift+C keeps the terminal-only copy mapping. When adding a terminal
-client, check the positive app conditions as well as the exclusions.
+Treat terminal clients such as WezTerm, Ghostty, Sheprd
+(`so.pen.herdr-gpui`), and the Ovis desktop app (`sh.ovis.desktop`) alike in
+the Windows profile's app conditions. Normal terminal chords like Ctrl+B
+must reach the client unchanged, while Ctrl+Shift+C keeps the terminal-only
+copy mapping. When adding a terminal client, check the positive app
+conditions as well as the exclusions.
 
-Sheprd is a special case for paste. WezTerm owns Ctrl+V in its own keymap,
-but Sheprd's Mac chat composer expects Cmd+V. Its remote terminal uses a
-separate image-only path for plain Ctrl+V and may send the key to the
-terminal instead of pasting text. Map Ctrl+V and Ctrl+Shift+V to Cmd+V only
-in Sheprd to use its normal clipboard action in both surfaces.
+WezTerm owns Ctrl+V in its own keymap. Sheprd and Ovis instead use native
+macOS paste in both their chat and terminal surfaces. Map Ctrl+V and
+Ctrl+Shift+V to Cmd+V only in those two apps. This also avoids Sheprd's
+image-only handling of a plain Ctrl+V in the terminal.
 
-Do not remap plain Ctrl+C app-wide. Karabiner can identify Sheprd but cannot
-tell its terminal from a chat editor, and replacing Ctrl+C would also
-replace terminal interrupt. Ctrl+Shift+C (or Cmd+C) is the copy shortcut
-for the composer. Sheprd's transcript can also accept plain Ctrl+C when
-the selection has focus.
+Do not remap plain Ctrl+C app-wide. Karabiner can identify these apps but
+cannot tell a terminal from a chat editor, and replacing Ctrl+C would
+also replace terminal interrupt. Use Ctrl+Shift+C (or Cmd+C) for native
+copy in chat. Ovis handles plain Ctrl+C in its terminal itself: it copies a
+selection if there is one and otherwise sends interrupt.
+
+In native Ovis, enable **Settings → Shortcuts → Use herdr's prefix keys**.
+It reads the Mac's Herdr config even when you open a NAS pane. Focus the
+terminal to use Ctrl+B then `"` or `%`. Ovis doesn't import unprefixed
+Herdr commands like the Termnav Ctrl+H/J/K/L bindings. Those keys remain
+available to the program running in the pane. Ovis's own shortcuts
+(Cmd+Shift+Up/Down by default) select the previous or next pane, not a
+spatial neighbor. Use the Herdr TUI for directional navigation across
+Neovim windows and panes.
 
 The cross-layer policy for macOS physical remapping, VS Code context routing,
 and the reserved F16-F20 transport range is documented in the
