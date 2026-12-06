@@ -805,85 +805,93 @@ TMUX
 
   if command -v jq >/dev/null 2>&1; then
     karabiner_src="$REAL_HOME/.config/dot/merge-hooks.d/karabiner/profiles.d/10-windows-dotfiles.json"
-    # Share terminal exclusions and aliases except where WezTerm already owns
-    # paste in its frontend and Sheprd needs a dedicated native paste mapping.
-    karabiner_sheprd_mismatches=$(
+    # Share the terminal conditions, except for apps using native paste
+    # instead of WezTerm's own clipboard keymap.
+    karabiner_terminal_mismatches=$(
       jq -c \
         --arg wezterm '^com\.github\.wez\.wezterm$' \
-        --arg sheprd '^so\.pen\.herdr-gpui$' '
+        --arg sheprd '^so\.pen\.herdr-gpui$' \
+        --arg ovis '^sh\.ovis\.desktop$' '
         [
           .profiles[]
           | select(.name == "Windows (Dotfiles)")
           | .complex_modifications.rules[]
-          | select(.description != "V (Ctrl, Ctrl+Shift) [Only Sheprd]")
+          | select(.description != "V (Ctrl, Ctrl+Shift) [Only Sheprd and Ovis]")
           | .description as $rule
           | .manipulators[].conditions[]?
           | (.bundle_identifiers // []) as $bundles
-          | ($bundles | map(select(. == $sheprd)) | length) as $copies
+          | ($sheprd, $ovis) as $app
+          | ($bundles | map(select(. == $app)) | length) as $copies
           | (if ($bundles | index($wezterm)) == null then 0 else 1 end) as $expected
           | select($copies != $expected)
-          | {rule: $rule, condition: .type, expected: $expected, actual: $copies}
+          | {rule: $rule, app: $app, condition: .type, expected: $expected, actual: $copies}
         ]
       ' "$karabiner_src"
     )
-    _assert_eq "karabiner: Sheprd matches WezTerm outside its paste rule" \
-      '[]' "$karabiner_sheprd_mismatches"
+    _assert_eq "karabiner: Sheprd and Ovis match WezTerm outside native paste" \
+      '[]' "$karabiner_terminal_mismatches"
 
-    karabiner_sheprd_paste=$(
-      jq -c --arg sheprd '^so\.pen\.herdr-gpui$' '
+    karabiner_native_paste=$(
+      jq -c --arg sheprd '^so\.pen\.herdr-gpui$' --arg ovis '^sh\.ovis\.desktop$' '
         [
           .profiles[]
           | select(.name == "Windows (Dotfiles)")
           | .complex_modifications.rules[]
-          | select(.description == "V (Ctrl, Ctrl+Shift) [Only Sheprd]")
+          | select(.description == "V (Ctrl, Ctrl+Shift) [Only Sheprd and Ovis]")
           | if (.manipulators | length) == 2 and all(.manipulators[];
               .type == "basic" and .from.key_code == "v"
               and (.from.modifiers.optional // []) == []
               and .to == [{key_code: "v", modifiers: ["command"]}]
-              and .conditions == [{type: "frontmost_application_if", bundle_identifiers: [$sheprd]}])
+              and .conditions == [{type: "frontmost_application_if", bundle_identifiers: [$sheprd, $ovis]}])
             then .manipulators[].from.modifiers.mandatory
-            else "invalid Sheprd paste rule" end
+            else "invalid native paste rule" end
         ]
       ' "$karabiner_src"
     )
-    _assert_eq "karabiner: both Sheprd paste chords invoke native paste only in Sheprd" \
-      '[["control"],["control","shift"]]' "$karabiner_sheprd_paste"
+    _assert_eq "karabiner: both native paste chords apply only in Sheprd and Ovis" \
+      '[["control"],["control","shift"]]' "$karabiner_native_paste"
 
-    karabiner_sheprd_terminal_remaps=$(
-      jq -c --arg app 'so.pen.herdr-gpui' '
+    karabiner_terminal_remaps=$(
+      jq -c '
         [
           .profiles[]
           | select(.name == "Windows (Dotfiles)")
           | .complex_modifications.rules[].manipulators[]
-          | select((.from.key_code == "b" or .from.key_code == "c")
-            and .from.modifiers.mandatory == ["control"])
+          | select(.from.key_code as $key | ["b", "c", "h", "j", "k", "l"] | index($key) != null)
+          | select(((.from.modifiers.mandatory // []) - ["control"] | length) == 0
+            and (((.from.modifiers.mandatory // []) | index("control")) != null
+              or (((.from.modifiers.optional // []) | index("control")) != null)
+              or (((.from.modifiers.optional // []) | index("any")) != null)))
+          | ("so.pen.herdr-gpui", "sh.ovis.desktop") as $app
           | select(all(.conditions[]?;
               any(.bundle_identifiers[]?; . as $pattern | $app | test($pattern)) as $matches
               | if .type == "frontmost_application_if" then $matches
                 elif .type == "frontmost_application_unless" then ($matches | not)
                 else true end))
-          | .from.key_code
+          | {app: $app, key: .from.key_code}
         ]
       ' "$karabiner_src"
     )
-    _assert_eq "karabiner: Ctrl+B prefix and Ctrl+C interrupt still reach Sheprd" \
-      '[]' "$karabiner_sheprd_terminal_remaps"
+    _assert_eq "karabiner: Ctrl+B/C/H/J/K/L pass through in Sheprd and Ovis" \
+      '[]' "$karabiner_terminal_remaps"
 
-    karabiner_sheprd_copy=$(
-      jq -r --arg sheprd '^so\.pen\.herdr-gpui$' '
+    karabiner_terminal_copy=$(
+      jq -c --arg sheprd '^so\.pen\.herdr-gpui$' --arg ovis '^sh\.ovis\.desktop$' '
         [
           .profiles[]
           | select(.name == "Windows (Dotfiles)")
           | .complex_modifications.rules[].manipulators[]
           | select(.from.key_code == "c" and .from.modifiers.mandatory == ["control", "shift"])
           | select(.to == [{key_code: "c", modifiers: ["command"]}])
+          | ($sheprd, $ovis) as $app
           | select(any(.conditions[]; .type == "frontmost_application_if"
-              and (.bundle_identifiers | index($sheprd) != null)))
-        ] | length
+              and (.bundle_identifiers | index($app) != null)))
+          | $app
+        ] | sort
       ' "$karabiner_src"
     )
-    _assert_eq "karabiner: Ctrl+Shift+C invokes native copy in Sheprd" \
-      "1" "$karabiner_sheprd_copy"
+    _assert_eq "karabiner: Ctrl+Shift+C invokes native copy in Sheprd and Ovis" \
+      '["^sh\\.ovis\\.desktop$","^so\\.pen\\.herdr-gpui$"]' "$karabiner_terminal_copy"
 
     karabiner_ctrl_arrow_vscode_exemptions=$(
       jq -r '
