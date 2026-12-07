@@ -138,6 +138,17 @@ can resize the shared terminal. Neovim or other apps may reflow when
 control changes hands. Use another tab if both views need independent
 sizes while you work.
 
+The managed profile starts Herdr clients with the sidebar collapsed unless
+the client has saved a different choice. Press `Ctrl+B b` to toggle it;
+Herdr remembers the choice for that connection. To default to expanded on
+a host, set `sidebar_start_collapsed = false` under `[ui]` in `local.toml`.
+The default applies on the next attachment, not to clients already attached.
+
+The Agents panel sorts by priority by default so agents that need attention
+are easier to find. To group the panel by workspace instead, set
+`agent_panel_sort = "spaces"` under `[ui]` in `local.toml`. This does not
+reorder the project's tabs.
+
 The managed Herdr profile uses distinct agent status symbols and shows agent
 notifications inside Herdr. Set `status_indicators` under `[ui]` or
 `delivery` under `[ui.toast]` in `local.toml` to override either

@@ -76,7 +76,7 @@ case "$*" in
       { grep -Eq '^(ui\.)?toast\.' "$HERDR_CONFIG_PATH" && grep -Fxq '[ui.toast]' "$HERDR_CONFIG_PATH"; }; then
       exit 1
     fi
-    for setting in status_indicators delivery enabled pane_borders; do
+    for setting in status_indicators delivery enabled pane_borders sidebar_start_collapsed agent_panel_sort; do
       # Fixtures only name these fields in their documented UI tables.
       if (( $(grep -Ec "(^|\.)$setting = " "$HERDR_CONFIG_PATH") > 1 )); then
         exit 1
@@ -180,6 +180,8 @@ _assert_contains 'activation follows the outer terminal Night Owl palette' 'name
 _assert_contains 'Terminal adds the subtle Night Owl chrome' 'panel_bg = "#10243A"' "$(cat "$config")"
 _assert_contains 'inactive Terminal tabs match the strip' 'surface0 = "#10243A"' "$(cat "$config")"
 _assert_contains 'activation uses distinct status symbols' 'status_indicators = "symbols"' "$(cat "$config")"
+_assert_contains 'activation starts with the sidebar collapsed' 'sidebar_start_collapsed = true' "$(cat "$config")"
+_assert_contains 'activation sorts the agents panel by priority' 'agent_panel_sort = "priority"' "$(cat "$config")"
 _assert_contains 'activation uses in-client agent notification delivery' 'delivery = "herdr"' "$(cat "$config")"
 _assert_contains 'installed pane ID plugin makes single-pane borders visible' 'pane_borders = "always"' "$(cat "$config")"
 _assert_file_exists 'managed plugin installation records one immutable commit' "$fixture/plugin-install.log"
@@ -303,6 +305,8 @@ _assert_contains 'unrelated settings retain the terminal theme' 'name = "termina
 _assert_not_contains 'the changed palette is not baked over other themes' 'accent = "#123456"' "$(cat "$config")"
 _assert_contains 'unrelated local settings are retained' 'copy_on_select = false' "$(cat "$config")"
 _assert_contains 'an unrelated UI setting keeps the default status symbols' 'status_indicators = "symbols"' "$(cat "$config")"
+_assert_contains 'an unrelated UI setting keeps the collapsed sidebar default' 'sidebar_start_collapsed = true' "$(cat "$config")"
+_assert_contains 'an unrelated UI setting keeps the agent priority default' 'agent_panel_sort = "priority"' "$(cat "$config")"
 _assert_contains 'an unrelated UI setting keeps the default toast delivery' 'delivery = "herdr"' "$(cat "$config")"
 
 printf '[ui.toast]\ndelivery = "off"\ndelay_seconds = 2\n' >"${config%/*}/local.toml"
@@ -315,13 +319,25 @@ _assert_contains 'local toast delay is retained' 'delay_seconds = 2' "$(cat "$co
 _assert_not_contains 'managed delivery does not duplicate the local key' 'delivery = "herdr"' "$(cat "$config")"
 _assert_contains 'local toast delivery does not suppress default status symbols' 'status_indicators = "symbols"' "$(cat "$config")"
 
-printf '[ui]\nstatus_indicators = "dots"\n\n[ui.toast]\ndelay_seconds = 3\n' >"${config%/*}/local.toml"
+cat >"${config%/*}/local.toml" <<'EOF'
+[ui]
+status_indicators = "dots"
+sidebar_start_collapsed = false
+agent_panel_sort = "spaces"
+
+[ui.toast]
+delay_seconds = 3
+EOF
 _assert_exit 'local status override merges with other defaults' 0 "$(
   _merge "$ver" >/dev/null
   echo $?
 )"
 _assert_contains 'explicit status style wins' 'status_indicators = "dots"' "$(cat "$config")"
 _assert_not_contains 'managed symbols do not duplicate the local key' 'status_indicators = "symbols"' "$(cat "$config")"
+_assert_contains 'explicit expanded sidebar preference wins' 'sidebar_start_collapsed = false' "$(cat "$config")"
+_assert_not_contains 'managed sidebar default does not duplicate the local key' 'sidebar_start_collapsed = true' "$(cat "$config")"
+_assert_contains 'explicit workspace-grouped agent sort wins' 'agent_panel_sort = "spaces"' "$(cat "$config")"
+_assert_not_contains 'managed priority sort does not duplicate the local key' 'agent_panel_sort = "priority"' "$(cat "$config")"
 _assert_contains 'an unrelated toast setting keeps the default delivery' 'delivery = "herdr"' "$(cat "$config")"
 
 printf '[ui.toast]\nenabled = false\n' >"${config%/*}/local.toml"
