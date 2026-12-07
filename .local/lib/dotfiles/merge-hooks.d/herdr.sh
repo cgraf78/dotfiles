@@ -319,7 +319,9 @@ merge() (
   if _herdr_check_config "$temporary"; then
     base=$candidate
   fi
-  _herdr_add_default "$base" "$temporary" ui.status_indicators '"symbols"'
+  _herdr_add_default "$base" "$temporary" ui.sidebar_start_collapsed true
+  _herdr_add_default "$REPLY" "$temporary" ui.agent_panel_sort '"priority"'
+  _herdr_add_default "$REPLY" "$temporary" ui.status_indicators '"symbols"'
   _herdr_add_default "$REPLY" "$temporary" ui.toast.delivery '"herdr"' ui.toast.enabled
   base=$REPLY
   printf '%s\n' "$base" >"$temporary" || return
