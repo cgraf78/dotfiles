@@ -96,9 +96,9 @@ dot_fixture_source_core_init() {
 }
 
 dot_fixture_mock_crontab() {
-  MOCK_CRONTAB=$(_tmpdir)/crontab
+  MOCK_CRONTAB=$(_tmpdir)/crontab || return 1
   touch "$MOCK_CRONTAB"
-  MOCK_BIN=$(_mock_bin)
+  MOCK_BIN=$(_mock_bin) || return 1
   export PATH="$MOCK_BIN:$PATH"
   DOT_TEST_CRONTAB="$MOCK_BIN/crontab"
   export DOT_TEST_CRONTAB
@@ -124,7 +124,7 @@ dot_fixture_termux_account_home() {
     return 77
   fi
 
-  fixture=$(_tmpdir)
+  fixture=$(_tmpdir) || return 1
   mkdir -p \
     "$fixture/data/com.termux/files/usr/bin" \
     "$fixture/data/com.termux/files/home"

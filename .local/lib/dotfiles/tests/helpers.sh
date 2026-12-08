@@ -320,7 +320,7 @@ _test_prefer_system_git() {
   for candidate in "${candidates[@]}"; do
     [[ -x "$candidate" && ! -d "$candidate" ]] || continue
     [[ "$candidate" != "$source_bin/git" ]] || continue
-    git_bin=$(_mock_bin)
+    git_bin=$(_mock_bin) || return 1
     ln -s "$candidate" "$git_bin/git" || return 1
     if [[ "$mode" = after-dotfiles ]]; then
       case "$PATH" in
@@ -416,7 +416,7 @@ _test_prepare_shdeps_snapshot() {
     return 1
   fi
 
-  snapshot=$(_tmpdir)
+  snapshot=$(_tmpdir) || return 1
   cp "$source_dir/install.sh" "$source_dir/shdeps.sh" "$snapshot/" || return 1
   cp -L "$binary" "$snapshot/shdeps" || return 1
   chmod +x "$snapshot/shdeps" || return 1
@@ -528,28 +528,96 @@ if [[ -z "$_DOT_TEST_TMP_ROOT" || ! -d "$_DOT_TEST_TMP_ROOT" ]]; then
 fi
 CLEANUP_DIRS+=("$_DOT_TEST_TMP_ROOT")
 
+# The shell that sourced this file: the suite _dot_test_abort stops. Recorded
+# here, not read from $$, so helpers sourced inside some script's subshell
+# stop only that subshell's suite. Bash 3.2 has no BASHPID; there
+# `sh -c 'echo $PPID'` names the sourcing shell.
+_DOT_TEST_MAIN_PID=${BASHPID:-$(exec sh -c 'echo "$PPID"' 2>/dev/null)}
+_DOT_TEST_MAIN_PID=${_DOT_TEST_MAIN_PID:-$$}
+
+# Set REPLY to the parent pid of $1 and succeed only if it's all digits.
+# /proc/<pid>/stat where it exists (Linux, Termux, WSL; read with builtins
+# only), else `ps -o ppid=` (macOS). Field 4 follows the last ") ", since the
+# command name may itself hold ")", spaces or a newline; `read -d ''` takes
+# the whole file so a newline there can't cut the line short. The read is
+# tried directly, with no -r test first: the group's 2>/dev/null also
+# silences the redirect's own error, so a missing /proc or a pid that just
+# exited falls through to `ps` quietly.
+_dot_test_ppid() {
+  local stat=
+  REPLY=
+  { IFS= read -r -d '' stat <"/proc/$1/stat"; } 2>/dev/null
+  if [[ -n $stat ]]; then
+    stat=${stat##*) }
+    stat=${stat#* }
+    REPLY=${stat%% *}
+  else
+    REPLY=$(ps -o ppid= -p "$1" 2>/dev/null)
+    REPLY=${REPLY#"${REPLY%%[![:space:]]*}"}
+    REPLY=${REPLY%"${REPLY##*[![:space:]]}"}
+  fi
+  [[ -n $REPLY && $REPLY != *[!0-9]* ]]
+}
+
+# Abort the whole suite: print the message, then exit. The temp helpers
+# usually run in a command substitution, where `exit` only leaves the
+# subshell, so a bare `x=$(_tmpdir)` caller would carry on with x empty and
+# write into the cwd or /. From a subshell this also sends TERM to the suite
+# (_DOT_TEST_MAIN_PID), whose EXIT trap still cleans up before it dies by
+# SIGTERM (the runner sees 143), and then to every fork between this subshell
+# and the suite: an enclosing `( ... )`, `y=$(f)` or `&` job would otherwise
+# run on with the empty value after the suite is gone. The suite goes first so
+# it can't resume when a fork it waits on dies. The walk is bounded (64 hops,
+# pid 1, an unreadable parent) and the forks are signalled only when it
+# reaches the suite, so a reparented chain never reaches an unrelated process;
+# otherwise only the suite is signalled. SIGPIPE is ignored first so a stderr
+# pipe whose reader is gone can't kill this shell before it signals; the
+# message is lost, the abort isn't.
+_dot_test_abort() {
+  local self pid n=0 forks=() main=${_DOT_TEST_MAIN_PID:-$$}
+  trap '' PIPE
+  echo "$*" >&2
+  self=${BASHPID:-$(exec sh -c 'echo "$PPID"' 2>/dev/null)}
+  if [[ $self != "$main" ]]; then
+    pid=$self
+    while [[ -n $pid && $pid != "$main" && $pid != 1 ]] && ((n < 64)); do
+      n=$((n + 1))
+      _dot_test_ppid "$pid" || break
+      pid=$REPLY
+      [[ $pid == "$main" || $pid == 1 ]] || forks+=("$pid")
+    done
+    # Invariant: the suite is TERMed before any fork, and nothing forks
+    # between the walk and these kills. A fork TERMed first (or mid-walk,
+    # while `ps` runs) lets the suite reap it, run on and exit 0 before its
+    # own TERM lands.
+    kill -TERM "$main" 2>/dev/null
+    if [[ $pid == "$main" && ${#forks[@]} -gt 0 ]]; then
+      kill -TERM "${forks[@]}" 2>/dev/null
+    fi
+  fi
+  exit 1
+}
+
+# _tmpdir, _tmpfile and _tmux_socket abort the suite on failure (see
+# _dot_test_abort), including any forks between the failed call and the
+# suite, so a bare `x=$(_tmpdir)` stops the suite instead of running on with
+# an empty path. An existing `|| exit 1` is harmless.
 _tmpdir() {
   local d
-  d=$(mktemp -d "$_DOT_TEST_TMP_ROOT/tmp.XXXXXX") || {
-    echo "failed to create test temp directory" >&2
-    exit 1
-  }
+  d=$(mktemp -d "$_DOT_TEST_TMP_ROOT/tmp.XXXXXX") ||
+    _dot_test_abort "failed to create test temp directory"
   if [[ -z "$d" || "$d" != "$_DOT_TEST_TMP_ROOT"/* || ! -d "$d" ]]; then
-    echo "mktemp returned invalid test temp directory: $d" >&2
-    exit 1
+    _dot_test_abort "mktemp returned invalid test temp directory: $d"
   fi
   echo "$d"
 }
 
 _tmpfile() {
   local f
-  f=$(mktemp "$_DOT_TEST_TMP_ROOT/file.XXXXXX") || {
-    echo "failed to create test temp file" >&2
-    exit 1
-  }
+  f=$(mktemp "$_DOT_TEST_TMP_ROOT/file.XXXXXX") ||
+    _dot_test_abort "failed to create test temp file"
   if [[ -z "$f" || "$f" != "$_DOT_TEST_TMP_ROOT"/* || ! -f "$f" ]]; then
-    echo "mktemp returned invalid test temp file: $f" >&2
-    exit 1
+    _dot_test_abort "mktemp returned invalid test temp file: $f"
   fi
   echo "$f"
 }
@@ -559,23 +627,19 @@ _tmpfile() {
 # live one level below the pre-override DOT_TEST_SYSTEM_TMPDIR instead.
 # Callers run this in a command substitution, so registration cannot happen
 # here: the caller must add "${socket%/*}" to CLEANUP_DIRS for EXIT-trap
-# removal, and must abort on failure (a subshell exit cannot stop the
-# caller, so an unchecked call would cascade with an empty socket).
+# removal. A failure aborts the whole suite (_dot_test_abort) rather than
+# letting an unchecked call cascade with an empty socket.
 _tmux_socket() {
   local base=${DOT_TEST_SYSTEM_TMPDIR:-${TMPDIR:-/tmp}}
   local d socket
-  d=$(mktemp -d "$base/dts.XXXXXX") || {
-    echo "failed to create tmux socket directory" >&2
-    exit 1
-  }
+  d=$(mktemp -d "$base/dts.XXXXXX") ||
+    _dot_test_abort "failed to create tmux socket directory"
   if [[ -z "$d" || ! -d "$d" ]]; then
-    echo "mktemp returned invalid tmux socket directory: $d" >&2
-    exit 1
+    _dot_test_abort "mktemp returned invalid tmux socket directory: $d"
   fi
   socket=$d/tmux.sock
   if ((${#socket} > 100)); then
-    echo "tmux socket path too long (${#socket} bytes): $socket" >&2
-    exit 1
+    _dot_test_abort "tmux socket path too long (${#socket} bytes): $socket"
   fi
   echo "$socket"
 }
@@ -590,7 +654,7 @@ _tmux_socket() {
 _tmux_fixture_env() {
   local config_home=${1:?config home required} fixture passthrough
 
-  fixture=$(_tmpdir)
+  fixture=$(_tmpdir) || return 1
   mkdir -p "$fixture/.config" || return 1
   ln -s "$config_home/.config/tmux" "$fixture/.config/tmux" || return 1
   # PYTHONDONTWRITEBYTECODE survives the clear for the PTY drivers, whose
@@ -743,7 +807,7 @@ export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$_DOT_TEST_TMP_ROOT/gitconfig"
 _mock_home() {
   # shellcheck disable=SC2034  # REAL_HOME is used by callers
   REAL_HOME="$HOME"
-  TEST_HOME=$(_tmpdir)
+  TEST_HOME=$(_tmpdir) || return 1
   export HOME="$TEST_HOME"
   # Clear caller-owned absolute roots so every tool uses its standard HOME
   # default. This also keeps nested fresh-HOME subprocesses isolated to their
@@ -792,7 +856,7 @@ _test_hermetic_git() {
   # `git -c` settings inherited from a parent git process.
   unset GIT_CONFIG_PARAMETERS
   export GIT_CONFIG_NOSYSTEM=1
-  GIT_CONFIG_GLOBAL=$(_tmpdir)/gitconfig
+  GIT_CONFIG_GLOBAL=$(_tmpdir)/gitconfig || return 1
   export GIT_CONFIG_GLOBAL
   : >"$GIT_CONFIG_GLOBAL"
   set -- commit.gpgSign false tag.gpgSign false "$@"
@@ -819,12 +883,13 @@ _git_set_test_identity() {
   "$@" config user.name "$DOT_TEST_GIT_NAME"
 }
 
-# Create a temp bin directory for mock commands. Returns the path.
+# Create a temp bin directory for mock commands. Returns the path, or
+# returns 1 if _tmpdir failed (which also aborts the suite).
 # IMPORTANT: callers must also run `export PATH="$dir:$PATH"` since
 # $() runs in a subshell and the export here won't affect the caller.
 _mock_bin() {
   local d
-  d=$(_tmpdir)
+  d=$(_tmpdir) || return 1
   echo "$d"
 }
 
