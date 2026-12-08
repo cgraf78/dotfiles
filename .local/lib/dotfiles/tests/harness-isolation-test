@@ -204,6 +204,249 @@ _assert_exit "temp cleanup: EXIT trap preserves an existing failure" \
 unset CLEANUP_TEST_ATTEMPTS CLEANUP_TEST_FAILURES CLEANUP_TEST_REAL_RM
 
 echo ""
+echo "=== Temp helper failures abort the suite ==="
+
+# A temp helper that fails must stop the whole suite, not just the command
+# substitution it runs in: a bare `x=$(_tmpdir)` caller would otherwise carry
+# on with x empty and write into the cwd or /.
+abort_fail_bin=$(_mock_bin) || exit 1
+cat >"$abort_fail_bin/mktemp" <<'MKTEMP'
+#!/bin/sh
+echo "fixture mktemp failure" >&2
+exit 1
+MKTEMP
+abort_bad_bin=$(_mock_bin) || exit 1
+cat >"$abort_bad_bin/mktemp" <<'MKTEMP'
+#!/bin/sh
+echo /nonexistent/dot-test-fixture
+MKTEMP
+chmod +x "$abort_fail_bin/mktemp" "$abort_bad_bin/mktemp"
+
+# _abort_probe BIN SNIPPET [PRELUDE]: in a child bash, run PRELUDE, source
+# the helpers, record the temp root, put BIN first on PATH and run SNIPPET,
+# then mark that the suite went on. Sets abort_rc, abort_err (stderr),
+# abort_root (the child's temp root) and abort_dir (holds went-on).
+_abort_probe() {
+  local bin=$1 snippet=$2 prelude=${3:-:}
+  abort_dir=$(_tmpdir) || exit 1
+  abort_rc=0
+  # The child shell expands its own positional parameters.
+  # shellcheck disable=SC2016
+  abort_err=$(
+    TMPDIR="$abort_dir" bash -c "$prelude"'
+      . "$1"
+      printf "%s\n" "$_DOT_TEST_TMP_ROOT" >"$2/root"
+      PATH="$3:$PATH"
+      '"$snippet"'
+      : >"$2/went-on"
+    ' _ "$SOURCE_HOME/.local/lib/dotfiles/tests/helpers.sh" "$abort_dir" "$bin" 2>&1 >/dev/null
+  ) || abort_rc=$?
+  abort_root=$(cat "$abort_dir/root" 2>/dev/null)
+}
+
+# _fork_state PID: "gone", "zombie" or "alive". Liveness comes from the
+# builtin `kill -0`; the zombie check reads /proc/PID/stat, else `ps -o stat=`.
+# A live pid whose state can't be read counts as alive, so a host where
+# neither works fails the check instead of passing it unchecked.
+_fork_state() {
+  local stat=
+  if ! kill -0 "$1" 2>/dev/null; then
+    echo gone
+    return
+  fi
+  { IFS= read -r -d '' stat <"/proc/$1/stat"; } 2>/dev/null
+  if [[ -n $stat ]]; then
+    stat=${stat##*) }
+    stat=${stat%% *}
+  else
+    stat=$(ps -o stat= -p "$1" 2>/dev/null)
+    stat=${stat//[[:space:]]/}
+  fi
+  if [[ $stat == Z* ]]; then echo zombie; else echo alive; fi
+}
+
+# _assert_fork_stopped DESC: the probe's recorded fork is gone (or a zombie)
+# within 5 s and never marked fork-went-on.
+_assert_fork_stopped() {
+  local desc=$1 pid state tries=0
+  pid=$(cat "$abort_dir/fork-pid" 2>/dev/null)
+  if [[ ! $pid =~ ^[0-9]+$ ]]; then
+    _fail "$desc: the fork recorded its pid (got '$pid')"
+    return
+  fi
+  while ((tries < 100)); do
+    state=$(_fork_state "$pid")
+    [[ $state == alive ]] || break
+    tries=$((tries + 1))
+    sleep 0.05
+  done
+  if [[ $state != alive ]]; then
+    _pass "$desc: the enclosing fork stops"
+  else
+    _fail "$desc: the enclosing fork stops (pid $pid still alive after 5 s)"
+  fi
+  _assert_file_missing "$desc: the enclosing fork never runs on" "$abort_dir/fork-went-on"
+}
+
+# _assert_aborted DESC MESSAGE [RC]: the probe's suite stopped at the failed
+# helper with RC (default 143, TERM from the subshell), said MESSAGE (unless
+# empty), and its EXIT trap still removed its temp root.
+_assert_aborted() {
+  local desc=$1 message=$2 rc=${3:-143}
+  _assert_exit "$desc: the suite exits $rc" "$rc" "$abort_rc"
+  _assert_file_missing "$desc: the suite stops at the failed helper" "$abort_dir/went-on"
+  [[ -z $message ]] || _assert_contains "$desc: says why" "$message" "$abort_err"
+  if [[ -n $abort_root && ! -e $abort_root ]]; then
+    _pass "$desc: the EXIT trap still removes the temp root"
+  else
+    _fail "$desc: the EXIT trap still removes the temp root (root '$abort_root')"
+  fi
+}
+
+# The snippets are code for the child shell, so they stay unexpanded here.
+# shellcheck disable=SC2016
+{
+  _abort_probe "$abort_fail_bin" 'x=$(_tmpdir)'
+  _assert_aborted "temp abort: bare x=\$(_tmpdir), mktemp fails" "failed to create test temp directory"
+  _abort_probe "$abort_bad_bin" 'x=$(_tmpdir)'
+  _assert_aborted "temp abort: bare x=\$(_tmpdir), mktemp prints a bad path" \
+    "mktemp returned invalid test temp directory: /nonexistent/dot-test-fixture"
+  _abort_probe "$abort_fail_bin" 'x=$(_tmpfile)'
+  _assert_aborted "temp abort: bare x=\$(_tmpfile)" "failed to create test temp file"
+  _abort_probe "$abort_fail_bin" 'x=$(_mock_bin)'
+  _assert_aborted "temp abort: bare x=\$(_mock_bin)" "failed to create test temp directory"
+  _abort_probe "$abort_fail_bin" 's=$(_tmux_socket)'
+  _assert_aborted "temp abort: bare s=\$(_tmux_socket)" "failed to create tmux socket directory"
+  _abort_probe "$abort_fail_bin" '_tmpdir >/dev/null'
+  _assert_aborted "temp abort: _tmpdir called directly" "failed to create test temp directory" 1
+  # Bash 3.2 has no BASHPID: the helper asks `sh -c 'echo $PPID'` for its
+  # own pid, so both shapes behave as they do with BASHPID.
+  _abort_probe "$abort_fail_bin" 'x=$(_tmpdir)' 'unset BASHPID;'
+  _assert_aborted "temp abort: no BASHPID, x=\$(_tmpdir)" "failed to create test temp directory"
+  _abort_probe "$abort_fail_bin" '_tmpdir >/dev/null' 'unset BASHPID;'
+  _assert_aborted "temp abort: no BASHPID, _tmpdir called directly" "failed to create test temp directory" 1
+  # A stderr pipe whose reader has exited: the message write fails, the abort
+  # still happens.
+  _abort_probe "$abort_fail_bin" 'exec 2> >(exec true); sleep 0.2; x=$(_tmpdir)'
+  _assert_aborted "temp abort: stderr pipe reader gone" ""
+
+  # A fork between the failing subshell and the suite (a `( ... )` block, a
+  # nested `$(...)`, an `&` job) must stop too, not run on with the empty
+  # value once the suite is gone. Each fork records its pid, then marks
+  # fork-went-on if it carries on past the failed helper.
+  abort_fork='sh -c '"'"'echo "$PPID"'"'"' >"$2/fork-pid"; x=$(_tmpdir); : >"$2/fork-went-on"'
+  _abort_probe "$abort_fail_bin" "( $abort_fork )"
+  _assert_aborted "temp abort: inside ( ... )" "failed to create test temp directory"
+  _assert_fork_stopped "temp abort: inside ( ... )"
+  _abort_probe "$abort_fail_bin" "y=\$( $abort_fork )"
+  _assert_aborted "temp abort: inside a nested \$(...)" "failed to create test temp directory"
+  _assert_fork_stopped "temp abort: inside a nested \$(...)"
+  _abort_probe "$abort_fail_bin" "( $abort_fork ) & wait"
+  _assert_aborted "temp abort: inside an & job" "failed to create test temp directory"
+  _assert_fork_stopped "temp abort: inside an & job"
+  _abort_probe "$abort_fail_bin" "( $abort_fork )" 'unset BASHPID;'
+  _assert_aborted "temp abort: no BASHPID, inside ( ... )" "failed to create test temp directory"
+  _assert_fork_stopped "temp abort: no BASHPID, inside ( ... )"
+  _abort_probe "$abort_fail_bin" "{ $abort_fork; } | cat"
+  _assert_aborted "temp abort: inside a pipeline" "failed to create test temp directory"
+  _assert_fork_stopped "temp abort: inside a pipeline"
+
+  # Where the walk reads parents with `ps` (no /proc, i.e. macOS), each step
+  # forks. If a fork were TERMed inside the walk, the suite would reap it, run
+  # on and exit 0 before its own TERM landed. A slow `ps` widens that window;
+  # the suite must still die at the helper.
+  if [[ ! -r /proc/$$/stat ]]; then
+    abort_slowps_bin=$(_mock_bin) || exit 1
+    abort_real_ps=$(command -v ps)
+    printf '#!/bin/sh\nsleep 0.1\nexec %q "$@"\n' "$abort_real_ps" >"$abort_slowps_bin/ps"
+    cp "$abort_fail_bin/mktemp" "$abort_slowps_bin/mktemp"
+    chmod +x "$abort_slowps_bin/ps"
+    _abort_probe "$abort_slowps_bin" "( $abort_fork )"
+    _assert_aborted "temp abort: slow ps walk, inside ( ... )" "failed to create test temp directory"
+    _assert_fork_stopped "temp abort: slow ps walk, inside ( ... )"
+    _abort_probe "$abort_slowps_bin" "( $abort_fork ) & wait"
+    _assert_aborted "temp abort: slow ps walk, inside an & job" "failed to create test temp directory"
+    _assert_fork_stopped "temp abort: slow ps walk, inside an & job"
+  else
+    echo "  (slow ps walk cases run where /proc is absent; this host reads /proc)"
+  fi
+
+  # Helpers sourced inside a script's subshell: the abort stops that
+  # subshell's suite (the shell that sourced them), never the script around it.
+  for abort_prelude in : 'unset BASHPID;'; do
+    abort_dir=$(_tmpdir) || exit 1
+    abort_rc=0
+    TMPDIR="$abort_dir" bash -c "$abort_prelude"'
+      ( . "$1"; PATH="$3:$PATH"; x=$(_tmpdir); : >"$2/inner-went-on" )
+      printf "%s\n" "$?" >"$2/inner-rc"
+      : >"$2/outer-went-on"
+    ' _ "$SOURCE_HOME/.local/lib/dotfiles/tests/helpers.sh" "$abort_dir" "$abort_fail_bin" \
+      >/dev/null 2>&1 || abort_rc=$?
+    abort_desc="temp abort: helpers sourced in a subshell"
+    [[ $abort_prelude == : ]] || abort_desc+=", no BASHPID"
+    _assert_eq "$abort_desc: the subshell's suite exits 143" "143" "$(cat "$abort_dir/inner-rc" 2>/dev/null)"
+    _assert_file_missing "$abort_desc: the subshell's suite stops" "$abort_dir/inner-went-on"
+    _assert_file_exists "$abort_desc: the script around it carries on" "$abort_dir/outer-went-on"
+    _assert_exit "$abort_desc: the script around it exits 0" 0 "$abort_rc"
+  done
+
+  # _dot_test_ppid accepts only an all-digit parent pid. With /proc: a
+  # process whose comm holds ")", a space and a newline (set by the process
+  # itself, the only writer /proc allows), which a one-line read would cut
+  # short. Everywhere: a `ps` that prints junk or padding, for a pid /proc
+  # doesn't have.
+  ppid_junk_bin=$(_mock_bin) || exit 1
+  printf '#!/bin/sh\nprintf "12\\n34\\n"\n' >"$ppid_junk_bin/ps"
+  ppid_pad_bin=$(_mock_bin) || exit 1
+  printf '#!/bin/sh\nprintf "  4321  \\n"\n' >"$ppid_pad_bin/ps"
+  chmod +x "$ppid_junk_bin/ps" "$ppid_pad_bin/ps"
+  ppid_dir=$(_tmpdir) || exit 1
+  # The child shell expands its own positional parameters.
+  # shellcheck disable=SC2016
+  ppid_out=$(
+    TMPDIR="$ppid_dir" bash -c '
+      . "$1"
+      if [[ -r /proc/$$/stat ]]; then
+        (
+          printf "x) y\n" >"/proc/$BASHPID/comm" && : >"$2/ready"
+          while [[ ! -e $2/done ]]; do sleep 0.05; done
+          :
+        ) &
+        p=$! n=0
+        while [[ ! -e $2/ready ]] && ((n < 100)); do sleep 0.05; n=$((n + 1)); done
+        if [[ -e $2/ready ]] && _dot_test_ppid "$p" && [[ $REPLY == "$$" ]]; then
+          echo "comm: ok"
+        else
+          echo "comm: bad (ready=$([[ -e $2/ready ]] && echo y) reply=[$REPLY] want=[$$])"
+        fi
+        : >"$2/done"
+        wait
+      else
+        echo "comm: no /proc"
+      fi
+      if PATH="$3:$PATH" _dot_test_ppid 999999999; then r=0; else r=1; fi
+      echo "junk ps: rc=$r"
+      if PATH="$4:$PATH" _dot_test_ppid 999999999; then r=0; else r=1; fi
+      echo "padded ps: rc=$r reply=[$REPLY]"
+    ' _ "$SOURCE_HOME/.local/lib/dotfiles/tests/helpers.sh" "$ppid_dir" "$ppid_junk_bin" "$ppid_pad_bin" 2>&1
+  )
+  if [[ -r /proc/$$/stat ]]; then
+    _assert_contains "temp abort: parent pid read past a comm with ), space and newline" "comm: ok" "$ppid_out"
+  else
+    _assert_contains "temp abort: no /proc, so the parent pid comes from ps" "comm: no /proc" "$ppid_out"
+  fi
+  _assert_contains "temp abort: a non-numeric ps parent pid is rejected" "junk ps: rc=1" "$ppid_out"
+  _assert_contains "temp abort: a padded ps parent pid is trimmed" "padded ps: rc=0 reply=[4321]" "$ppid_out"
+
+  # _mock_bin's own status: with an abort that only exits its subshell, a
+  # failed _tmpdir still makes _mock_bin fail rather than print an empty dir.
+  _abort_probe "$abort_fail_bin" \
+    '_dot_test_abort() { echo "$*" >&2; exit 1; }; x=$(_mock_bin); echo "mock_bin rc=$? dir=[$x]" >&2'
+  _assert_contains "temp abort: _mock_bin returns 1 when _tmpdir fails" \
+    "mock_bin rc=1 dir=[]" "$abort_err"
+}
+
+echo ""
 echo "=== System Git isolation ==="
 
 fixture_git=$(_tmpfile)
