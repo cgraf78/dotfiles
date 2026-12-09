@@ -1831,6 +1831,7 @@ tmux_load_case() {
     return
   fi
   # The config's own rule, under the server's environment.
+  # shellcheck disable=SC2016 # $SHELL expands in the fixture's sh.
   expected_shell=$("${TMUX_FIXTURE_ENV[@]}" /bin/sh -c \
     'command -v zsh 2>/dev/null || printf "%s" "$SHELL"')
   _assert_eq "tmux: $label: config load sets the default shell" \
