@@ -19,6 +19,15 @@ move_tab_right=$(printf '%s\n' "$tmux_content" | awk "/^bind-key .*-n 'M-\\}' / 
 
 echo "=== base tmux policy ==="
 
+# ds owns the agent-link hooks (index 150); base only installs them, at config
+# load and without -b so the client that starts the server is seen.
+# shellcheck disable=SC2088 # Match the literal path stored in tmux config.
+_assert_contains "tmux: config load installs ds's agent-link hooks synchronously" \
+  "run-shell 'test ! -x ~/.local/bin/ds || ~/.local/bin/ds agent-link tmux-hooks --apply >/dev/null 2>&1 || true'" \
+  "$tmux_content"
+_assert_not_contains "tmux: base hooks leave ds's index 150 free" \
+  '[150]' "$(grep -E 'set-hook .*client-(attached|session-changed|detached)' <<<"$tmux_content")"
+
 # shellcheck disable=SC2016 # Match the literal command substitution in tmux.conf.
 _assert_contains "tmux: new panes prefer zsh when available" \
   'shell=$(command -v zsh' "$tmux_content"
@@ -1138,7 +1147,7 @@ if $tmux_usable; then
     printf '%s' $'\e]133;A\auser@h:~\n% echo one\n\e]133;C\aone\n\e]133;A\auser@h:~/repo\n% echo two\n\e]133;C\atwo\n\e]133;A\auser@h:~\n% ' >"$marks_file"
     marks_pane=$(tmux_cmd new-window -d -P -F '#{pane_id}' "cat '$marks_file'; sleep 60")
     for _ in $(seq 1 30); do
-      tmux_cmd capture-pane -p -t "$marks_pane" | grep -q 'echo two' && break
+      grep -q 'echo two' <<<"$(tmux_cmd capture-pane -p -t "$marks_pane")" && break
       sleep 0.1
     done
     marks_text=$(tmux_cmd capture-pane -p -t "$marks_pane")
@@ -1670,7 +1679,7 @@ SH
       # Older tmux releases lack some of these hooks (client-focus-in arrived
       # later); probe support rather than failing on a hook tmux cannot run.
       tmux_cmd set-hook -g "${hook}[999999]" 'display-message -p probe' 2>/dev/null
-      if ! tmux_cmd show-hooks -g "$hook" 2>/dev/null | grep -Fq '[999999]'; then
+      if ! grep -Fq '[999999]' <<<"$(tmux_cmd show-hooks -g "$hook" 2>/dev/null)"; then
         _pass "tmux: $hook unsupported by this tmux, acknowledgement check skipped"
         continue
       fi

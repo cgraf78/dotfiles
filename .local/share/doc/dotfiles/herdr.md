@@ -76,6 +76,13 @@ The preference does not change automatic tmux attach on plain SSH login or
 unqualified remote management commands like `ds -l nas`. Use
 `ds --mux herdr -l nas` to list Herdr sessions remotely.
 
+SSH agent forwarding follows the newest client only when `ds` starts or
+attaches the session: `ds` hands Herdr its stable agent link
+(`~/.ssh/auth_sock`) instead of the connection's own socket, so panes keep a
+working agent after that connection ends. A Herdr server started directly with
+`herdr` keeps the agent socket of the client that started it.
+`ds agent-link status` shows the link and whether its agent answers.
+
 Open a plain SSH login with `sshn HOST`, or disable automatic tmux for a normal
 SSH login with `NO_TMUX=1` where that environment variable is already passed.
 From the plain shell, run:
