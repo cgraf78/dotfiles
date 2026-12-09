@@ -48,6 +48,11 @@ other end.
 - `prefix o` and `prefix O` copy the last one or N command output blocks
   through `tmux-tools`' `tmux-copy-last-output`, and `prefix A` pastes the
   last block into the window's agent through its `--print` mode.
+- SSH agent forwarding survives reconnects through `ds`' agent link: config
+  load runs `ds agent-link tmux-hooks --apply`, which installs ds-owned
+  attach and detach hooks at index 150, so every attach (with or without
+  `ds`) points `~/.ssh/auth_sock` at the newest client's agent and panes use
+  that link. Without `ds` installed, the line does nothing.
 - Scripts and agents drive other panes with `tmux-tools`' `tmux-pane`: it
   types into, reads, and waits on one exact `%N` pane (`man tmux-pane`).
 - Automatic session persistence uses TPM, `tmux-resurrect`, and
