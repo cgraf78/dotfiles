@@ -19,14 +19,38 @@ move_tab_right=$(printf '%s\n' "$tmux_content" | awk "/^bind-key .*-n 'M-\\}' / 
 
 echo "=== base tmux policy ==="
 
-# ds owns the agent-link hooks (index 150); base only installs them, at config
-# load and without -b so the client that starts the server is seen.
-# shellcheck disable=SC2088 # Match the literal path stored in tmux config.
-_assert_contains "tmux: config load installs ds's agent-link hooks synchronously" \
-  "run-shell 'test ! -x ~/.local/bin/ds || ~/.local/bin/ds agent-link tmux-hooks --apply >/dev/null 2>&1 || true'" \
-  "$tmux_content"
-_assert_not_contains "tmux: base hooks leave ds's index 150 free" \
-  '[150]' "$(grep -E 'set-hook .*client-(attached|session-changed|detached)' <<<"$tmux_content")"
+# ds owns the agent-link hooks (index 150). Base embeds them as static lines,
+# set as the config loads, so loading never starts ds; ds's --print output
+# must match them exactly (the drift check below).
+ds_hook_lines="set-hook -g client-attached[150] \"run-shell -b 'if [ -x ~/.local/bin/ds ]; then ~/.local/bin/ds agent-link tmux-attached x#{q:hook_client} x#{q:client_name} >/dev/null 2>&1; fi; true'\"
+set-hook -g client-session-changed[150] \"run-shell -b 'if [ -x ~/.local/bin/ds ]; then ~/.local/bin/ds agent-link tmux-attached x#{q:hook_client} x#{q:client_name} >/dev/null 2>&1; fi; true'\"
+set-hook -g client-detached[150] \"run-shell -b 'if [ -x ~/.local/bin/ds ]; then ~/.local/bin/ds agent-link tmux-detached x#{q:hook_client} >/dev/null 2>&1; fi; true'\""
+_assert_eq "tmux: only ds's agent-link hooks use index 150, as static lines" \
+  "$ds_hook_lines" "$(grep -F '[150]' <<<"$tmux_content")"
+_assert_not_contains "tmux: config load never runs ds" \
+  'tmux-hooks --apply' "$tmux_content"
+# The drift check uses whichever ds is on PATH; an older ds without --print
+# (or none) cannot say what it would install. Run it with a scratch HOME:
+# --print reads no state, and the test must not touch the caller's.
+ds_bin=$(command -v ds 2>/dev/null) || ds_bin=''
+if [[ -z $ds_bin ]]; then
+  printf '%s\n' 'SKIP: tmux: agent-link hook drift check (ds not on PATH)'
+else
+  ds_home=$(_tmpdir)
+  ds_cmd() {
+    env -u XDG_CONFIG_HOME -u XDG_STATE_HOME -u DS_STATE_DIR HOME="$ds_home" \
+      "$ds_bin" "$@"
+  }
+  if [[ $(ds_cmd agent-link --help 2>/dev/null) != *'tmux-hooks --print'* ]]; then
+    printf 'SKIP: tmux: agent-link hook drift check (%s lacks tmux-hooks --print)\n' "$ds_bin"
+  else
+    # shellcheck disable=SC2088 # ds embeds the literal ~/ for the hook's shell.
+    ds_printed=$(ds_cmd agent-link tmux-hooks --print --ds '~/.local/bin/ds')
+    _assert_exit 'tmux: ds prints its agent-link hooks' 0 "$?"
+    _assert_eq "tmux: base's agent-link hooks match ds's --print" \
+      "$ds_printed" "$ds_hook_lines"
+  fi
+fi
 
 # shellcheck disable=SC2016 # Match the literal command substitution in tmux.conf.
 _assert_contains "tmux: new panes prefer zsh when available" \
@@ -269,8 +293,18 @@ _assert_contains 'tmux: reload removes the retired save key' 'unbind S' "$tmux_c
 # shellcheck disable=SC2016 # Match the literal HOME reference in the binding.
 _assert_contains 'tmux: prefix R reloads the loader' \
   'bind -N "Reload the tmux configuration" R source-file "$HOME/.config/tmux/tmux.conf"' "$tmux_content"
-_assert_contains 'tmux: extrakto loads only when installed' \
-  'test ! -x ~/.local/share/laktak/extrakto/extrakto.tmux ||' "$tmux_content"
+# One background job loads extrakto (when installed) and then adds the help
+# note to whatever key it bound, so config load does not wait on it.
+# shellcheck disable=SC2016 # Match the literal shell text in tmux.conf.
+_assert_contains 'tmux: extrakto loads only when installed, in the background' \
+  "run-shell -b 'x=~/.local/share/laktak/extrakto/extrakto.tmux; [ -x \"\$x\" ] || exit 0; \"\$x\" || exit; key=\$(tmux show-option -gqv @extrakto_key); key=\${key:-Tab}; case \"\$key\" in [Nn][Oo][Nn][Ee]) ;; *) tmux bind-key -N \"Extract text from pane history\" \"\$key\" ;; esac'" \
+  "$tmux_content"
+_assert_eq 'tmux: extrakto is loaded by one run-shell only' 1 \
+  "$(grep -c 'extrakto\.tmux' <<<"$tmux_content")"
+# shellcheck disable=SC2016 # Match the literal shell text in tmux.conf.
+_assert_contains 'tmux: one tmux call sets the default shell and command' \
+  'tmux set-option -g default-shell "$shell" \; set-option -g default-command "exec $shell -l"' \
+  "$tmux_content"
 _assert_contains 'tmux: extrakto uses atomic stock OSC 52 copying' \
   'set -g @extrakto_clip_mode tmux_osc52' "$tmux_content"
 _assert_contains 'tmux: extrakto cycles only atomic copy and buffer modes' \
@@ -1764,6 +1798,102 @@ SH
   else
     _fail "tmux: test server starts"
   fi
+fi
+
+# A server started on the real config: config load itself sets the default
+# shell and command and ds's hooks, and extrakto's background job binds its
+# key with the help note. The fixture HOME holds a stub extrakto entrypoint
+# (bound the way the plugin binds its key) or none; the server runs on a
+# private socket in a directory the suite removes.
+tmux_load_case() {
+  local label=$1 stub=$2 load_home load_socket expected_shell hooks i keys notes
+  local default_socket default_keys
+  load_home=$(_tmpdir) || exit 1
+  mkdir -p "$load_home/.config" || exit 1
+  ln -s "$source_home/.config/tmux" "$load_home/.config/tmux" || exit 1
+  if [[ $stub == stub ]]; then
+    mkdir -p "$load_home/.local/share/laktak/extrakto" || exit 1
+    printf '%s\n' '#!/bin/sh' \
+      'exec tmux bind-key Tab display-message extrakto-stub' \
+      >"$load_home/.local/share/laktak/extrakto/extrakto.tmux"
+    chmod +x "$load_home/.local/share/laktak/extrakto/extrakto.tmux"
+  fi
+  load_socket=$(_tmux_socket) || exit 1
+  CLEANUP_DIRS+=("${load_socket%/*}")
+  _tmux_fixture_env "$source_home" || exit 1
+  TMUX_FIXTURE_ENV+=(HOME="$load_home")
+  load_cmd() {
+    "${TMUX_FIXTURE_ENV[@]}" tmux -S "$load_socket" "$@"
+  }
+  if ! load_cmd -f "$tmux_config" new-session -d -s dot-tmux-load 'sleep 60' \
+    >/dev/null 2>&1; then
+    _fail "tmux: $label: a server starts on the real config"
+    return
+  fi
+  # The config's own rule, under the server's environment.
+  # shellcheck disable=SC2016 # $SHELL expands in the fixture's sh.
+  expected_shell=$("${TMUX_FIXTURE_ENV[@]}" /bin/sh -c \
+    'command -v zsh 2>/dev/null || printf "%s" "$SHELL"')
+  _assert_eq "tmux: $label: config load sets the default shell" \
+    "$expected_shell" "$(load_cmd show-options -gv default-shell)"
+  _assert_eq "tmux: $label: config load sets the default login command" \
+    "exec $expected_shell -l" "$(load_cmd show-options -gv default-command)"
+  hooks=$(load_cmd show-hooks -g | grep -F '[150]')
+  _assert_eq "tmux: $label: config load sets ds's three hooks" 3 \
+    "$(grep -c . <<<"$hooks")"
+  _assert_contains "tmux: $label: the attach hook calls ds" \
+    'client-attached[150] run-shell -b' "$hooks"
+  _assert_contains "tmux: $label: the session-change hook calls ds" \
+    'client-session-changed[150] run-shell -b' "$hooks"
+  # shellcheck disable=SC2088 # Match the literal path tmux stores.
+  _assert_contains "tmux: $label: the detach hook calls ds" \
+    '~/.local/bin/ds agent-link tmux-detached x#{q:hook_client}' "$hooks"
+  if [[ $stub == stub ]]; then
+    for ((i = 0; i < 50; i++)); do
+      keys=$(load_cmd list-keys -T prefix Tab 2>/dev/null)
+      notes=$(load_cmd list-keys -N -T prefix Tab 2>/dev/null)
+      [[ $keys == *extrakto-stub* && $notes == *'Extract text from pane history'* ]] && break
+      sleep 0.1
+    done
+    _assert_contains "tmux: $label: extrakto binds its key in the background" \
+      'display-message extrakto-stub' "$keys"
+    _assert_contains "tmux: $label: the extrakto key gets its help note" \
+      'Extract text from pane history' "$notes"
+  else
+    # Some tmux builds bind prefix Tab themselves; that binding must stay
+    # tmux's own, with no extrakto note. Nothing signals that a job which
+    # binds nothing has finished: watch for a change for a bounded second.
+    default_socket=$(_tmux_socket) || exit 1
+    CLEANUP_DIRS+=("${default_socket%/*}")
+    default_keys=''
+    if "${TMUX_FIXTURE_ENV[@]}" tmux -S "$default_socket" -f /dev/null \
+      new-session -d 'sleep 60' >/dev/null 2>&1; then
+      default_keys=$("${TMUX_FIXTURE_ENV[@]}" tmux -S "$default_socket" \
+        list-keys -T prefix Tab 2>/dev/null)
+      "${TMUX_FIXTURE_ENV[@]}" tmux -S "$default_socket" kill-server \
+        >/dev/null 2>&1 || true
+    else
+      _fail "tmux: $label: a server without config starts"
+    fi
+    for ((i = 0; i < 10; i++)); do
+      keys=$(load_cmd list-keys -T prefix Tab 2>/dev/null)
+      notes=$(load_cmd list-keys -N -T prefix Tab 2>/dev/null)
+      [[ $keys != "$default_keys" || $notes == *'Extract text'* ]] && break
+      sleep 0.1
+    done
+    _assert_eq "tmux: $label: prefix Tab keeps tmux's own binding" \
+      "$default_keys" "$keys"
+    _assert_not_contains "tmux: $label: prefix Tab gets no extrakto note" \
+      'Extract text from pane history' "$notes"
+  fi
+  # A failing background job shows its output in a pane's view mode.
+  _assert_eq "tmux: $label: config load leaves no pane showing an error" 0 \
+    "$(load_cmd list-panes -a -F '#{pane_in_mode}' | sort -u)"
+  load_cmd kill-server >/dev/null 2>&1 || true
+}
+if $tmux_usable; then
+  tmux_load_case 'with extrakto' stub
+  tmux_load_case 'without extrakto' none
 fi
 
 if $tmux_usable && command -v python3 >/dev/null 2>&1; then

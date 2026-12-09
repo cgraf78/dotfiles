@@ -48,11 +48,13 @@ other end.
 - `prefix o` and `prefix O` copy the last one or N command output blocks
   through `tmux-tools`' `tmux-copy-last-output`, and `prefix A` pastes the
   last block into the window's agent through its `--print` mode.
-- SSH agent forwarding survives reconnects through `ds`' agent link: config
-  load runs `ds agent-link tmux-hooks --apply`, which installs ds-owned
-  attach and detach hooks at index 150, so every attach (with or without
-  `ds`) points `~/.ssh/auth_sock` at the newest client's agent and panes use
-  that link. Without `ds` installed, the line does nothing.
+- SSH agent forwarding survives reconnects through `ds`' agent link: base
+  embeds ds-owned attach and detach hooks at index 150, exactly as
+  `ds agent-link tmux-hooks --print --ds '~/.local/bin/ds'` prints them
+  (`tmux-test` checks for drift), so every attach (with or without `ds`)
+  points `~/.ssh/auth_sock` at the newest client's agent and panes use that
+  link. Static lines keep config load from starting `ds`; without `ds`
+  installed, the hooks do nothing.
 - Scripts and agents drive other panes with `tmux-tools`' `tmux-pane`: it
   types into, reads, and waits on one exact `%N` pane (`man tmux-pane`).
 - Automatic session persistence uses TPM, `tmux-resurrect`, and
@@ -68,8 +70,8 @@ other end.
   double-click word selection and triple-click line selection join Enter,
   Ctrl-c, and vi-style `v`/`y`.
 - `prefix Tab` opens extrakto, a shdeps-managed checkout sourced directly
-  rather than through TPM, to fuzzy-pick a path, URL, hash, or word from the
-  pane. Enter uses stock `tmux_osc52` mode to pass the selected text atomically
+  rather than through TPM (in one background job, so config load does not
+  wait on it), to fuzzy-pick a path, URL, hash, or word from the pane. Enter uses stock `tmux_osc52` mode to pass the selected text atomically
   to tmux; Ctrl-t cycles between that and buffer-only mode. These extracted
   copies bypass `clip` history. Stock extrakto still selects its client
   implicitly, so it does not have the explicit-client guarantee of last-output
