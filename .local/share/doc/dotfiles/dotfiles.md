@@ -287,11 +287,12 @@ state have a safe retirement path.
 checkout). Add `--apply` to act. It deletes local branches proven merged and
 removes worktrees whose Git activity is older than the limit (default 14 days,
 the doctor's stale window). Age uses the newest checkout-directory, Git HEAD,
-index, and reftable activity signal; the current `find -mtime +N` threshold
-requires N+1 full days, and a tool that refreshes a checkout's index makes it
-look active again. A clone root whose `.git` is a file counts too when it is
-its repository's main checkout (a clone made with `--separate-git-dir`), and so
-does one whose `.git` is a symlink to a Git directory kept elsewhere. A linked
+index, and reftable activity signal. Days are elapsed 24-hour periods, so
+`--older-than 1d` means more than 24 hours. A tool that refreshes a checkout's
+index makes it look active again. A clone root whose `.git` is a file counts
+too when it is its repository's main checkout (a clone made with
+`--separate-git-dir`), and so does one whose `.git` is a symlink to a Git
+directory kept elsewhere. A linked
 worktree parked under `~/git` (or a `~/.dotfiles-*` root that is a linked
 worktree) is not a clone root: its own `.worktrees` is swept only when its
 repository is `~/.dotfiles` or a `~/git/*` or `~/.dotfiles-*` clone, so parking
@@ -337,9 +338,10 @@ were replaced, such as one an amend superseded, as its README details), ones
 whose HEAD reflog still has entries in a repository that keeps reflogs in
 reftable (git-tools cannot read the history it protects there, so it keeps them
 as `uninspectable`; the doctor marks them), and ones holding untracked or
-ignored content other than cache-tagged (`CACHEDIR.TAG`) directories or a
-repository's configured `cleanupRepo.worktreePrunePath` entries, which are
-pruned first. A checkout moved without `git worktree repair` is labelled for
+ignored content unless the installed git-tools recognizes it as disposable.
+See `git cleanup-repo --help` under WORKTREE PRUNING for the exact cache
+rules and repository-local `cleanupRepo.worktreePrunePath` opt-ins.
+A checkout moved without `git worktree repair` is labelled for
 repair, never as an orphan, and a grouping folder that only holds other
 checkouts gets no record. A failed removal reports git-tools' diagnostic when
 one names that checkout. A kept branch is listed only when its checkout was

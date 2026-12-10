@@ -816,7 +816,7 @@ _dr_worktree_remote_head() {
 
 # Report why an old checkout counts as stale (its branch is merged into
 # the upstream default or its own-name upstream is gone) via REPLY, or "". The
-# caller gates on age with a single find pass so young checkouts cost
+# caller gates on age with a stat batch so young checkouts cost
 # no git spawns here. Non-git checkouts, detached HEAD, repos without
 # remotes, and missing tools all report "". A checkout Git cannot inspect
 # at all reports "?", so the caller can name it instead of calling it
@@ -1240,10 +1240,19 @@ _dr_worktree_du_cache_file() {
   printf '%s\n' "$base/dot/doctor-worktrees-du.tsv"
 }
 
-# Print one `mtime path` line per checkout root, or fail. A single
-# batched stat covers every root; GNU and BSD spellings are tried in
-# turn so Linux, macOS, and BSD userlands all work. Any failure (a root
-# vanishing mid-run, an unknown stat) fails the key and the caller
+# Read modification times in one batch. Probe the syntax separately:
+# a path that vanishes mid-pass must not look like an unsupported stat
+# and cause us to discard the remaining paths' valid results.
+_dr_worktree_mtime_lines() {
+  if stat -c '%Y' . >/dev/null 2>&1; then
+    stat -c '%Y %n' "$@" 2>/dev/null
+  else
+    stat -f '%m %N' "$@" 2>/dev/null
+  fi
+}
+
+# Print one `mtime path` line per checkout root, or fail. Any failure
+# (a root vanishing mid-run, an unknown stat) fails the key and the caller
 # recomputes, exactly as an uncached run would. Newline-containing
 # paths fail for the same reason: line framing cannot hold them.
 _dr_worktree_key_lines() {
@@ -1251,8 +1260,7 @@ _dr_worktree_key_lines() {
   for dir in "$@"; do
     case $dir in *$'\n'*) return 1 ;; esac
   done
-  out=$(stat -c '%Y %n' "$@" 2>/dev/null) ||
-    out=$(stat -f '%m %N' "$@" 2>/dev/null) || return 1
+  out=$(_dr_worktree_mtime_lines "$@") || return 1
   [[ -n $out ]] || return 1
   printf '%s\n' "$out"
 }
@@ -1401,19 +1409,20 @@ _dr_worktree_age_signals() {
 }
 
 # Fill _DR_WORKTREE_OLD with the checkouts (after DAYS) whose every
-# activity signal is older than DAYS days (find's `-mtime +DAYS`). One find
-# pass covers all signals; a signal that vanishes mid-pass (or any find
-# failure) simply goes unprinted, which leaves its checkout looking young:
-# both the doctor's stale warnings and dot-worktree-gc's removals err toward
-# keeping. Must run in the main shell.
+# activity signal predates one elapsed-time cutoff. A missing stat leaves
+# only its checkout looking young, so both doctor and GC err toward keeping.
+# Must run in the main shell.
 _dr_worktree_old_checkouts() {
-  local days=$1 dir signals signal
+  local days=$1 dir signals signal now cutoff line mtime
   local -a all_signals=() checkout_signals=()
   local -A old_set=()
   _DR_WORKTREE_OLD=()
   shift
 
   (($# > 0)) || return 0
+  now=$(date +%s 2>/dev/null) || return 0
+  [[ $now =~ ^[0-9]+$ ]] || return 0
+  cutoff=$((now - days * 86400))
   for dir in "$@"; do
     _dr_worktree_age_signals "$dir"
     signals=$REPLY
@@ -1422,9 +1431,13 @@ _dr_worktree_old_checkouts() {
       all_signals+=("$signal")
     done <<<"$signals"
   done
-  while IFS= read -r signal; do
-    [[ -n $signal ]] && old_set["$signal"]=1
-  done < <(find "${all_signals[@]}" -maxdepth 0 -mtime +"$days" 2>/dev/null || true)
+  while IFS= read -r line; do
+    mtime=${line%% *}
+    signal=${line#* }
+    if [[ -n $signal && $signal != "$line" && $mtime =~ ^-?[0-9]+$ ]] && ((mtime < cutoff)); then
+      old_set["$signal"]=1
+    fi
+  done < <(_dr_worktree_mtime_lines "${all_signals[@]}")
 
   local i old
   for ((i = 0; i < $#; i++)); do
@@ -2314,7 +2327,7 @@ _dr_check_worktrees() {
   fi
 
   # Only checkouts with no recent Git activity reach the staleness probe;
-  # young ones cost nothing beyond the single find pass.
+  # young ones cost nothing beyond the stat batch.
   _dr_worktree_old_checkouts "$_DR_WORKTREE_STALE_DAYS" ${live[@]+"${live[@]}"}
 
   local stale_count=0 dirty_count=0 manual_count=0 repair_count=0 reason changed i hint
