@@ -529,11 +529,14 @@ _make_old "$victim"
 # argument selects the age batch rather than the disk cache's root stats.
 dvanish_bin=$(_tmpdir)/dvanish-bin
 mkdir -p "$dvanish_bin"
+# macOS runners may spell the fixture root as /var or /private/var.
+# Always exercise an alias, even on hosts without that system symlink.
+ln -s "$dvanish_home/.worktrees" "$dvanish_bin/checkout-root"
 real_stat=$(command -v stat)
 cat >"$dvanish_bin/stat" <<STUB
 #!/usr/bin/env bash
 for arg in "\$@"; do
-  if [[ \$arg == "\$GC_STAT_VICTIM/.git/HEAD" ]]; then
+  if [[ \$arg -ef "\$GC_STAT_VICTIM/.git/HEAD" ]]; then
     rm -rf "\$GC_STAT_VICTIM"
     break
   fi
@@ -542,7 +545,7 @@ exec "$real_stat" "\$@"
 STUB
 chmod +x "$dvanish_bin/stat"
 
-result=$(GC_STAT_VICTIM="$victim" PATH="$dvanish_bin:$PATH" \
+result=$(GC_STAT_VICTIM="$dvanish_bin/checkout-root/old-victim" PATH="$dvanish_bin:$PATH" \
   HOME="$dvanish_home" DOTFILES="$dvanish_home/.dotfiles" \
   _doctor_records _dr_check_worktrees)
 status=$?
