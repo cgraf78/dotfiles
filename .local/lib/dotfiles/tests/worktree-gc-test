@@ -87,10 +87,10 @@ _gc_make_old() {
     touch -t 202001010000 "$path"
   done < <(_gc_age_paths "$1")
 }
-_gc_make_age_days() {
+_gc_make_age_hours() {
   local path
   while IFS= read -r path; do
-    python3 -c 'import os,sys,time; t=int(time.time())-int(sys.argv[2])*86400; os.utime(sys.argv[1],(t,t))' "$path" "$2"
+    python3 -c 'import os,sys,time; t=int(time.time())-int(sys.argv[2])*3600; os.utime(sys.argv[1],(t,t))' "$path" "$2"
   done < <(_gc_age_paths "$1")
 }
 
@@ -1071,6 +1071,23 @@ touch "$act_home/git/alpha/.git/worktrees/old-active/HEAD"
 result=$(HOME="$act_home" DOTFILES="$act_home/.dotfiles" GIT_TOOLS_ROOT="$STUB_ROOT" "$GC" 2>/dev/null)
 _assert_contains "discovery: a fresh HEAD keeps the checkout" \
   "$(printf 'kept\t%s\tyounger than 14 days' "$act_home/.worktrees/old-active")" "$result"
+
+# A day is elapsed time, not the completed-day buckets of find -mtime +1.
+for act_name in elapsed stale-root recent; do
+  _gc_merged_worktree "$act_home/git/alpha" "$act_home/.worktrees/$act_name" "feat-$act_name"
+done
+_gc_make_age_hours "$act_home/.worktrees/elapsed" 25
+_gc_make_age_hours "$act_home/.worktrees/stale-root" 25
+_gc_make_age_hours "$act_home/.worktrees/recent" 23
+touch -r "$act_home/.worktrees/recent" "$act_home/git/alpha/.git/worktrees/stale-root/index"
+result=$(HOME="$act_home" DOTFILES="$act_home/.dotfiles" GIT_TOOLS_ROOT="$STUB_ROOT" \
+  "$GC" --older-than 1d --no-fetch 2>/dev/null)
+_assert_contains "age: 25 hours of inactivity clears the one-day gate" \
+  "$(printf 'would-remove\t%s\tmerged' "$act_home/.worktrees/elapsed")" "$result"
+_assert_contains "age: 23 hours of inactivity keeps a checkout" \
+  "$(printf 'kept\t%s\tyounger than 1 day' "$act_home/.worktrees/recent")" "$result"
+_assert_contains "age: a recent index keeps a checkout with an older root" \
+  "$(printf 'kept\t%s\tyounger than 1 day' "$act_home/.worktrees/stale-root")" "$result"
 
 sym_parent=$(_gc_tmpdir)
 mkdir -p "$sym_parent/real"

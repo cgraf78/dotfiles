@@ -513,7 +513,7 @@ git -C "$wt" checkout feature-dv >/dev/null 2>&1
 git -C "$wt" fetch --prune origin >/dev/null 2>&1
 _make_old "$wt"
 
-# Old, merged, deleted mid-sweep by the find wrapper below.
+# Old, merged, deleted mid-sweep by the stat wrapper below.
 _clone_worktree "$dvanish_origin" "$dvanish_home/.worktrees/old-victim"
 victim=$dvanish_home/.worktrees/old-victim
 git -C "$victim" checkout -b feature-dvv >/dev/null 2>&1
@@ -525,20 +525,24 @@ git -C "$victim" push origin main >/dev/null 2>&1
 git -C "$victim" checkout feature-dvv >/dev/null 2>&1
 git -C "$victim" fetch --prune origin >/dev/null 2>&1
 _make_old "$victim"
-# A find wrapper that deletes one candidate mid-sweep, deterministically
-# reproducing the enumeration-to-find race; the surviving matches must
-# still warn instead of collapsing to no-stale-warnings.
+# Reproduce the race after enumeration and signal discovery. The HEAD
+# argument selects the age batch rather than the disk cache's root stats.
 dvanish_bin=$(_tmpdir)/dvanish-bin
 mkdir -p "$dvanish_bin"
-real_find=$(command -v find)
-cat >"$dvanish_bin/find" <<STUB
+real_stat=$(command -v stat)
+cat >"$dvanish_bin/stat" <<STUB
 #!/usr/bin/env bash
-rm -rf "\$GC_FIND_VICTIM"
-exec "$real_find" "\$@"
+for arg in "\$@"; do
+  if [[ \$arg == "\$GC_STAT_VICTIM/.git/HEAD" ]]; then
+    rm -rf "\$GC_STAT_VICTIM"
+    break
+  fi
+done
+exec "$real_stat" "\$@"
 STUB
-chmod +x "$dvanish_bin/find"
+chmod +x "$dvanish_bin/stat"
 
-result=$(GC_FIND_VICTIM="$victim" PATH="$dvanish_bin:$PATH" \
+result=$(GC_STAT_VICTIM="$victim" PATH="$dvanish_bin:$PATH" \
   HOME="$dvanish_home" DOTFILES="$dvanish_home/.dotfiles" \
   _doctor_records _dr_check_worktrees)
 status=$?

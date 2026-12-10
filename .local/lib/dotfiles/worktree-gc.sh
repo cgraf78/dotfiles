@@ -87,10 +87,10 @@
 # Known limitations (documented, not fixed):
 # - age is the newest of the checkout top directory and its Git HEAD,
 #   index, and reftable (the doctor's activity signals, shared through
-#   _dr_worktree_old_checkouts): `-mtime +N` matches N+1 days and older,
-#   editing files without staging, committing, or checking out does not
-#   count as activity, and any tool whose `git status` refreshes the index
-#   makes a checkout look active again (both err toward keeping)
+#   _dr_worktree_old_checkouts): editing files without staging, committing,
+#   or checking out does not count as activity, and any tool whose
+#   `git status` refreshes the index makes a checkout look active again
+#   (both err toward keeping)
 
 _WORKTREE_GC_DIR=${BASH_SOURCE[0]%/*}
 if [[ -z ${_DR_WORKTREE_WARN_BYTES_DEFAULT:-} ]]; then
@@ -188,7 +188,7 @@ _worktree_gc_usage() {
 usage: dot-worktree-gc [--older-than N[d]] [--dry-run|--apply] [--no-fetch] [--include-closed]
                        [--root DIR]...
   Delete proven-merged local branches in every repo the sweep covers, and
-  remove worktrees with no Git activity for over N days
+  remove worktrees with no Git activity for over N elapsed 24-hour days
   (default $_DR_WORKTREE_STALE_DAYS) whose work landed or was superseded.
   Repos covered: ~/.dotfiles, every ~/git/* and ~/.dotfiles-* clone, and the
   owner of every discovered checkout.
@@ -1417,7 +1417,7 @@ _worktree_gc_tally() {
 }
 
 # Sweep entry point. Parses argv, enumerates candidates once, gates on age
-# with a single find pass, classifies every candidate, then runs git-tools
+# with a single stat batch, classifies every candidate, then runs git-tools
 # once per repository the sweep covers. Returns 0 on a clean sweep, 1 on
 # usage or environment errors, 2 when any removal, branch deletion, or
 # repository cleanup failed.
