@@ -112,8 +112,8 @@ if [[ -n ${DOT_FOOTPRINT_NATIVE_ROOT:-} ]]; then
   native_status=measured
 fi
 
-public_total=$((\
-  git_checkout_config + user_managed + nvim + mise + \
+public_total=$((
+  git_checkout_config + user_managed + nvim + mise +
   native_packages))
 
 printf 'version=1\n'

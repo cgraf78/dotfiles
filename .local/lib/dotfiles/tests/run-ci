@@ -76,9 +76,9 @@ while IFS= read -r path || [[ -n $path ]]; do
   suite=${path##*/}
   [[ ($path == "$tests_rel/$suite" || $path == "$ci_only_rel/$suite") &&
     $suite == ?*-test && $path != *'..'* && $path != *' '* ]] || {
-    printf 'run-ci: invalid suite inventory row: %s\n' "$path" >&2
-    exit 1
-  }
+      printf 'run-ci: invalid suite inventory row: %s\n' "$path" >&2
+      exit 1
+    }
   [[ -z ${seen[$path]+x} ]] || {
     printf 'run-ci: duplicate suite inventory row: %s\n' "$path" >&2
     exit 1

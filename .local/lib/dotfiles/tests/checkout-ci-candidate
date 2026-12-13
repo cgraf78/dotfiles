@@ -45,10 +45,10 @@ esac
 git_common_dir=$(cd -P -- "$git_common_dir" && pwd -P) || exit 1
 [[ $git_top == "$root" && $git_dir == "$root/.git" &&
   $git_common_dir == "$root/.git" ]] || {
-  printf 'checkout-ci-candidate: repository metadata is not standalone: %s\n' \
-    "$root" >&2
-  exit 1
-}
+    printf 'checkout-ci-candidate: repository metadata is not standalone: %s\n' \
+      "$root" >&2
+    exit 1
+  }
 
 # The shared CI workflow trusts the workspace with `git config --global`
 # after redirecting HOME into this checkout. The base tree tracks no XDG Git
