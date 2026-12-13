@@ -210,15 +210,15 @@ make_capability_origin() {
 
 make_capability_origin "$nvim_source" "${DOT_STACK_NVIM_REVISION:-main}" \
   "$nvim_origin" nvim || {
-  _fail 'created resolved local nvim origin'
-  _test_summary
-}
+    _fail 'created resolved local nvim origin'
+    _test_summary
+  }
 nvim_sha=$REPLY
 make_capability_origin "$dev_source" "${DOT_STACK_DEV_REVISION:-main}" \
   "$dev_origin" dev || {
-  _fail 'created resolved local dev origin'
-  _test_summary
-}
+    _fail 'created resolved local dev origin'
+    _test_summary
+  }
 dev_sha=$REPLY
 nvim_suite_names=$("$git_bin" --git-dir="$nvim_origin" show \
   main:.github/dot-test-suites.txt | sed -e 's#^.*/##' -e 's/-test$//')

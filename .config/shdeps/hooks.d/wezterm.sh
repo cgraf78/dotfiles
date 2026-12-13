@@ -250,9 +250,9 @@ _wezterm_fetch() {
   curl --disable --connect-timeout 10 --speed-limit 1024 --speed-time 60 --retry 3 \
     -fsSL --proto '=https' --proto-redir '=https' --no-netrc \
     -H 'Authorization:' "$url" -o "$destination" || {
-    shdeps_warn "  warning: could not download pinned WezTerm archive: $url"
-    return 1
-  }
+      shdeps_warn "  warning: could not download pinned WezTerm archive: $url"
+      return 1
+    }
   # Refuse any payload that does not match the reviewed snapshot, even if
   # the release URL and executable version appear unchanged.
   if [[ $(_wezterm_sha256 "$destination") != "$checksum" ]]; then

@@ -1679,7 +1679,7 @@ SH
   # The narrow probe never sources interactive startup: a poison file
   # that would abort a full boot must not change the verdict.
   integ_poison=$(_tmpdir)
-  cp -r "$integ_home/." "$integ_poison/"
+  cp -R "$integ_home/." "$integ_poison/"
   printf '%s\n' 'exit 1' \
     >"$integ_poison/.config/shell/interactive.d/99-poison.sh"
   HOME=$integ_poison

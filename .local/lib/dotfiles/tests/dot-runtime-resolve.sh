@@ -109,10 +109,10 @@ _dot_release_commit_for_tag() {
     GIT_NO_REPLACE_OBJECTS=1 \
     git --no-replace-objects ls-remote "$repo" \
     "refs/tags/$tag" "refs/tags/$tag^{}" 2>/dev/null) || {
-    printf 'dot-runtime-resolve: could not read tag %s from %s\n' \
-      "$tag" "$repo" >&2
-    return 1
-  }
+      printf 'dot-runtime-resolve: could not read tag %s from %s\n' \
+        "$tag" "$repo" >&2
+      return 1
+    }
   sha=$(printf '%s\n' "$line" |
     awk '$2 ~ /\^\{\}$/ { peeled = $1 } $2 !~ /\^/ { plain = $1 }
       END { if (peeled != "") print peeled; else if (plain != "") print plain }')

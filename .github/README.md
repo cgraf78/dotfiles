@@ -27,19 +27,24 @@ source ~/.bashrc  # or: source ~/.zshrc
 
 - It installs `dot`, then my config into `$HOME`. Conflicting files are
   backed up under `~/.dot-backup/`.
+
 - It installs a cron job that runs `dot update` every 30 minutes, so the
   machine keeps pulling this repo's `main` and updating the installed tools.
+
 - It installs my tool set (listed in
   [`.config/shdeps/10-deps.conf`](../.config/shdeps/10-deps.conf)) through
   your system package manager (which may need sudo), GitHub releases and
   clones, and custom installers such as WezTerm, tmux, and a Nerd Font.
+
 - It writes my agent rules into a managed block in `~/.claude/CLAUDE.md`,
   `~/.codex/AGENTS.md`, and other coding agents' global rule files, via
   [agent-rules-sync](https://github.com/cgraf78/agent-rules-sync). Text
   outside the block is kept.
+
 - The default `editor` profile adds the
   [dotfiles-nvim](https://github.com/cgraf78/dotfiles-nvim) overlay. Private
   overlays are optional and are skipped when your key cannot read them.
+
 - It clones this repo over SSH. Without a GitHub SSH key, use HTTPS instead:
 
   ```bash

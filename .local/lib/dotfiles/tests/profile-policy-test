@@ -252,7 +252,7 @@ fi
 
 profile_fixture=$(_tmpdir)
 mkdir -p "$profile_fixture/.config/dot"
-cp -r "$source_home/.config/dot/config" \
+cp -R "$source_home/.config/dot/config" \
   "$source_home/.config/dot/profiles.d" \
   "$source_home/.config/dot/overlays.d" \
   "$profile_fixture/.config/dot/"
