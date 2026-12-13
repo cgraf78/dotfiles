@@ -270,7 +270,7 @@ _assert_eq 'base fixture origin accepts shallow candidate history' true \
   git@github.com:cgraf78/dotfiles-personal.git
 "$git_bin" config --file "$git_config" \
   "url.file://$fixture_root/missing-work.git.insteadOf" \
-  github-dotfiles-work:cgraf78/dotfiles-work.git
+  git@github-dotfiles-work:cgraf78/dotfiles-work.git
 
 run_in_home() {
   local home=$1

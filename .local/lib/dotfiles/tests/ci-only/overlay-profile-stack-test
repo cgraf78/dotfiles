@@ -529,7 +529,7 @@ _compose_profile editor editor
 _compose_profile dev dev
 git init --quiet "$candidate/.dotfiles-work"
 git -C "$candidate/.dotfiles-work" remote add origin \
-  github-dotfiles-work:cgraf78/dotfiles-work.git
+  git@github-dotfiles-work:cgraf78/dotfiles-work.git
 _compose_profile work-available dev
 # Every scenario must report the fixture identity: a silent engine failure
 # (or a broken identity fake) shows up here instead of passing quietly.
@@ -652,7 +652,7 @@ git init --quiet "$transport_home/.dotfiles-dev"
 git -C "$transport_home/.dotfiles-dev" remote add origin "$dev_checkout"
 git init --quiet "$transport_home/.dotfiles-work"
 git -C "$transport_home/.dotfiles-work" remote add origin \
-  github-dotfiles-work:cgraf78/dotfiles-work.git
+  git@github-dotfiles-work:cgraf78/dotfiles-work.git
 transport_selectors=$transport_home/.config/dot/profile-selectors.local.d
 rm -rf "$transport_selectors"
 mkdir -p "$transport_selectors"

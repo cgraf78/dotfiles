@@ -221,7 +221,7 @@ _assert_file_content_exact 'personal descriptor remains optional' \
   $'url=git@github.com:cgraf78/dotfiles-personal.git\noptional=true' \
   "$overlay_root/80-personal.conf"
 _assert_file_content_exact 'work descriptor remains optional' \
-  $'url=github-dotfiles-work:cgraf78/dotfiles-work.git\noptional=true' \
+  $'url=git@github-dotfiles-work:cgraf78/dotfiles-work.git\noptional=true' \
   "$overlay_root/90-work.conf"
 _assert_file 'renamed work descriptor keeps same-stem SSH companion' \
   "$overlay_root/90-work.ssh"
