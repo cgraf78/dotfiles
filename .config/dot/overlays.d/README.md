@@ -195,12 +195,16 @@ Host github-dotfiles-work
   IdentitiesOnly yes
 ```
 
-Point the conf URL at that host alias:
+Point the conf URL at that host alias, with the user in the URL:
 
 ```text
-url=github-dotfiles-work:user/dotfiles-work.git
+url=git@github-dotfiles-work:user/dotfiles-work.git
 optional=true
 ```
+
+Keep the `git@`: tools that resolve a remote to its GitHub repository (such
+as git-tools' `git pr-land`) read only the `user@host:owner/repo` form and
+treat a bare `host:path` as a non-GitHub remote.
 
 The dotfiles-owned `pre-sync.d/10-overlay-ssh.sh` extension merges only
 companions for selected, eligible descriptors into `~/.ssh/config` before
