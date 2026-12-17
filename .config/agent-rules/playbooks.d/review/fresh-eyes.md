@@ -1,7 +1,7 @@
 # Adversarial Review
 
 <!-- agent-rule-id: review-adversarial-fresh-eyes -->
-<!-- agent-rule-trigger: Completing non-trivial work -->
+<!-- agent-rule-trigger: Completing non-trivial work or starting changes to process lifecycles, networking, connection handling, concurrency, hooks, or guards -->
 
 Before calling work complete, run a mix of adversarial expert subagent
 reviewers by default; only a truly small change (below) may instead get a
@@ -10,6 +10,10 @@ distinct axes instead of asking several generalists the same broad question.
 
 - Use this for implementation, refactoring, debugging, design changes,
   configuration changes, and durable documentation/rule updates.
+- For changes to process lifecycles, networking or connection handling,
+  concurrency, or the behavior of hooks or guards, have reviewers challenge
+  a short written design before implementation. Cover the approach, failure
+  modes, and compatibility. Still review the finished change.
 - Scale the review to risk. A truly small change is a typo, comment, or
   formatting fix, or a one-line change whose effect is confined to its stated
   target; rewording a rule or playbook changes agent behavior and is not
