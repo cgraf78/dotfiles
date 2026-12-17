@@ -2,6 +2,7 @@
 
 <!-- agent-rule-id: git-commit-message-format -->
 
+- No exceptions for small or obvious commits.
 - Title: imperative sentence, backtick code names (e.g., "Fix `ds -l` showing
   empty window count")
 - Body has `Summary` and `Testing` sections (plain text headers, no `##` prefix)
