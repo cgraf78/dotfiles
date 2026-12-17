@@ -29,7 +29,9 @@ secondary symptoms.
 - Prefer authoritative structured state and source-owned interfaces over
   display text, cached summaries, or inferred implementation details.
 - Preserve uncertainty. State what the evidence proves, what it merely
-  implicates, and what could not be inspected.
+  implicates, and what could not be inspected. For multiple items, give
+  each a verdict in the first report, backed by quoted error lines or the
+  observed state. End that report with a list of what you didn't check and why.
 
 ## Preserve evidence before recovery
 
