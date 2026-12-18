@@ -232,11 +232,15 @@ class WorkerTest(unittest.TestCase):
             with self.subTest(signal=stop), tempfile.TemporaryDirectory() as directory:
                 root = pathlib.Path(directory)
                 child = root / "child.py"
+                # The test signals the coordinator as soon as both final paths exist.
+                # Publish each PID only after the complete write.
                 child.write_text(
                     "import os, pathlib, sys, time\n"
                     "root = pathlib.Path(sys.argv[1])\n"
                     "try:\n"
-                    " root.with_suffix('.pid').write_text(str(os.getpid()))\n"
+                    " pending = root.with_suffix('.pid.tmp')\n"
+                    " pending.write_text(str(os.getpid()))\n"
+                    " pending.replace(root.with_suffix('.pid'))\n"
                     " while True: time.sleep(60)\n"
                     "finally: root.with_suffix('.cleaned').touch()\n"
                 )
