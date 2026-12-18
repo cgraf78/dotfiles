@@ -80,6 +80,10 @@ than editing generated outputs.
   state their dependency, and land them in the safe order.
 - Run the focused agent-rule validation from the source checkout, then the full
   dotfiles test suite required by repository policy.
+- For an ad hoc render, use a temporary manifest, temporary targets, and an
+  absolute, private `XDG_STATE_HOME`, as `agent-rules-test` does. The publisher
+  uses its state directory to find and remove previously managed targets
+  omitted from the manifest. A temporary manifest alone can remove live rules.
 - Run `dot update` after source changes land. Verify the generated playbook
   index, runtime targets, overlay links, and provider validation from installed
   state.

@@ -2,12 +2,10 @@
 
 <!-- agent-rule-id: global-agent-rule-loading -->
 
-These rules are mandatory for every agent:
+This rule set is generated from source fragments and is the runtime's
+complete, mandatory global policy. Once injected, skip compatibility targets
+and source fragments.
 
-- **Rule loading:** This rule set is generated from source fragments and is the
-  complete global rule set for its runtime; when it is already injected, do
-  not also load compatibility targets or source fragments.
-- **Rule placement:** Concise rules for nearly every task go in
-  `~/.config/agent-rules/rules.d/`; task-specific detail goes in
-  `~/.config/agent-rules/playbooks.d/` with an on-demand index trigger. Never
-  edit a generated runtime target.
+Put concise, near-universal rules in `~/.config/agent-rules/rules.d/` and
+task-specific detail in `~/.config/agent-rules/playbooks.d/` with an index
+trigger. Never edit a generated runtime target.

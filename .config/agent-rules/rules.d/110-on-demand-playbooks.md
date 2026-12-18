@@ -2,12 +2,11 @@
 
 <!-- agent-rule-id: global-on-demand-playbooks -->
 
-Detailed guidance lives in agent-agnostic playbooks; the paths below resolve
-under `~/.config/agent-rules/playbooks.d/`. Before the first affected action,
-read each playbook whose trigger matches the task. Do not load unrelated
-playbooks. More specific repository-local instructions take precedence.
+Agent-agnostic playbook paths resolve under `~/.config/agent-rules/playbooks.d/`.
+Read each matching playbook before the first affected action and skip unrelated
+ones. More specific repository-local instructions take precedence.
 
 <!-- agent-rules-sync-playbook-index -->
 
-If a playbook is missing or unreadable, say so and continue with the core rules
-and repository guidance unless the user says to stop.
+Report missing or unreadable playbooks and follow core and repository rules
+unless the user says to stop.
