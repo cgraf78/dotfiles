@@ -71,10 +71,19 @@ run_et() {
 }
 
 expect_call() {
-  local label=$1
+  local label=$1 word
   shift
-  printf '%s\0' "$@" >"$work/expected"
-  if [[ $rc == 17 ]] && cmp -s "$work/expected" "$home/args"; then
+  # Read each NUL-delimited argument in Bash, including empty values.
+  if [[ -f $home/args ]]; then
+    while IFS= read -r -d '' word; do
+      if [[ $# == 0 || $word != "$1" ]]; then
+        _fail "$label (unexpected argument '$word')"
+        return
+      fi
+      shift
+    done <"$home/args"
+  fi
+  if [[ $rc == 17 && $# == 0 ]]; then
     _pass "$label"
   else
     _fail "$label (exit $rc, $(<"$home/errors"))"
