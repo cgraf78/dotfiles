@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# fwdports: et route launcher v1
+# The first two lines identify this launcher to fwdports. Its own drivers
+# must pin the real client and retain their private SSH bootstrap gates.
+set -u
+
+die() {
+  printf 'et: %s\n' "$*" >&2
+  exit 1
+}
+
+# shellcheck source=../lib/dotfiles/launcher-real.sh disable=SC1091
+. "${BASH_SOURCE[0]%/*}/../lib/dotfiles/launcher-real.sh" || die 'cannot load launcher helper'
+_dot_launcher_count_hop et || die 'recursive client lookup'
+_dot_launcher_find_real et "${BASH_SOURCE[0]}" '# fwdports: et route launcher v1' ||
+  die 'install Eternal Terminal to use this command'
+client=$REPLY
+[[ $client == /* ]] || client="$PWD/$client"
+
+# ET 7.1 changed the meanings of several short options and treats words
+# after the destination as a remote command. Only probe when it matters.
+modern=
+modern_et() {
+  if [[ -z $modern ]]; then
+    case "$("$client" --version </dev/null 2>&1)" in
+      *"version 7.0."* | *"version 6."*) modern=no ;;
+      *) modern=yes ;;
+    esac
+  fi
+  [[ $modern == yes ]]
+}
+
+# Keep the original argv intact. Only locate the destination and skip
+# option values that could otherwise be mistaken for host names.
+args=("$@")
+index=-1
+for ((i = 0; i < $#; i++)); do
+  arg=${args[i]}
+  if ((index >= 0)) && modern_et; then break; fi
+  case $arg in
+    -p* | --port | --port=* | -J* | -j* | --jumphost | --jumphost=* | --host | --host=* | \
+      -h | --help | -V | --version | -G | -O* | --list | --kill | --attach | --no-ssh-config | -F* | --ssh-config*)
+      exec "$client" "$@"
+      ;;
+    --)
+      if ((index < 0)); then index=$((i + 1)); fi
+      break
+      ;;
+    -t) if ! modern_et; then i=$((i + 1)); fi ;;
+    -e) if modern_et; then i=$((i + 1)); fi ;;
+    -v) if ! modern_et && [[ ${args[i + 1]:-} =~ ^[0-9]+$ ]]; then i=$((i + 1)); fi ;;
+    --ssh-option | -o | --ssh-option=* | -o?*)
+      case $arg in
+        --ssh-option | -o)
+          i=$((i + 1))
+          option=${args[i]:-}
+          ;;
+        --ssh-option=*) option=${arg#*=} ;;
+        -o*) option=${arg#-o} ;;
+      esac
+      # Do not choose a route from a configuration the caller replaced.
+      case $option in
+        [Pp][Oo][Rr][Tt]* | [Hh][Oo][Ss][Tt][Nn][Aa][Mm][Ee]* | [Pp][Rr][Oo][Xx][Yy]*) exec "$client" "$@" ;;
+      esac
+      ;;
+    -u | -c | -r | -k | -l | -L | -R | -D | -W | -i | --username | --command | \
+      --terminal-path | --tunnel | --reversetunnel | --jport | --jdata | --jserverfifo | --verbose | \
+      --keepalive | --logdir | --ssh-socket | --serverfifo | --disconnect-timeout | \
+      --name | --dynamic | --stdio-forward | -S | --ctl-socket)
+      i=$((i + 1))
+      ;;
+    --* | -?) ;;
+    # Never treat the value of a grouped short option as a destination.
+    -?*) exec "$client" "$@" ;;
+    *)
+      if ((index < 0)); then
+        [[ $arg != *:* ]] || exec "$client" "$@"
+        index=$i
+      fi
+      ;;
+  esac
+done
+((index >= 0 && index < $#)) || exec "$client" "$@"
+host=${args[index]}
+# An inline port is already an explicit ET route. Leave raw IP literals
+# and unusual destination syntax to the client.
+[[ $host =~ ^([[:alnum:]_.-]+@)?[[:alnum:]_][[:alnum:]_.-]*$ ]] || exec "$client" "$@"
+
+expand_ssh() {
+  local config key value
+  config=$(ssh -G -T -- "$1" </dev/null) || die "cannot resolve SSH settings for $1"
+  hostname='' port='' jump='' proxy=''
+  while read -r key value; do
+    case $key in
+      hostname) hostname=$value ;;
+      port) port=$value ;;
+      proxyjump) jump=$value ;;
+      proxycommand) proxy=$value ;;
+    esac
+  done <<<"$config"
+  [[ -n $hostname && $port =~ ^[0-9]+$ ]] || die "incomplete SSH settings for $1"
+}
+
+loopback() {
+  [[ $1 == localhost || $1 == ::1 || $1 =~ ^127\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
+}
+
+direct_route() {
+  [[ (-z $jump || $jump == none) && (-z $proxy || $proxy == none) ]]
+}
+
+expand_ssh "$host"
+if [[ -n $jump && $jump != none ]]; then
+  gateway=$jump
+  [[ $gateway =~ ^([[:alnum:]_.-]+@)?[[:alnum:]_][[:alnum:]_.-]*(:[0-9]+)?$ && $gateway != -* ]] ||
+    die "ET needs a single SSH jump for $host"
+  expand_ssh "${gateway%:*}"
+  direct_route || die "ET needs a single SSH jump for $host"
+  # ET rebuilds the SSH jump with the expanded hostname, losing a Port
+  # configured only on the alias. --jport is for the ET data socket.
+  if [[ $gateway != *:* && $port != 22 ]]; then gateway+=:$port; fi
+  exec "$client" --jumphost "$gateway" "$@"
+fi
+if [[ -n $proxy && $proxy != none ]]; then
+  die "SSH uses a ProxyCommand for $host. Use ssh $host or specify the ET route explicitly."
+fi
+loopback "$hostname" || exec "$client" "$@"
+
+route=$(fwdports --et-route "$port" </dev/null) ||
+  die "No ET route for $host on local port $port. Use ssh $host instead."
+IFS=$'\t' read -r endpoint data_port _ <<<"$route"
+[[ $route == "$endpoint"$'\t'"$data_port" && $endpoint =~ ^([[:alnum:]_.-]+@)?[[:alnum:]_][[:alnum:]_.-]*$ &&
+  $data_port =~ ^[1-9][0-9]{0,4}$ && $data_port -le 65535 ]] || die 'invalid ET route from fwdports'
+if [[ $host == *@* ]]; then endpoint=${host%@*}@${endpoint#*@}; fi
+
+# A missing local bridge would otherwise look like a remote ET failure.
+expand_ssh "$endpoint"
+direct_route || die "ET bridge $endpoint requires another proxy. Use ssh $host instead."
+if loopback "$hostname" && command -v ss >/dev/null 2>&1; then
+  if listeners=$(ss -H -ltn 2>/dev/null); then
+    for required in "$port" "$data_port"; do
+      [[ $listeners =~ [[:space:]](127\.0\.0\.1|\[::1\]):${required}[[:space:]] ]] ||
+        die "ET bridge for $host is not listening on port $required. Check the port forwards."
+    done
+  fi
+fi
+args[index]=$endpoint
+exec "$client" --port "$data_port" "${args[@]}"

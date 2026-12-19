@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# Run the PATH launcher with isolated SSH, ET and route-query commands.
+set -u
+source_home=${DOT_TEST_SOURCE_HOME:-$HOME}
+# shellcheck source=helpers.sh
+. "$source_home/.local/lib/dotfiles/tests/helpers.sh"
+
+work=$(_tmpdir)
+bin=$work/bin
+home=$work/home
+mkdir -p "$bin" "$home/.local/bin" "$home/.local/lib/dotfiles" "$home/.local/lib/dot"
+cp "$source_home/.local/bin/et" "$home/.local/bin/"
+cp "$source_home/.local/lib/dotfiles/launcher-real.sh" "$home/.local/lib/dotfiles/"
+dot_root=$(_test_dot_root) || exit 1
+cp "$dot_root/lib/dot/public/xdg.sh" "$home/.local/lib/dot/"
+cat >"$bin/ssh" <<'EOF'
+#!/bin/sh
+[ "$1" = -G ] || exit 2
+shift
+[ "$1" != -T ] || shift
+if [ "$1" = -- ]; then shift; fi
+echo "$1" >>"$HOME/ssh"
+case "$1" in
+  via) printf 'hostname service.example\nport 22\nproxyjump gateway\n' ;;
+  alt) printf 'hostname service.example\nport 22\nproxyjump custom\n' ;;
+  custom) printf 'hostname gateway.example\nport 10025\n' ;;
+  nested) printf 'hostname service.example\nport 22\nproxyjump via\n' ;;
+  complex) printf 'hostname other.example\nport 22\nproxycommand proxy helper\n' ;;
+  local|alice@local) printf 'hostname 127.0.0.1\nport 10022\n' ;;
+  relay|alice@relay) printf 'hostname 127.0.0.1\nport 10023\n' ;;
+  missing) printf 'hostname localhost\nport 10024\n' ;;
+  *) printf 'hostname direct.example\nport 22\n' ;;
+esac
+EOF
+cat >"$bin/fwdports" <<'EOF'
+#!/bin/sh
+[ "$1" = --et-route ] || exit 2
+[ "$2" = 10022 ] || exit 1
+printf 'relay\t4207\n'
+EOF
+cat >"$bin/et" <<'EOF'
+#!/bin/sh
+if [ "$1" = --version ]; then echo "et version ${VERSION:-7.0.0}"; exit 0; fi
+printf '%s\0' "$@" >"$HOME/args"
+exit 17
+EOF
+cat >"$bin/ss" <<'EOF'
+#!/bin/sh
+[ "${OFFLINE:-}" != yes ] || exit 0
+for port in 10022 10023 4207; do
+  echo "LISTEN 0 32 127.0.0.1:$port 0.0.0.0:*"
+done
+EOF
+chmod +x "$bin"/*
+# Never fall back to a real transport if this filesystem refuses execution.
+for tool in bash mkdir mktemp mv rm; do
+  ln -s "$(type -P "$tool")" "$bin/$tool" || exit 1
+done
+for tool in "$home/.local/bin/et" "$bin"/*; do
+  [[ -x $tool ]] || {
+    _fail "fixture cannot execute $tool"
+    _test_summary
+  }
+done
+
+run_et() {
+  rm -f "$home/args" "$home/ssh"
+  rc=0
+  _env_clean HOME="$home" PATH="$home/.local/bin:$bin" OFFLINE="${OFFLINE:-}" VERSION="${VERSION:-7.0.0}" \
+    et "$@" 2>"$home/errors" || rc=$?
+}
+
+expect_call() {
+  local label=$1
+  shift
+  printf '%s\0' "$@" >"$work/expected"
+  if [[ $rc == 17 ]] && cmp -s "$work/expected" "$home/args"; then
+    _pass "$label"
+  else
+    _fail "$label (exit $rc, $(<"$home/errors"))"
+  fi
+}
+
+run_et direct
+expect_call 'direct alias passes through' direct
+run_et via
+expect_call 'single SSH jump uses native ET routing' --jumphost gateway via
+run_et local
+expect_call 'local SSH port maps to configured ET endpoint' --port 4207 relay
+run_et missing
+_assert_contains 'no ET endpoint explains the SSH alternative' 'ssh missing' "$(<"$home/errors")"
+[[ $rc != 0 && ! -e $home/args ]] || _fail 'unmapped port launched ET'
+run_et -p 4000 local
+expect_call 'explicit short port wins' -p 4000 local
+run_et local --port=4001
+expect_call 'explicit long port after the host wins' local --port=4001
+run_et --jumphost other via
+expect_call 'explicit jump wins' --jumphost other via
+run_et alice@local:4002
+expect_call 'inline endpoint wins' alice@local:4002
+run_et -N -x -c 'echo hello world' -t 8080:80 local
+expect_call 'preserve flags and quoted command' --port 4207 -N -x -c 'echo hello world' -t 8080:80 relay
+run_et --tunnel 8010:80,8020:81 --reversetunnel 8030:82 local
+expect_call 'preserve both tunnel options' --port 4207 --tunnel 8010:80,8020:81 --reversetunnel 8030:82 relay
+run_et -c local direct
+expect_call 'command value is not the destination' -c local direct
+run_et -Tc local direct
+expect_call 'grouped command flags do not rewrite command text' -Tc local direct
+run_et --ssh-option Port=10024 local
+expect_call 'explicit SSH port overrides routing' --ssh-option Port=10024 local
+run_et nested
+_assert_contains 'reject nested jumps' 'single' "$(<"$home/errors")"
+run_et complex
+_assert_contains 'explain untranslatable proxy commands' 'ProxyCommand' "$(<"$home/errors")"
+VERSION=7.1.0 run_et -t local echo -p 'remote value'
+expect_call 'modern pty flag leaves the remote command untouched' --port 4207 -t relay echo -p 'remote value'
+VERSION=7.1.0 run_et --ctl direct local
+expect_call 'control mode takes no value' --ctl direct local
+VERSION=7.1.0 run_et -S local direct
+expect_call 'control socket is not a host' -S local direct
+VERSION=7.1.0 run_et -O check local
+expect_call 'mux operations bypass routing' -O check local
+VERSION=7.1.0 run_et -G missing
+expect_call 'configuration inspection does not require a live route' -G missing
+run_et --jport 4001 via
+expect_call 'explicit ET jump port survives' --jumphost gateway --jport 4001 via
+run_et --jport 4001 alt
+expect_call 'keep the SSH jump port separate from the ET jump port' --jumphost custom:10025 --jport 4001 alt
+run_et alice@local
+expect_call 'preserve an explicit user' --port 4207 alice@relay
+OFFLINE=yes run_et local
+_assert_contains 'missing listener is actionable' 'not listening' "$(<"$home/errors")"
+[[ $rc != 0 && ! -e $home/args ]] || _fail 'offline bridge launched ET'
+_test_summary

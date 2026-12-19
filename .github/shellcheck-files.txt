@@ -36,6 +36,7 @@ program	.config/wezterm/shell-integration.sh
 program	.local/bin/browser-open
 program	.local/bin/clip
 program	.local/bin/dot-worktree-gc
+program	.local/bin/et
 program	.local/bin/git
 program	.local/bin/shell-time
 program	.local/lib/dotfiles/doctor.d/10-shell.sh
@@ -110,6 +111,7 @@ program	.local/lib/dotfiles/tests/core/static.sh
 program	.local/lib/dotfiles/tests/dot-release-live-test
 program	.local/lib/dotfiles/tests/dot-runtime-resolve-test
 program	.local/lib/dotfiles/tests/dot-runtime-resolve.sh
+program	.local/lib/dotfiles/tests/et-launcher-test
 program	.local/lib/dotfiles/tests/fixtures.sh
 program	.local/lib/dotfiles/tests/footprint-test
 program	.local/lib/dotfiles/tests/github-token-test

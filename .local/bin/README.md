@@ -9,6 +9,14 @@ implementation belongs in its owning repository or under
   repository synchronization; global Git workflow configuration belongs to the
   `dev` profile.
 - `clip` provides the base clipboard-history front door.
+- `et` consults `ssh -G` before running the installed Eternal Terminal
+  client. Direct connections and explicit routes keep their original
+  arguments. A single SSH jump becomes `--jumphost`. The jump's SSH port
+  and ET's `--jport` are separate. For a loopback SSH endpoint,
+  `fwdports --et-route PORT` supplies the bootstrap host and ET server
+  port. An unmapped port, arbitrary proxy command or multiple jumps
+  require an explicit ET route or ordinary SSH. Use the native client's
+  absolute path to bypass the launcher.
 - `shell-time` profiles Bash or Zsh startup.
 - `browser-open` is `$BROWSER` on Linux hosts without a display, outside WSL
   and Termux (set in `env.d/70-platform.sh`, except in VS Code's integrated
