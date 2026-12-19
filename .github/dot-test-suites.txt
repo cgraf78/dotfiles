@@ -15,6 +15,7 @@
 .local/lib/dotfiles/tests/core-update-test
 .local/lib/dotfiles/tests/dot-release-live-test
 .local/lib/dotfiles/tests/dot-runtime-resolve-test
+.local/lib/dotfiles/tests/et-launcher-test
 .local/lib/dotfiles/tests/footprint-test
 .local/lib/dotfiles/tests/github-token-test
 .local/lib/dotfiles/tests/github-transport-test
