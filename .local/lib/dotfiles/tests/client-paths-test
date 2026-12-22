@@ -38,10 +38,11 @@ _client_path_contains 'Git launcher loads the dotfiles-owned launcher helper' \
 # content can satisfy across the cutover. Assert the base never tracks it
 # so the file can never be reintroduced silently; presence on disk alone
 # is the sanctioned provider install on live machines.
-if git -C "$source_home" ls-files --error-unmatch .local/bin/dot >/dev/null 2>&1; then
-  _fail 'dotfiles base owns no .local/bin/dot entry point'
+# A Git failure proves nothing, so it fails the check.
+if tracked_door=$(_test_base_git "$source_home" ls-files -- .local/bin/dot); then
+  _assert_eq 'dotfiles base owns no .local/bin/dot entry point' '' "$tracked_door"
 else
-  _pass 'dotfiles base owns no .local/bin/dot entry point'
+  _fail 'dotfiles base owns no .local/bin/dot entry point (git ls-files failed)'
 fi
 
 selected_paths=(
