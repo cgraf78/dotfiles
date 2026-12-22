@@ -31,6 +31,19 @@ fi
 
 LIVE_REPO=cgraf78/dot
 LIVE_BASE=https://github.com
+
+# An HTTP proxy may not allow GitHub. That is not a broken release, so say so
+# and skip. Only the proxy's own 403 to CONNECT counts: outages, DNS failures
+# and errors from GitHub itself still fail. CI never skips; some of its legs
+# drop GITHUB_ACTIONS, but all of them run under the resolved stack runtime.
+if [[ ${GITHUB_ACTIONS:-} != true && ${DOT_STACK_RUNTIME:-0} != 1 ]]; then
+  live_connect=$(curl -q --silent --output /dev/null --write-out '%{http_connect}' \
+    --connect-timeout 10 --max-time 20 "$LIVE_BASE" 2>/dev/null) || true
+  if [[ $live_connect == 403 ]]; then
+    _test_skip_suite 'live Dot release: the HTTP proxy refuses GitHub (CONNECT 403)'
+  fi
+fi
+
 LIVE_TAG="$(_dot_release_latest_tag "$LIVE_REPO")" || exit 1
 echo "live-dot-tag=$LIVE_TAG"
 LIVE_LABELS="linux-x86_64-musl linux-aarch64-musl android-aarch64 android-x86_64 macos-x86_64 macos-aarch64"
