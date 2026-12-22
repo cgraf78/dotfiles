@@ -96,6 +96,10 @@ done
 latest_for() (
   local http_status=$1 effective_url=$2
   shift 2
+  # These cases stub the anonymous redirect; a caller credential would
+  # select the authenticated REST lookup instead (covered by the provider
+  # harness test), so keep the environment hermetic.
+  unset GH_TOKEN GITHUB_TOKEN
   # shellcheck disable=SC2329 # The latest-release resolver calls this seam.
   curl() {
     case " $* " in
