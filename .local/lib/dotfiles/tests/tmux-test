@@ -669,14 +669,11 @@ tmux_mention_allowed=(
   '.config/atuin/config.toml:tmux >= 3.2) When enabled'
   '.local/share/doc/dotfiles/superpowers/plans/2026-10-30-working-tab-spinner.md:tmux 3.2a format parsing'
 )
-# Every tracked file, so no directory can drop out of the scan: a worktree
-# or clone has .git, an installed home the separate .dotfiles repository.
+# Every tracked file, so no directory can drop out of the scan. ls-files lists
+# only the cwd's subtree, and the suite may run from anywhere under an installed
+# home (an overlay worktree, say), so _test_base_git runs it from the root.
 tmux_tracked() {
-  if [[ -e $source_home/.git || -L $source_home/.git ]]; then
-    git -C "$source_home" ls-files -z
-  else
-    git --git-dir="$source_home/.dotfiles" --work-tree="$source_home" ls-files -z
-  fi
+  _test_base_git "$source_home" ls-files -z
 }
 if [[ ! -e $source_home/.git && ! -L $source_home/.git && ! -d $source_home/.dotfiles ]]; then
   # CI always has a checkout, so the scan can never be skipped there.
