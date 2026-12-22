@@ -571,6 +571,15 @@ EOF
     OVERLAYS=("local|$DISCOVERY_LOCAL_SOURCE|||||none")
     _dot_playbook_files
   )
+  # A linked worktree inside the overlay is where agents run `dot update` from.
+  mkdir -p "$DISCOVERY_FIXTURE/.dotfiles-private/.worktrees/topic"
+  discovery_overlay_cwd_listing=$(
+    cd "$DISCOVERY_FIXTURE/.dotfiles-private/.worktrees/topic" || exit
+    HOME="$DISCOVERY_FIXTURE"
+    DOT_OVERLAY_MANIFEST="$DISCOVERY_FIXTURE/.local/state/dot/overlay-links"
+    OVERLAYS=("local|$DISCOVERY_LOCAL_SOURCE|||||none")
+    _dot_playbook_files
+  )
   discovery_inventory_calls=$(awk '/ ls-files -z / { count++ } END { print count + 0 }' \
     "$discovery_git_log")
   discovery_per_path_calls=$(awk '/ ls-files --error-unmatch / { count++ } END { print count + 0 }' \
@@ -585,6 +594,8 @@ EOF
   _assert_contains "agent rules: discovery is independent of caller directory" \
     "$DISCOVERY_FIXTURE/.config/agent-rules/playbooks.d/nested/deeper/base.md" \
     "$discovery_nested_listing"
+  _assert_eq "agent rules: discovery inside an overlay finds the same playbooks" \
+    "$discovery_listing" "$discovery_overlay_cwd_listing"
   _assert_contains "agent rules: discovery includes exact managed overlay symlink" \
     "$DISCOVERY_FIXTURE/.config/agent-rules/playbooks.d/private/overlay.md" \
     "$discovery_listing"

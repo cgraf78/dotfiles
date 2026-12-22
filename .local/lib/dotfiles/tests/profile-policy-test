@@ -72,6 +72,41 @@ _assert_contains 'CI stack test explains the missing runtime' \
 _assert_file_content_exact 'failed CI stack test performs no Git transport' \
   '' "$transport_log"
 
+# The live release suite skips only when a proxy refuses GitHub, and never in
+# CI. The fake curl answers the CONNECT probe with a chosen status and fails
+# every request, so a run that does not skip stops at release resolution.
+live_curl_bin=$(_tmpdir) || exit 1
+# shellcheck disable=SC2016 # The generated curl expands its own variables.
+printf '%s\n' \
+  '#!/usr/bin/env bash' \
+  'case " $* " in *http_connect*) printf "%s" "$FAKE_CONNECT" ;; esac' \
+  'exit 56' >"$live_curl_bin/curl"
+chmod 0755 "$live_curl_bin/curl"
+
+# Args: CONNECT status, then env operands selecting local or CI.
+_live_release_run() {
+  local connect=$1
+  shift
+  live_status=0
+  live_output=$(
+    env -u DOT_STACK_RUNTIME -u GITHUB_ACTIONS -u DOT_TEST_REPORTER \
+      FAKE_CONNECT="$connect" PATH="$live_curl_bin:$PATH" "$@" \
+      "$tests_root/dot-release-live-test" 2>&1
+  ) || live_status=$?
+}
+_live_release_run 403
+_assert_exit 'live release suite skips when a proxy refuses GitHub' 0 "$live_status"
+_assert_contains 'live release suite names the refusing proxy' \
+  'SKIP: live Dot release: the HTTP proxy refuses GitHub' "$live_output"
+for live_connect in 000 200 502; do
+  _live_release_run "$live_connect"
+  _assert_exit "live release suite still fails on CONNECT $live_connect" 1 "$live_status"
+done
+for live_ci in GITHUB_ACTIONS=true DOT_STACK_RUNTIME=1; do
+  _live_release_run 403 "$live_ci"
+  _assert_exit "live release suite never skips under $live_ci" 1 "$live_status"
+done
+
 # The stack suite is CI-only: it lives below Dot's top-level `*-test`
 # discovery so local `dot test` never lists it, while the literal inventory
 # keeps `run-ci` selecting it. Guard both halves so a move cannot silently

@@ -86,8 +86,11 @@ _dot_playbook_overlay_tracked_load() {
   # once per owner instead of starting one Git process for every manifest row.
   # Keep the command status visible: an invalid repository must still fail the
   # entire discovery rather than looking like an overlay with no playbooks.
+  # Git prints paths relative to the cwd, so run from the overlay root: from
+  # another directory inside it, no path would start with home/.
   listing=$(
     git -c core.fsmonitor=false -c core.hooksPath=/dev/null \
+      -C "$repo" \
       --git-dir="$repo/.git" --work-tree="$repo" \
       ls-files -z -- \
       ':(top,glob)home/.config/agent-rules/playbooks.d/**/*.md' |
