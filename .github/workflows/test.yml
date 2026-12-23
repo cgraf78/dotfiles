@@ -171,17 +171,22 @@ jobs:
     # a fresh-host regression should fail the change that introduces it.
     name: Cold ${{ matrix.name }} default-profile bootstrap
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
+          # `limit` is the seconds a bootstrap may take before the job lists
+          # what it is waiting for and fails. Healthy Ubuntu runs take under
+          # 2 minutes and healthy macOS runs up to 10.
           - name: Ubuntu
             runner: ubuntu-24.04
+            limit: 600
           # Homebrew publishes Git as a symlink, the same shape that kept
           # `dot init` from running on Termux.
           - name: macOS
             runner: macos-latest
+            limit: 1200
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         # Name checkout's throwaway initial branch so Git skips its hint.
@@ -218,7 +223,9 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           # The commit under test; GITHUB_SHA is a merge commit on PRs.
           EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: .local/lib/dotfiles/tests/cold-bootstrap
+        run: >-
+          .local/lib/dotfiles/tests/with-process-dump ${{ matrix.limit }}
+          .local/lib/dotfiles/tests/cold-bootstrap
 
   cold-bootstrap-termux:
     # The same fresh-host bootstrap inside the real Termux app sandbox. Its
@@ -238,7 +245,8 @@ jobs:
         # authenticates API lookups only; clones stay anonymous.
         export GH_TOKEN=${GITHUB_TOKEN:?}
         test "$(git rev-parse HEAD)" = "$EXPECTED"
-        .local/lib/dotfiles/tests/cold-bootstrap
+        .local/lib/dotfiles/tests/with-process-dump 600 \
+          .local/lib/dotfiles/tests/cold-bootstrap
       host-command: |-
         set -euo pipefail
         export DOTFILES_CANDIDATE_SHA='${{ github.event.pull_request.head.sha || github.sha }}'

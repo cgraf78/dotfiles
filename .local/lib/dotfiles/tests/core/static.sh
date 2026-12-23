@@ -105,13 +105,20 @@ dot_core_test_static() {
   cold_termux_job=$(_workflow_job cold-bootstrap-termux)
   # Every platform runs the one script; per-platform copies drift.
   _assert_contains "CI workflow: cold bootstrap runs the shared script" \
-    'run: .local/lib/dotfiles/tests/cold-bootstrap' "$cold_job"
+    '          .local/lib/dotfiles/tests/cold-bootstrap' "$cold_job"
+  # A stalled download otherwise holds the job until its timeout, and a
+  # cancelled job's log does not say what it was waiting for.
+  # shellcheck disable=SC2016 # Match the literal GitHub Actions expression.
+  _assert_contains "CI workflow: cold bootstrap reports what a stall waits for" \
+    '          .local/lib/dotfiles/tests/with-process-dump ${{ matrix.limit }}' "$cold_job"
   _assert_contains "CI workflow: cold bootstrap covers Ubuntu" \
     '- name: Ubuntu' "$cold_job"
   _assert_contains "CI workflow: cold bootstrap covers macOS" \
     '- name: macOS' "$cold_job"
   _assert_contains "CI workflow: cold Termux bootstrap runs the shared script" \
-    '        .local/lib/dotfiles/tests/cold-bootstrap' "$cold_termux_job"
+    '          .local/lib/dotfiles/tests/cold-bootstrap' "$cold_termux_job"
+  _assert_contains "CI workflow: cold Termux bootstrap reports what a stall waits for" \
+    '        .local/lib/dotfiles/tests/with-process-dump 600' "$cold_termux_job"
   # A phone has only bash, git and curl before the one-liner.
   _assert_contains "CI workflow: cold Termux bootstrap starts from the base profile" \
     '      profiles: base' "$cold_termux_job"

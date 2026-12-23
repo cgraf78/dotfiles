@@ -36,6 +36,7 @@
 .local/lib/dotfiles/tests/tmux-test
 .local/lib/dotfiles/tests/tool-init-test
 .local/lib/dotfiles/tests/wezterm-test
+.local/lib/dotfiles/tests/with-process-dump-test
 .local/lib/dotfiles/tests/worktree-gc-actions-test
 .local/lib/dotfiles/tests/worktree-gc-orphans-test
 .local/lib/dotfiles/tests/worktree-gc-test

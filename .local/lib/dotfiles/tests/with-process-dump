@@ -1,0 +1,174 @@
+#!/usr/bin/env bash
+# with-process-dump SECONDS COMMAND [ARGS...]
+#
+# Run COMMAND, and if it is still running after SECONDS, describe its process
+# tree (state, what each thread waits for, open files), stop that tree, and
+# exit 124. Otherwise exit with COMMAND's status. A process that left the tree
+# earlier, because its parent ended, has only its row in the process table.
+#
+# A hung bootstrap shows nothing by itself: `dot init` prints its report when
+# it ends, so a cancelled job's log says only that it was cancelled. COMMAND
+# runs in the foreground of the same session, with its own input and output, so
+# a run that ends in time is unchanged. A signal sent to the wrapper alone does
+# not reach COMMAND. The dump needs only Bash 3.2, ps, and /proc or macOS' own
+# tools, because it also runs where nothing else is installed yet.
+set -uo pipefail
+
+if [[ ! ${1:-} =~ ^[1-9][0-9]{0,4}$ || $# -lt 2 ]]; then
+  echo 'usage: with-process-dump SECONDS COMMAND [ARGS...]' >&2
+  exit 2
+fi
+limit=$1
+shift
+# A probe can hang on the very thing that stalled COMMAND, so the report gets
+# only this long before the stop.
+report_limit=${WITH_PROCESS_DUMP_REPORT_SECONDS:-60}
+
+# Kernel stacks and another process's syscall need root on Linux, and so does
+# stopping a package manager that the command started through sudo.
+as_root=()
+if sudo -n true 2>/dev/null; then as_root=(sudo -n); fi
+
+# Print each descendant of the processes in $1 (separated by blanks), parents
+# first, without the watchdog's own processes ($2 and its children).
+descendants() {
+  ps -A -o pid= -o ppid= 2>/dev/null | awk -v roots="$1" -v skip="$2" '
+    { parent[$1] = $2; order[++n] = $1 }
+    END {
+      count = split(roots, root, " ")
+      for (i = 1; i <= count; i++) keep[root[i]] = 1
+      do {
+        added = 0
+        for (i = 1; i <= n; i++) {
+          pid = order[i]
+          if (!(pid in keep) && pid != skip && (parent[pid] in keep)) {
+            keep[pid] = 1; print pid; added = 1
+          }
+        }
+      } while (added)
+    }'
+}
+
+dump_linux() {
+  local pid=$1 task fd name
+  for task in "/proc/$pid/task"/*; do
+    [[ -d $task ]] || continue
+    name=$(cat "$task/comm" 2>/dev/null)
+    printf '  thread %s %s: %s, waits in %s, syscall %s\n' "${task##*/}" "$name" \
+      "$(sed -n 's/^State:[[:space:]]*//p' "$task/status" 2>/dev/null)" \
+      "$(cat "$task/wchan" 2>/dev/null)" \
+      "$(${as_root[@]+"${as_root[@]}"} cat "$task/syscall" 2>/dev/null)"
+    ${as_root[@]+"${as_root[@]}"} cat "$task/stack" 2>/dev/null | sed 's/^/    /'
+  done
+  for fd in "/proc/$pid/fd"/*; do
+    name=$(${as_root[@]+"${as_root[@]}"} readlink "$fd" 2>/dev/null) || continue
+    printf '  fd %s -> %s\n' "${fd##*/}" "$name"
+  done
+}
+
+dump() {
+  local pid
+  printf '\n=== still running after %s seconds ===\n' "$limit"
+  # Every user's processes: a package manager started through sudo is root's.
+  # Without -ww, macOS cuts each line to the width of an assumed terminal.
+  ps -A -ww -o pid= -o ppid= -o pgid= -o user= -o stat= -o etime= -o args= 2>/dev/null
+  if [[ -r /proc/locks ]]; then
+    printf '\n=== file locks (-> is a waiter) ===\n'
+    cat /proc/locks
+  fi
+  for pid in $(descendants "$1" "$2"); do
+    printf '\n=== process %s: %s ===\n' "$pid" \
+      "$(ps -ww -o args= -p "$pid" 2>/dev/null)"
+    if [[ -d /proc/$pid ]]; then
+      dump_linux "$pid"
+    else
+      ${as_root[@]+"${as_root[@]}"} sample "$pid" 1 -mayDie -file /dev/stdout 2>/dev/null |
+        sed -n '/^Call graph:/,/^Total number/p'
+      ${as_root[@]+"${as_root[@]}"} lsof -nP -p "$pid" 2>/dev/null
+    fi
+  done
+  printf '=== end of dump ===\n\n'
+}
+
+# Stop everything below process $1. A process whose parent stops first leaves
+# the tree, so every process seen once is followed until it is gone, together
+# with the children it is seen to start meanwhile. Each signal gets 2 to 3
+# seconds.
+stop() {
+  local signal pid seen='' alive deadline
+  for signal in TERM KILL; do
+    seen="$seen $(descendants "$1 $seen" "$2" | tr '\n' ' ')"
+    for pid in $seen; do
+      ${as_root[@]+"${as_root[@]}"} kill -s "$signal" "$pid" 2>/dev/null
+    done
+    deadline=$((SECONDS + 3))
+    while ((SECONDS < deadline)); do
+      seen="$seen $(descendants "$1 $seen" "$2" | tr '\n' ' ')"
+      # A stopped process stays visible until its parent collects it.
+      alive=$(ps -A -o pid= -o stat= 2>/dev/null | awk -v seen="$seen" '
+        BEGIN { count = split(seen, pid, " "); for (i = 1; i <= count; i++) want[pid[i]] = 1 }
+        ($1 in want) && $2 !~ /^Z/ { printf "%s ", $1 }')
+      [[ -n $alive ]] || return 0
+      sleep 0.1
+    done
+    seen=$alive
+  done
+}
+
+marker=$(mktemp "${TMPDIR:-/tmp}/with-process-dump.XXXXXX") || exit 1
+trap 'rm -f "$marker"' EXIT
+
+(
+  report=''
+  # Stop the report first, or it starts its next probe when one is killed.
+  end_report() {
+    [[ -n $report ]] && kill -STOP "$report" 2>/dev/null || return 0
+    stop "$report" "$self"
+    kill -KILL "$report" 2>/dev/null
+    report=''
+  }
+  trap 'end_report; exit 0' TERM
+  trap - EXIT
+  # Bash 3.2 has no BASHPID.
+  self=$(exec sh -c 'echo "$PPID"')
+  # Without the wrapper, its process ID may soon belong to someone else.
+  wrapper_lives() {
+    kill -0 "$$" 2>/dev/null && return
+    end_report
+    rm -f "$marker"
+    exit 0
+  }
+  while ((SECONDS < limit)); do
+    sleep 1
+    wrapper_lives
+  done
+  printf 'expired\n' >"$marker"
+  dump "$$" "$self" >&2 &
+  report=$!
+  deadline=$((SECONDS + report_limit))
+  while kill -0 "$report" 2>/dev/null; do
+    if ((SECONDS >= deadline)); then
+      printf '=== report unfinished after %s seconds ===\n' "$report_limit" >&2
+      break
+    fi
+    sleep 0.2
+    wrapper_lives
+  done
+  end_report
+  wrapper_lives
+  stop "$$" "$self"
+) </dev/null >/dev/null &
+watchdog=$!
+
+"$@"
+status=$?
+
+if [[ -s $marker ]]; then
+  # The dump comes before the stop, so wait for both.
+  wait "$watchdog"
+  exit 124
+fi
+kill "$watchdog" 2>/dev/null
+wait "$watchdog" 2>/dev/null
+[[ ! -s $marker ]] || exit 124
+exit "$status"
