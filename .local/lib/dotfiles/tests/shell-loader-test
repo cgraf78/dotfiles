@@ -691,6 +691,42 @@ if command -v zsh >/dev/null 2>&1; then
     "common after-unset zsh" "$(awk '{print $1}' "$ENV_LOG" | paste -sd' ' -)"
 fi
 
+echo ""
+echo "=== env.d: tracing a script does not trace env.d ==="
+
+# `bash -x script` must show the script, and no credential that env.d exports.
+TRACE_HOME=$TEST_TMPDIR/trace-home
+cp -R "$ENV_HOME" "$TRACE_HOME"
+cp "$REAL_HOME/.zshrc" "$REAL_HOME/.zprofile" "$REAL_HOME/.bashrc" "$TRACE_HOME/"
+cp "$REAL_HOME/.config/shell/env.d/60-github.sh" "$TRACE_HOME/.config/shell/env.d/"
+mkdir -p "$TRACE_HOME/.config/gh"
+printf 'example-credential\n' >"$TRACE_HOME/.config/gh/github-pat"
+cat >"$TEST_TMPDIR/trace-script" <<'EOF'
+echo "loaded=${#GH_TOKEN}"
+EOF
+trace_run() {
+  ENV_LOG=$TEST_TMPDIR/env-trace.log
+  _env_clean HOME="$TRACE_HOME" ZDOTDIR="$TRACE_HOME" PATH="$PATH" HISTFILE=/dev/null \
+    BASH_ENV="$TRACE_HOME/.config/shell/env-noninteractive.sh" \
+    DOT_ENV_TEST_LOG="$ENV_LOG" "$@" </dev/null 2>&1
+}
+for _trace_shell in bash zsh; do
+  command -v "$_trace_shell" >/dev/null 2>&1 || continue
+  for _trace_case in "$_trace_shell -x" "$_trace_shell -x -l" "$_trace_shell -x -i"; do
+    # shellcheck disable=SC2086 # The case is a command with its options.
+    _trace_out=$(trace_run $_trace_case "$TEST_TMPDIR/trace-script")
+    _assert_not_contains "trace ($_trace_case): no credential" "example-credential" "$_trace_out"
+    _assert_contains "trace ($_trace_case): env.d still loads" "loaded=18" "$_trace_out"
+    _assert_contains "trace ($_trace_case): the script is traced" "echo loaded=18" "${_trace_out//\'/}"
+  done
+  _trace_out=$(trace_run GH_TOKEN=inherited-credential "$_trace_shell" -x "$TEST_TMPDIR/trace-script")
+  _assert_not_contains "trace ($_trace_shell): no inherited credential" "inherited-credential" "$_trace_out"
+  _trace_out=$(trace_run SHELL_LOADER_TRACE=1 "$_trace_shell" -x "$TEST_TMPDIR/trace-script")
+  _assert_contains "trace ($_trace_shell): SHELL_LOADER_TRACE keeps the env.d trace" "_shell_env_set GH_TOKEN" "$_trace_out"
+  _trace_out=$(trace_run "$_trace_shell" "$TEST_TMPDIR/trace-script")
+  _assert_eq "trace ($_trace_shell): a shell without -x stays without it" "loaded=18" "$_trace_out"
+done
+
 if command -v zsh >/dev/null 2>&1; then
   echo ""
   echo "=== env.d: agent command shells get bash-like =word parsing ==="
