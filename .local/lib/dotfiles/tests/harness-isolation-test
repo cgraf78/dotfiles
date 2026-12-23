@@ -471,6 +471,19 @@ _assert_eq "system Git: tracked launcher uses the selected backend" \
   "fixture-git:version" "$(DOT_GIT_REAL=1 git version)"
 PATH=$saved_path
 unset DOT_TEST_SYSTEM_GIT
+if [[ $OSTYPE == darwin* ]]; then
+  system_git_rc=0
+  _test_prefer_system_git || system_git_rc=$?
+  _assert_exit "system Git: the macOS Git is selected" 0 "$system_git_rc"
+  _assert_eq "system Git: macOS suites skip the /usr/bin/git shim" \
+    "$(env -u GIT_EXEC_PATH /usr/bin/git --exec-path)/git" "$(type -P git)"
+  _assert_eq "system Git: it is the Git that the shim starts" \
+    "$(/usr/bin/git version)" "$(git version)"
+  # `git submodule` is a separate program, which Git has to find.
+  _assert_contains "system Git: it finds its subcommands" \
+    'usage: git submodule' "$(git submodule -h 2>&1)"
+  PATH=$saved_path
+fi
 
 echo '=== Inherited Git isolation ==='
 

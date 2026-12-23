@@ -58,29 +58,37 @@ case "$*" in
     printf 'refresh %s\n' "$2" >>"$TEST_HERDR_ACTIONS"
     ;;
   'config check')
-    if grep -Eq '^copy_last_.*command_output' "$HERDR_CONFIG_PATH" &&
+    # Read the file once. The hook checks a config a few hundred times in this
+    # suite, and a `grep` per rule was a third of the programs it started.
+    config=$'\n'$(<"$HERDR_CONFIG_PATH")$'\n'
+    has_line() { [[ $config == *$'\n'"$1"$'\n'* ]]; }
+    # A line that starts with the pattern.
+    matches() {
+      local pattern=$'\n'"($1)"
+      [[ $config =~ $pattern ]]
+    }
+    if matches $'copy_last_[^\n]*command_output' &&
       { [[ ${TEST_HERDR_COPY_ACTIONS:-0} != 1 ]] ||
-        grep -Fxq 'open_worktree = "prefix+shift+o"' "$HERDR_CONFIG_PATH"; }; then
+        has_line 'open_worktree = "prefix+shift+o"'; }; then
       exit 1
     fi
-    if grep -Eq '^\[invalid|^name = "retired-theme"$' "$HERDR_CONFIG_PATH"; then
+    if matches '\[invalid' || has_line 'name = "retired-theme"'; then
       printf 'parser diagnostic containing a private fixture value\n' >&2
       exit 1
     fi
     # The native validator rejects adding entries to the sealed probe table.
-    if grep -Fxq 'theme = {}' "$HERDR_CONFIG_PATH" && grep -Eq '^\[theme(\.|\])' "$HERDR_CONFIG_PATH"; then
+    if has_line 'theme = {}' && matches '\[theme(\.|\])'; then
       exit 1
     fi
-    if grep -Fq '"__dotfiles_invalid__"' "$HERDR_CONFIG_PATH" ||
-      { grep -Eq '^ui\.' "$HERDR_CONFIG_PATH" && grep -Fxq '[ui]' "$HERDR_CONFIG_PATH"; } ||
-      { grep -Eq '^(ui\.)?toast\.' "$HERDR_CONFIG_PATH" && grep -Fxq '[ui.toast]' "$HERDR_CONFIG_PATH"; }; then
+    if [[ $config == *'"__dotfiles_invalid__"'* ]] ||
+      { matches 'ui\.' && has_line '[ui]'; } ||
+      { matches '(ui\.)?toast\.' && has_line '[ui.toast]'; }; then
       exit 1
     fi
     for setting in status_indicators delivery enabled pane_borders sidebar_start_collapsed agent_panel_sort; do
       # Fixtures only name these fields in their documented UI tables.
-      if (( $(grep -Ec "(^|\.)$setting = " "$HERDR_CONFIG_PATH") > 1 )); then
-        exit 1
-      fi
+      twice=$'[\n.]'"$setting = .*"$'\n([^\n]*\\.)?'"$setting = "
+      [[ ! $config =~ $twice ]] || exit 1
     done
     [[ -s $HERDR_CONFIG_PATH ]]
     ;;
