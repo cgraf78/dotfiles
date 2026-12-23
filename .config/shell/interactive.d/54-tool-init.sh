@@ -10,8 +10,7 @@
 # next shell without waiting out the timer or a manual reloadsh). reloadsh also
 # clears the resolved shell cache directory to force immediate regeneration.
 
-# Clear the tool-init cache and re-source guards so integrations reinitialize
-# fresh on the next shell start. Called by reloadsh and dotu.
+# Set REPLY to the cache directory; fail when there is no usable root.
 _tool_cache_dir() {
   case "${XDG_CACHE_HOME:-}" in
     /*) REPLY="$XDG_CACHE_HOME/shell" ;;
@@ -26,6 +25,8 @@ _tool_cache_dir() {
   esac
 }
 
+# Clear the tool-init cache and re-source guards so integrations reinitialize
+# fresh on the next shell start. Called by reloadsh and dotu.
 _clear_tool_cache() {
   if _tool_cache_dir; then
     find "$REPLY" -maxdepth 1 -type f -delete 2>/dev/null
