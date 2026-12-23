@@ -725,6 +725,9 @@ for _trace_shell in bash zsh; do
   done
   _trace_out=$(trace_run EXAMPLE_CREDENTIAL=inherited-credential "$_trace_shell" -x "$TEST_TMPDIR/trace-script")
   _assert_not_contains "trace ($_trace_shell): no inherited credential" "inherited-credential" "$_trace_out"
+  # Someone who writes 0 wants it off, and a trace that is on shows credentials.
+  _trace_out=$(trace_run SHELL_LOADER_TRACE=0 "$_trace_shell" -x "$TEST_TMPDIR/trace-script")
+  _assert_not_contains "trace ($_trace_shell): SHELL_LOADER_TRACE=0 is off" "example-credential" "$_trace_out"
   _trace_out=$(trace_run SHELL_LOADER_TRACE=1 "$_trace_shell" -x "$TEST_TMPDIR/trace-script")
   _assert_contains "trace ($_trace_shell): SHELL_LOADER_TRACE keeps the env.d trace" "_shell_env_set EXAMPLE_CREDENTIAL" "$_trace_out"
   _trace_out=$(trace_run "$_trace_shell" "$TEST_TMPDIR/trace-script")
