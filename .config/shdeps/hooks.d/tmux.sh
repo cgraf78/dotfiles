@@ -100,6 +100,49 @@ _tmux_version_matches() {
   [[ $reported == "tmux $TMUX_BUILD_REPORTED_VERSION" ]]
 }
 
+# Endpoint security can refuse to start a binary until its owner approves it by
+# content hash. Whether the staged binary $1 was refused: killed, or not
+# permitted to launch (other launch errors also exit 126). Any other result is
+# for _tmux_version_matches to judge.
+_tmux_refused() {
+  local status=0 error
+  # The braces also catch what Bash itself prints about the launch, which the
+  # C locale keeps in English.
+  error=$({ LC_ALL=C && "$1" -V; } 2>&1 >/dev/null) || status=$?
+  [[ $status -eq 137 || ($status -eq 126 && $error == *'Operation not permitted'*) ]]
+}
+
+# The refused release, its executable's SHA-256, and when, one per line. Each
+# attempt downloads the archive again and may open an approval dialog, so an
+# unattended update waits as long as Shdeps does for its own releases.
+_TMUX_REFUSED_RETRY_SECS=$((6 * 60 * 60))
+_tmux_refusal_record() {
+  printf '%s/.tmux-builds.refused\n' "$(_tmux_legacy_root)"
+}
+
+# Sets REPLY to the SHA-256 when this update should leave the pinned release
+# alone. A user at a terminal may just have approved it, so that always tries.
+_tmux_recent_refusal() {
+  local release='' sha256='' at='' now age
+  # Older Shdeps versions do not tell; try as before.
+  [[ ${SHDEPS_HOOK_ATTENDED:-1} == 0 ]] || return 1
+  { read -r release && read -r sha256 && read -r at; } 2>/dev/null <"$(_tmux_refusal_record)" || return 1
+  [[ $release == "$TMUX_BUILD_RELEASE" && $sha256 =~ ^[0-9a-f]{64}$ && $at =~ ^[0-9]{1,12}$ ]] || return 1
+  now=$(date +%s) || return 1
+  age=$((now - 10#$at))
+  # A record from the future means that the clock moved.
+  ((age >= 0 && age < _TMUX_REFUSED_RETRY_SECS)) || return 1
+  REPLY=$sha256
+}
+
+# Shdeps shows a hook's warning only when it is at most 256 bytes of ASCII
+# letters, digits, spaces and -_.:,() and otherwise drops all of it.
+_tmux_warn_refused() {
+  local kept=''
+  [[ ! -x $(_tmux_root)/tmux ]] || kept='keeping the installed tmux: '
+  shdeps_warn "  warning: ${kept}this system refused to start tmux ${TMUX_BUILD_RELEASE#v}. Approve SHA-256 $1 in its security software, then update again from a terminal"
+}
+
 _tmux_root_current() {
   local root marker
   root=$(_tmux_root)
@@ -258,6 +301,10 @@ install() {
 
   local root install_base stage archive candidate backup='' checksum
   _tmux_asset || return 1
+  if _tmux_recent_refusal; then
+    _tmux_warn_refused "$REPLY"
+    return 1
+  fi
   root=$(_tmux_root)
   install_base=${root%/*}
   mkdir -p "$install_base" || return 1
@@ -290,9 +337,19 @@ install() {
     shdeps_warn '  warning: tmux archive layout is invalid'
     return 1
   fi
+  # Security software may take the file away together with the process.
+  checksum=$(_tmux_sha256 "$candidate/tmux") || checksum=''
+  if _tmux_refused "$candidate/tmux"; then
+    rm -rf -- "$stage"
+    printf '%s\n' "$TMUX_BUILD_RELEASE" "$checksum" "$(date +%s)" 2>/dev/null \
+      >"$(_tmux_refusal_record)" || true
+    _tmux_warn_refused "$checksum"
+    return 1
+  fi
+  rm -f -- "$(_tmux_refusal_record)"
   if ! _tmux_version_matches "$candidate/tmux"; then
     rm -rf -- "$stage"
-    shdeps_warn "  warning: tmux archive binary does not report tmux $TMUX_BUILD_REPORTED_VERSION"
+    shdeps_warn "  warning: tmux archive binary does not report the pinned version ${TMUX_BUILD_REPORTED_VERSION%%+*}"
     return 1
   fi
   rm -f -- "$archive"
@@ -346,6 +403,7 @@ uninstall() {
   if _tmux_public_owned || _tmux_public_legacy_owned; then
     rm -f -- "$public"
   fi
+  rm -f -- "$(_tmux_refusal_record)"
   _tmux_root_owned && rm -rf -- "$root"
   _tmux_remove_legacy_root
 }
