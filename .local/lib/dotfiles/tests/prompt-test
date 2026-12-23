@@ -1185,6 +1185,82 @@ if command -v zsh >/dev/null 2>&1; then
 fi
 
 echo ""
+echo "=== prompt: colors have no width ==="
+
+# Each line editor skips only text marked its own way. zsh took the marks of
+# Bash's readline for text, thought the prompt line had wrapped, and erased a
+# line of command output when it redrew the prompt.
+WIDTH_REPO="$TEST_TMPDIR/width/dddddddddddddddddddddddddddddddddddddd"
+mkdir -p "$WIDTH_REPO"
+"$REAL_GIT" -C "$WIDTH_REPO" init -q
+"$REAL_GIT" -C "$WIDTH_REPO" symbolic-ref HEAD refs/heads/50%n-branch
+: >"$WIDTH_REPO/untracked"
+# shellcheck disable=SC2016 # The child shells expand these.
+WIDTH_PROBE='cd "$2" && . "$1" >/dev/null 2>&1; '
+if command -v zsh >/dev/null 2>&1; then
+  # What is left without %{...%} is what ZLE counts.
+  # shellcheck disable=SC2016 # The child shell expands these.
+  width_visible='setopt extended_glob; text=${text//\%\{[^%]#\%\}/}; print -r -- "${(%)text}"'
+  # shellcheck disable=SC2016 # The child shell expands these.
+  _assert_eq "prompt width (zsh): git text is all that counts" " (50%n-branch * ↑1 ↓2)" \
+    "$(env -u BASH_ENV MOCK_BRANCH=50%n-branch zsh -f -c "$WIDTH_PROBE"'text=$(__git_prompt); '"$width_visible" _ "$TEST_TMPDIR/prompt.zsh" "$WIDTH_REPO")"
+  # shellcheck disable=SC2016 # The child shell expands these.
+  _assert_eq "prompt width (zsh): the duration is all that counts" " 7s" \
+    "$(env -u BASH_ENV zsh -f -c "$WIDTH_PROBE"'__cmd_start=$((EPOCHSECONDS - 7)); __prompt_precmd; text=$__cmd_time; '"$width_visible" _ "$TEST_TMPDIR/prompt.zsh" "$WIDTH_REPO" |
+      sed 's/ 8s/ 7s/')"
+fi
+# shellcheck disable=SC2016 # The child shell expands these.
+_assert_eq "prompt width (bash): colors keep readline's marks" " (50%n-branch * ↑1 ↓2)" \
+  "$(env -u BASH_ENV MOCK_BRANCH=50%n-branch bash --norc --noprofile -c "$WIDTH_PROBE"'__git_prompt' _ "$TEST_TMPDIR/prompt.bash" "$WIDTH_REPO" |
+    sed "s/$(printf '\001')[^$(printf '\002')]*$(printf '\002')//g")"
+
+# The visible effect, on a private tmux server: the last line of output stays.
+if command -v zsh >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
+  WIDTH_HOME="$TEST_TMPDIR/width-home"
+  mkdir -p "$WIDTH_HOME"
+  # Short path: a socket name has a length limit.
+  width_dir=$(mktemp -d /tmp/dot-prompt.XXXXXX)
+  # The branch is on screen before the redraw, from the last prompt's result,
+  # so the shell notes each redraw in a file.
+  # shellcheck disable=SC2016 # The shell in the pane expands these.
+  printf '%s\n' 'HISTFILE=/dev/null' 'unset TMPDIR XDG_RUNTIME_DIR' \
+    ". '$TEST_TMPDIR/prompt.zsh'" 'set_prompt h' \
+    'functions[width_callback]=$functions[__git_prompt_async_callback]' \
+    '__git_prompt_async_callback() { width_callback "$@"; print redraw >>~/redraws; }' \
+    >"$WIDTH_HOME/.zshrc"
+  width_tmux() { env -u TMUX -u TMUX_PANE -u BASH_ENV tmux -S "$width_dir/s" -f /dev/null "$@"; }
+  width_redrawn() { [ "$(cat "$WIDTH_HOME/redraws" 2>/dev/null | wc -l)" -ge "$1" ]; }
+  width_shows() { width_tmux capture-pane -p -t "$width_pane" | grep -qF -- "$1"; }
+  # width_wait COMMAND...: until it succeeds, at most 10 seconds.
+  width_wait() {
+    local i
+    for ((i = 0; i < 100; i++)); do
+      "$@" && return 0
+      sleep 0.1
+    done
+    return 1
+  }
+  # The repository's name is its whole path in the prompt, so size the pane to
+  # leave less room than the uncounted colors would take.
+  width_text=$(printf '%s@h:%s (50%%n-branch %%)' "$(id -un)" "$WIDTH_REPO")
+  width_pane=$(width_tmux new-session -d -P -F '#{pane_id}' -x $((${#width_text} + 6)) -y 20 -c "$WIDTH_REPO" \
+    "exec env PROMPT_USE_REAL_GIT=1 HOME='$WIDTH_HOME' ZDOTDIR='$WIDTH_HOME' TERM=tmux-256color zsh -i")
+  if [ -n "$width_pane" ] && width_wait width_redrawn 1; then
+    width_tmux send-keys -t "$width_pane" "printf 'one\\ntwo\\nthree\\n'" Enter
+    width_wait width_redrawn 2 || _fail "prompt width: the second prompt was not redrawn"
+    # zsh reads these keys only when it is done redrawing.
+    width_tmux send-keys -t "$width_pane" '=,'
+    width_wait width_shows '=,' || _fail "prompt width: the second prompt took no keys"
+    _assert_contains "prompt width: the redraw keeps the last line of output" $'one\ntwo\nthree\n' \
+      "$(width_tmux capture-pane -p -t "$width_pane")"
+  else
+    _fail "prompt width: the first prompt was not redrawn: $(width_tmux capture-pane -p -t "$width_pane" 2>&1)"
+  fi
+  width_tmux kill-server 2>/dev/null
+  rm -rf "$width_dir"
+fi
+
+echo ""
 echo "=== prompt: multiplexer pane titles ==="
 
 # Under tmux the title labels the pane, so each command line is published as
@@ -1485,7 +1561,7 @@ _assert_file_content "notify (bash): the prompt hook rings once, not for Ctrl-C"
   'rang' "$notify_log"
 if command -v zsh >/dev/null 2>&1; then
   # shellcheck disable=SC2016 # $-expansions belong to the zsh -c body.
-  hook_script_zsh='. "$1"; . "$2" >/dev/null 2>&1; zmodload zsh/datetime
+  hook_script_zsh='. "$1"; . "$2" >/dev/null 2>&1
     __prompt_preexec "make test"; __cmd_start=$((EPOCHSECONDS - 40)); (exit 2); __prompt_precmd
     __prompt_precmd
     __prompt_preexec "make test"; __cmd_start=$((EPOCHSECONDS - 40)); (exit 130); __prompt_precmd'
@@ -1508,7 +1584,7 @@ echo "=== prompt: terminal restore after a dropped session ==="
 # at every prompt, including an empty Enter, which keeps the last status.
 if command -v zsh >/dev/null 2>&1; then
   # shellcheck disable=SC2016 # $-expansions belong to the zsh -c body.
-  restore_calls=$(zsh -f -c '. "$1"; . "$2" >/dev/null 2>&1; zmodload zsh/datetime
+  restore_calls=$(zsh -f -c '. "$1"; . "$2" >/dev/null 2>&1
     __term_restore() { print -r -- "restore:$1"; }
     __cmd_notify() { :; }
     __prompt_preexec "ssh metro"; (exit 255); __prompt_precmd

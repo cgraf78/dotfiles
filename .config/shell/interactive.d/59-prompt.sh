@@ -5,8 +5,9 @@
 # __cmd_notify, __term_restore, and the _PC_* color constants defined here.
 
 # Color constants for __git_prompt output.
-# \001/\002 (ASCII SOH/STX) mark non-printing sequences so readline/ZLE
-# correctly calculates visible line length.
+# \001/\002 (ASCII SOH/STX) mark non-printing sequences so readline correctly
+# calculates visible line length. ZLE does not know them: __git_prompt turns
+# them into %{ and %} for zsh.
 _PC_RESET=$'\001\033[0m\002'
 _PC_CYAN=$'\001\033[36m\002'
 _PC_BOLD_RED=$'\001\033[1;31m\002'
@@ -403,7 +404,14 @@ __git_prompt() {
   ((${behind:-0} > 0)) && out+=" ${_PC_RED}↓${behind}${_PC_RESET}"
   out+=")"
   # Escape literal % for zsh PROMPT_SUBST — bare % starts prompt sequences.
-  [[ -n "${ZSH_VERSION:-}" ]] && out="${out//'%'/%%}"
+  # Then mark the colors its way. ZLE counts unmarked ones as text: it thought
+  # the line had wrapped, and the async redraw erased a line of output above.
+  if [[ -n "${ZSH_VERSION:-}" ]]; then
+    local soh=$'\001' stx=$'\002' open='%{' close='%}'
+    out="${out//'%'/%%}"
+    out="${out//$soh/$open}"
+    out="${out//$stx/$close}"
+  fi
   printf '%s' "$out"
 }
 
