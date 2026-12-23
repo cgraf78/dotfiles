@@ -32,8 +32,9 @@ opencode command opencode
 opencode path $HOME/.opencode/bin/opencode
 opencode path $HOME/.local/share/fnm/node-versions/*/installation/bin/opencode
 
-# Pi's installer links `pi` into the first of ~/.pi/agent/bin, ~/.local/bin, and
-# ~/bin that is on PATH. cron's PATH can lack all three.
+# Pi's installer always puts its launcher into ~/.pi/agent/bin, which cron's PATH
+# lacks, and can link it into another directory on PATH. The ~/.local/bin row
+# also covers its older npm installation.
 pi target $HOME/.pi/agent/AGENTS.md
 pi command pi
 pi path $HOME/.pi/agent/bin/pi
