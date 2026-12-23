@@ -649,6 +649,44 @@ _update "the program behind a wrapper counts" yes \
   "$agent_bin:$fixture_home/real:$short_path"
 rm -f "$fixture_home/real/fake-agent" "$agent_bin/fake-agent"
 
+# Other hooks ask whether an agent is gone, also one without a target here.
+_gone() {
+  _agent_gone_answer() { _dot_agent_load && _dot_agent_gone "$gone_agent"; }
+  export -f _agent_gone_answer
+  _run_presence "$1" "${2:-no}" _agent_gone_answer
+  _assert_exit "agent presence: $3" "$4" "$?"
+}
+gone_agent=lone
+_write_agents 'fake command fake-agent' 'lone command lone-agent'
+_install_agent "$agent_bin/lone-agent"
+rm -f "$manifest"
+_run_presence "$shell_path"
+_gone "$shell_path" no "a present agent is not gone" 1
+rm -f "$agent_bin/lone-agent"
+_gone "$shell_path" no "an agent missing since the update is not gone" 1
+_run_presence "$shell_path"
+_gone "$shell_path" no "one miss without a target is not enough" 1
+_run_presence "$shell_path" no _dot_agent_rules_check_installed
+_assert_exit "agent presence: doctor accepts the first marker" 0 "$?"
+_run_presence "$shell_path" yes
+_gone "$shell_path" no "an unsure update between two misses is no miss" 1
+_run_presence "$shell_path"
+_gone "$shell_path" no "the second miss makes it gone" 0
+_gone "$shell_path" yes "an unsure answer now is not gone" 1
+_run_presence "$shell_path" no _dot_agent_rules_check_installed
+_assert_exit "agent presence: doctor accepts the second marker" 0 "$?"
+_run_presence "$shell_path" yes
+_gone "$shell_path" no "an unsure update keeps it gone" 0
+_run_presence "$shell_path"
+_gone "$shell_path" no "a gone agent stays gone" 0
+_install_agent "$agent_bin/lone-agent"
+_gone "$shell_path" no "an agent installed again is not gone" 1
+_run_presence "$shell_path"
+_assert_not_contains "agent presence: an agent that is back has no marker" \
+  $'\tlone' "$(<"$manifest")"
+rm -f "$agent_bin/lone-agent" "$manifest"
+_gone "$shell_path" no "without a manifest nothing is gone" 1
+
 # Unsure leaves things as they are, however often it is the answer.
 _unsure_case() {
   local description="$1" container="$2" run
