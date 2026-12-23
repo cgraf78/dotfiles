@@ -117,7 +117,8 @@ exists. `fetch`, `push`, `status`, and `diff` require it.
 
 Use plain `git` for raw Git operations on the base repo. The tracked
 `~/.local/bin/git` launcher routes `$HOME` and non-repo descendants to the base
-client Git directory, while normal Git and Sapling checkouts still use real Git:
+client Git directory, while Git and Sapling checkouts and bare repositories
+still use real Git:
 
 ```bash
 git add <file>

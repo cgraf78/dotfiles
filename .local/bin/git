@@ -242,6 +242,23 @@ _dot_git_closest_marker_root() {
   return 1
 }
 
+# Whether the cwd is in a Git directory other than the base client's: a bare
+# repository, or some checkout's .git. It has no work tree, so the work-tree
+# probe finds nothing there. These are the entries Git itself looks for; no
+# process is spawned, and real Git then decides what to do with it.
+_dot_git_in_other_git_dir() {
+  local dir="$1" stop="$2"
+  while [ "$dir" != "$stop" ] && [ -n "$dir" ]; do
+    if [ -d "$dir/objects" ] && [ -d "$dir/refs" ] &&
+      { [ -e "$dir/HEAD" ] || [ -L "$dir/HEAD" ]; }; then
+      [ "$dir" -ef "$HOME/.dotfiles" ] && return 1
+      return 0
+    fi
+    dir="${dir%/*}"
+  done
+  return 1
+}
+
 _dot_git_dir_under_root() {
   local dir="$1" root="$2"
   [ -n "$root" ] || return 1
@@ -393,6 +410,9 @@ fi
 # to real Git instead of silently rewriting it onto the base dotfiles client.
 if _dot_git_nested_root=$(_dot_git_git_worktree_root "$_dot_git_effective_cwd"); then
   _dot_git_cache_nested_root git "$_dot_git_nested_root"
+  exec "$_dot_git_real" "$@"
+fi
+if _dot_git_in_other_git_dir "$_dot_git_effective_cwd" "$_dot_git_home_phys"; then
   exec "$_dot_git_real" "$@"
 fi
 # Starting Sapling is comparatively expensive. A real marker is necessary for
