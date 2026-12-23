@@ -661,6 +661,9 @@ export SLEY_BARE_REPO_WORK_TREE=/outside
 export CODEX_HOME=/outside/.codex
 export CLAUDE_CONFIG_DIR=/outside/.claude
 export CLAUDE_CODE_CURRENT_TRANSCRIPT_PATH=/outside/.claude/transcript.jsonl
+export PI_CODING_AGENT_DIR=/outside/.pi/agent
+export PI_CODING_AGENT_SESSION_DIR=/outside/.pi/sessions
+export PI_SESSION_FILE=/outside/.pi/session.jsonl
 export GH_CONFIG_DIR=/outside/gh
 export RIPGREP_CONFIG_PATH=/outside/ripgrep
 export LG_CONFIG_FILE=/outside/lazygit.yml
@@ -697,6 +700,9 @@ _assert_eq "mock HOME: clears external Codex home" "" "${CODEX_HOME:-}"
 _assert_eq "mock HOME: clears external Claude config" "" "${CLAUDE_CONFIG_DIR:-}"
 _assert_eq "mock HOME: clears live Claude transcript" "" \
   "${CLAUDE_CODE_CURRENT_TRANSCRIPT_PATH:-}"
+_assert_eq "mock HOME: clears external Pi agent directory" "" "${PI_CODING_AGENT_DIR:-}"
+_assert_eq "mock HOME: clears external Pi session directory" "" "${PI_CODING_AGENT_SESSION_DIR:-}"
+_assert_eq "mock HOME: clears live Pi session file" "" "${PI_SESSION_FILE:-}"
 _assert_eq "mock HOME: clears external gh config" "" "${GH_CONFIG_DIR:-}"
 _assert_eq "mock HOME: clears external ripgrep config" "" "${RIPGREP_CONFIG_PATH:-}"
 _assert_eq "mock HOME: clears external lazygit config" "" "${LG_CONFIG_FILE:-}"
