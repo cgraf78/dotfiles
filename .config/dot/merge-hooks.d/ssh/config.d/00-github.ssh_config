@@ -9,7 +9,10 @@
 Match host github.com,github-dotfiles-* user git exec "~/.local/lib/dotfiles/ssh-github-443 check"
   ProxyCommand ~/.local/lib/dotfiles/ssh-github-443 connect
 
-# Without a limit, a dropped connection takes minutes to fail.
+# Without a limit, a dropped connection takes minutes to fail. The keepalive
+# ends one that dies later: through a ProxyCommand nothing else would notice.
 Match host github.com,github-dotfiles-* user git
   ConnectTimeout 15
   ConnectionAttempts 2
+  ServerAliveInterval 15
+  ServerAliveCountMax 4

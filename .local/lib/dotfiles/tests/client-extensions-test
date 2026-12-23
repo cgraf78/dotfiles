@@ -494,6 +494,27 @@ _assert_contains 'client pre-sync SSH policy publishes managed alias' \
 _assert_contains 'client pre-sync SSH policy preserves inherited proxy command' \
   'ProxyCommand ssh proxy.example -W %h:%p' "$ssh_config"
 
+# A managed `Match` block can follow the hand-written `Host github.com`. Its
+# conditional proxy must not be copied into the alias, where it has no condition.
+cp "$fixture_home/.ssh/config" "$fixture_home/ssh-config.saved"
+cat >"$fixture_home/.ssh/config" <<'SSH'
+Host github.com
+  User git
+
+Match host github.com user git exec "false"
+  ProxyCommand conditional-proxy
+SSH
+if _client_worker_run pre-sync "$pre_sync" prepare "$private_record"; then
+  _pass 'client pre-sync SSH policy runs beside a conditional proxy'
+else
+  _fail 'client pre-sync SSH policy runs beside a conditional proxy'
+fi
+_assert_eq 'client pre-sync SSH policy does not inherit a conditional proxy' \
+  1 "$(grep -c 'ProxyCommand conditional-proxy' "$fixture_home/.ssh/config")"
+_assert_contains 'client pre-sync SSH policy still publishes the alias there' \
+  '# dot-managed:overlay-ssh:private' "$(<"$fixture_home/.ssh/config")"
+mv "$fixture_home/ssh-config.saved" "$fixture_home/.ssh/config"
+
 rm -f "$fixture_home/.config/dot/overlays.d/10-private.ssh"
 if _client_worker_run pre-sync "$pre_sync" reconcile; then
   _pass 'client pre-sync SSH policy retires stale aliases'
