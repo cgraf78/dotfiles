@@ -1,8 +1,9 @@
 # macOS Terminal profile
 
 The `terminal` merge hook runs during `dot update` on macOS after Shdeps installs
-the Nerd Font. It creates the managed **Dotfiles** profile and explicitly sets
-both `Default Window Settings` and `Startup Window Settings` to that profile.
+the Nerd Font. It creates the managed **Dotfiles** profile and, when it adds it,
+sets both `Default Window Settings` and `Startup Window Settings` to it. After
+that your choice stays.
 Existing profiles and unrelated application preferences remain unchanged.
 On a fresh account, Apple's bundled profiles are retained alongside Dotfiles.
 

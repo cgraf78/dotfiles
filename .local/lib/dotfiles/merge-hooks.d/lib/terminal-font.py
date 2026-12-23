@@ -75,7 +75,11 @@ def initial_profiles(resources: Path) -> dict:
 
 
 def merge(preferences: dict, appearance: dict, policy: dict) -> dict:
-    """Preserve user profiles and select the fully managed profile for new sessions."""
+    """Preserve user profiles and select the managed one when it is first added.
+
+    A default the user picks later stays. It can name a built-in profile that the
+    preferences do not list, so an unknown name is a choice too.
+    """
     result = copy.deepcopy(preferences)
     profiles = result.setdefault(SETTINGS, {})
     if not isinstance(profiles, dict):
@@ -117,9 +121,11 @@ def merge(preferences: dict, appearance: dict, policy: dict) -> dict:
             raise ValueError(f"{group} must contain eight colors")
         for index, color_name in enumerate(ANSI_NAMES):
             profile[f"{prefix}{color_name}Color"] = color_archive(palette[index])
+    added = name not in profiles
     profiles[name] = profile
-    result[DEFAULT] = name
-    result[STARTUP] = name
+    for key in (DEFAULT, STARTUP):
+        if added or not result.get(key):
+            result[key] = name
     return result
 
 
@@ -168,7 +174,8 @@ def apply(defaults: str, appearance_path: Path, policy_path: Path) -> None:
     actual = read_preferences(defaults)
     if any(actual.get(key) != candidate[key] for key in (SETTINGS, DEFAULT, STARTUP)):
         raise ValueError(
-            "Terminal preferences did not retain the managed profile; retry dot update"
+            "Terminal preferences did not retain the managed profile or its selection; "
+            "retry dot update, and select the profile by hand if it is not the default"
         )
 
 

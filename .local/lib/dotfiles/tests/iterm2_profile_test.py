@@ -245,6 +245,31 @@ merge
         self.assertEqual(self.run_hook().returncode, 0)
         self.assertEqual(self.destination.stat().st_mtime_ns, before)
 
+    def test_later_choice_of_default_stays(self):
+        self.assertEqual(self.run_hook().returncode, 0)
+        prefs = json.loads(self.preferences.read_text())
+        prefs["Default Bookmark Guid"] = "my-own"
+        self.preferences.write_text(json.dumps(prefs))
+        published = self.destination.read_text()
+        self.destination.write_text("{}")
+        result = self.run_hook()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            json.loads(self.preferences.read_text())["Default Bookmark Guid"], "my-own"
+        )
+        self.assertEqual(self.destination.read_text(), published)
+
+    def test_missing_default_is_filled_in(self):
+        self.assertEqual(self.run_hook().returncode, 0)
+        prefs = json.loads(self.preferences.read_text())
+        del prefs["Default Bookmark Guid"]
+        self.preferences.write_text(json.dumps(prefs))
+        self.assertEqual(self.run_hook().returncode, 0)
+        self.assertEqual(
+            json.loads(self.preferences.read_text())["Default Bookmark Guid"],
+            "windows-dotfiles-synced-profile-001",
+        )
+
     def test_repeated_merge_without_cmp_does_not_rewrite(self):
         self.assertEqual(self.run_hook(ITERM2_WITHOUT_CMP="1").returncode, 0)
         before = self.destination.stat().st_mtime_ns

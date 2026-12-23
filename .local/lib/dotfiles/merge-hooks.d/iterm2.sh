@@ -39,9 +39,11 @@ _iterm2_profiles() {
   command -v python3 >/dev/null 2>&1 || return 1
   mkdir -p "$dst_dir" || return 1
 
-  local status=0
+  local status=0 added
   for src in "${fragments[@]}"; do
     dst="$dst_dir/$(_iterm2_profile_output_name "$src")"
+    added=1
+    [[ ! -e "$dst" ]] || added=0
     dot_sibling_tmp_for "$dst_dir/.${dst##*/}" || return 1
     tmp="$REPLY"
     if ! guid=$(python3 "${BASH_SOURCE[0]%/*}/lib/iterm2-profile.py" \
@@ -59,7 +61,10 @@ _iterm2_profiles() {
       status=1
       continue
     fi
-    [[ -z "$guid" ]] || _iterm2_default_guid="$guid"
+    if [[ -n "$guid" ]]; then
+      _iterm2_default_guid="$guid"
+      _iterm2_default_added="$added"
+    fi
   done
   return "$status"
 }
@@ -124,7 +129,9 @@ _iterm2_defaults() {
   return "$status"
 }
 
-# Select only a successfully published profile, then verify persisted selection.
+# Select a successfully published profile when it is new here, then verify the
+# persisted selection. Later the choice is the user's: only a missing default is
+# filled in again.
 _iterm2_select_default() {
   [[ -n "$_iterm2_default_guid" ]] || return 0
   local defaults_command current
@@ -132,6 +139,7 @@ _iterm2_select_default() {
     "iTerm2 default profile" defaults "${DOT_TEST_DEFAULTS:-}" || return 0
   defaults_command="$REPLY"
   current=$("$defaults_command" read com.googlecode.iterm2 "Default Bookmark Guid" 2>/dev/null) || current=''
+  [[ -z "$current" ]] || ((_iterm2_default_added)) || return 0
   if [[ "$current" != "$_iterm2_default_guid" ]]; then
     "$defaults_command" write com.googlecode.iterm2 "Default Bookmark Guid" \
       -string "$_iterm2_default_guid" || return 1
@@ -154,12 +162,17 @@ merge() {
   # of silently leaving the declared profiles uninstalled.
   local profiles_status=0 defaults_status=0
   _iterm2_default_guid=""
+  _iterm2_default_added=0
   _iterm2_profiles || profiles_status=$?
   _iterm2_defaults || defaults_status=$?
   if ((profiles_status != 0)); then
     dot_hook_warn "    warning: iTerm2 dynamic profiles failed"
     return 1
   fi
-  _iterm2_select_default || return 1
+  if ! _iterm2_select_default; then
+    # The profile exists from now on, so the next update does not try again.
+    dot_hook_warn "    warning: could not make the new iTerm2 profile the default: select it by hand"
+    return 1
+  fi
   return "$defaults_status"
 }
