@@ -66,8 +66,9 @@ _cron_path() {
 #
 # Cron otherwise runs every job with a bare /bin/sh environment (dash on Debian,
 # bash in sh mode elsewhere) that never loads env.d, so jobs miss dotfiles
-# values such as GH_TOKEN; Shdeps then makes anonymous GitHub API calls that
-# share one 60-per-hour quota across every host behind the same public IP.
+# values such as SHDEPS_GITHUB_TOKEN_FILE; Shdeps then makes anonymous GitHub
+# API calls that share one 60-per-hour quota across every host behind the same
+# public IP.
 # Crontab variable lines are literal (no expansion), so both values are
 # resolved to absolute paths here. The job shell only has to source BASH_ENV,
 # so prefer the system bash (Termux keeps it under $PREFIX): a Homebrew, mise,

@@ -54,19 +54,14 @@ for token_shell in bash zsh sh; do
   _assert_eq "$token_shell missing PAT leaves token unset" '|' "$(_probe_env "$token_shell" normal)"
   _assert_contains "$token_shell missing PAT names no token file" unset \
     "$(_probe_env "$token_shell" normal PRINT_FILE_SETTING=1)"
-  : >"$PAT"
-  _assert_eq "$token_shell empty PAT leaves token unset" '|' "$(_probe_env "$token_shell" normal)"
-  printf '\nsecond-line-token\n' >"$PAT"
-  _assert_eq "$token_shell blank first line does not use later lines" '|' "$(_probe_env "$token_shell" normal)"
   printf 'fixture-token\nignored-second-line\n' >"$PAT"
-  _assert_eq "$token_shell reads first line" 'set|fixture-token' "$(_probe_env "$token_shell" normal)"
+  _assert_eq "$token_shell never exports the token" '|' "$(_probe_env "$token_shell" normal)"
   _assert_eq "$token_shell preserves nonempty explicit token" 'set|caller-token' \
     "$(_probe_env "$token_shell" normal GH_TOKEN=caller-token)"
   if [[ $token_shell != sh ]]; then
     _assert_eq "$token_shell fill-only respects explicitly empty token" 'set|' \
       "$(_probe_env "$token_shell" fill GH_TOKEN=)"
-    _assert_eq "$token_shell fill-only fills missing token" 'set|fixture-token' \
-      "$(_probe_env "$token_shell" fill)"
+    _assert_eq "$token_shell fill-only does not either" '|' "$(_probe_env "$token_shell" fill)"
   fi
   _assert_contains "$token_shell names the token file for shdeps" "$PAT" \
     "$(_probe_env "$token_shell" normal PRINT_FILE_SETTING=1)"
@@ -88,7 +83,7 @@ for token_shell in bash zsh sh; do
       REAL_CHMOD="$REAL_CHMOD" CHMOD_LOG="$FIXTURE/chmod.log" \
       "$token_shell" "${shell_args[@]}" -c "$ENV_PROBE" _ \
       "$SOURCE_HOME" "$ENV_FRAGMENT" "$token_shell" normal 2>/dev/null </dev/null)
-    _assert_eq "$token_shell interactive load reads token" 'set|fixture-token' "$interactive_output"
+    _assert_eq "$token_shell interactive load does not either" '|' "$interactive_output"
     _assert_file_content "$token_shell interactive load repairs token mode once" "600 $PAT" "$FIXTURE/chmod.log"
   fi
 done
@@ -501,6 +496,15 @@ if python3 -c 'import os, pty; os.waitstatus_to_exitcode' 2>/dev/null; then
   _assert_file_content 'a pasted carriage return is dropped' new-token "$SET_PAT"
   _assert_eq 'a separate gh login is replaced on request' \
     $'github.com:\n    oauth_token: new-token\n    user: me' "$(<"$SET_HOME/.config/gh/hosts.yml")"
+
+  _set_reset
+  _set_token new-token
+  _assert_not_contains 'no login hint when gh has one' 'gh auth login' "$SET_OUT"
+  rm -f "$SET_HOME/.config/gh/hosts.yml"
+  _set_token new-token
+  _assert_exit 'without a gh login: succeeds' 0 "$SET_STATUS"
+  _assert_file_missing 'without a gh login: creates none' "$SET_HOME/.config/gh/hosts.yml"
+  _assert_contains 'without a gh login: says how to create one' 'gh auth login --insecure-storage --with-token' "$SET_OUT"
 
   # Two accounts: only the one the token belongs to may change.
   _set_reset

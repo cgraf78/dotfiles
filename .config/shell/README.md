@@ -27,22 +27,26 @@ pane, so that pane stays silent even if the outer terminal is unfocused.
 
 ## GitHub Authentication
 
-Base's `env.d/60-github.sh` reads the first line of the optional local
-`~/.config/gh/github-pat` file and exports it as `GH_TOKEN`. Existing nonempty
-values take precedence; non-interactive children also preserve an explicitly
-empty inherited value through the environment ownership helper. Missing or
-empty files leave the environment unchanged. The file is local credential
-state and must never be committed.
+The first line of the optional local `~/.config/gh/github-pat` file is this
+account's GitHub token. The file is local credential state and must never be
+committed. No shell exports the token, because every process would inherit it and
+show it in dumps of its environment. Programs read it when they run instead:
 
-Cron jobs get the same value: the managed crontab block sets `SHELL` to bash
-and `BASH_ENV` to `env-noninteractive.sh` (see Environment Ownership), so every
-job loads `env.d` like other non-interactive shells. Each account reads its own
-file, so root's crontab needs `/root/.config/gh/github-pat`. Without a token,
-scheduled `dot update` runs make anonymous GitHub API calls, which share one
-60-per-hour quota per public IP.
+- `gh` uses its own login, `hosts.yml` or a keyring. `set-github-token` and the
+  `gh-token` merge hook copy the file into an existing `hosts.yml` login; they
+  do not create one. On an account where `gh auth status` fails, run
+  `gh auth login --insecure-storage --with-token <~/.config/gh/github-pat` once.
+  Without that option `gh` may use a keyring, which later replacements miss.
+- shdeps reads the file that `SHDEPS_GITHUB_TOKEN_FILE` names;
+  `env.d/60-github.sh` sets that path. Without a token, scheduled `dot update`
+  runs make anonymous GitHub API calls, which share one 60-per-hour quota per
+  public IP. Each account reads its own file, so root's crontab needs
+  `/root/.config/gh/github-pat`.
+- Git over HTTPS uses the credential helper described below.
 
-The same fragment sets `SHDEPS_GITHUB_TOKEN_FILE` to the file's path, so shdeps
-can read the token when it needs one instead of relying on the exported value.
+A `GH_TOKEN` that you set yourself wins for `gh` and shdeps, not for the Git
+credential helper. `GH_TOKEN=$(gh auth token) command` hands the stored token to
+a program that knows only the variable.
 
 To replace the token, run `set-github-token` in a terminal. It asks for the new
 one without showing it, checks it with GitHub, and stores it in this file and in
@@ -58,19 +62,19 @@ that file changed, because `gh` cannot read `github-pat`. It never copies the
 other way: `gh auth login` stores a broad token that must not replace a
 deliberately narrow one. A token in `hosts.yml` that did not come from the file
 is kept and reported once. So is the file as a whole when `gh` knows several
-accounts, because nothing says whose token the file then holds. Base does not install `gh` or `yq` for this integration, and neither
-shell startup nor the seed hook invokes `gh auth token` or accesses a keyring.
-Shell startup only reads the file; interactive shells also repair its mode,
-while non-interactive shells avoid spawning `chmod` on every command.
+accounts, because nothing says whose token the file then holds. Base does not
+install `gh` or `yq` for this integration, and neither shell startup nor the
+seed hook invokes `gh auth token` or accesses a keyring. Interactive shells also
+repair the file's mode; non-interactive shells avoid spawning `chmod` on every
+command.
 
 Accounts whose `github-transport` policy selects HTTPS also authenticate Git
 with this file, through the credential helper that hook registers; see
 `~/.config/dot/merge-hooks.d/github-transport/README.md`. Git then needs no SSH
 key registered with GitHub, so give such an account a read-scoped token.
 
-The development overlay owns the agent-specific aliases derived from
-`GH_TOKEN` and GitHub CLI preferences. Authentication availability does not
-depend on selecting the development profile.
+The development overlay owns GitHub CLI preferences. Authentication availability
+does not depend on selecting the development profile.
 
 ## Environment Ownership
 

@@ -133,7 +133,7 @@ EOF
     "BASH_ENV=" "$result"
 
   # With the shared env loader present, the block sets SHELL and BASH_ENV so
-  # every job loads env.d like agent and script shells (for GH_TOKEN among
+  # every job loads env.d like agent and script shells (for PATH among
   # others) instead of running in cron's bare /bin/sh environment.
   mkdir -p "$TEST_HOME/.local/lib/dotfiles" "$TEST_HOME/.config/shell"
   cp -R "$REAL_HOME/.config/shell/." "$TEST_HOME/.config/shell/"
@@ -188,25 +188,25 @@ EOF
 
   # Run a job the way cron does with that block: the rendered SHELL with -c,
   # in a clean environment carrying only the crontab variables. The job must
-  # see GH_TOKEN from the token file and nothing may print, since any output
-  # becomes cron mail.
+  # see where the token file is, never the token, and nothing may print, since
+  # any output becomes cron mail.
   # Most accounts start without a token file (root on a fresh host, say);
-  # the job must still run cleanly, with GH_TOKEN simply unset.
+  # the job must still run cleanly, with the path simply unset.
   rm -rf "$TEST_HOME/.config/gh"
-  # shellcheck disable=SC2016 # The job shell expands GH_TOKEN, not this one.
-  _assert_eq "env loader: no token file leaves GH_TOKEN unset with no output" \
-    "rc=0 token=[] set=" \
+  # shellcheck disable=SC2016 # The job shell expands these, not this one.
+  _assert_eq "env loader: no token file leaves its path unset with no output" \
+    "rc=0 file=[] token=" \
     "$("${DOT_TEST_ENV_CLEAN[@]}" HOME="$TEST_HOME" PATH="$cron_job_path:$DOT_TEST_SYSTEM_PATH" \
       SHELL="$cron_shell" BASH_ENV="$cron_bash_env" \
-      "$cron_shell" -c 'set -eu; printf "rc=0 token=[%s] set=%s\n" "${GH_TOKEN-}" "${GH_TOKEN+yes}"' 2>&1)"
+      "$cron_shell" -c 'set -eu; printf "rc=0 file=[%s] token=%s\n" "${SHDEPS_GITHUB_TOKEN_FILE-}" "${GH_TOKEN+set}"' 2>&1)"
   mkdir -p "$TEST_HOME/.config/gh"
   printf '%s\n' 'ghp_fixture' >"$TEST_HOME/.config/gh/github-pat"
-  # shellcheck disable=SC2016 # The job shell expands GH_TOKEN, not this one.
-  _assert_eq "env loader: a cron job gets GH_TOKEN with no extra output" \
-    "token=[ghp_fixture]" \
+  # shellcheck disable=SC2016 # The job shell expands these, not this one.
+  _assert_eq "env loader: a cron job gets the token's path, not the token" \
+    "file=[$TEST_HOME/.config/gh/github-pat] token=" \
     "$("${DOT_TEST_ENV_CLEAN[@]}" HOME="$TEST_HOME" PATH="$cron_job_path:$DOT_TEST_SYSTEM_PATH" \
       SHELL="$cron_shell" BASH_ENV="$cron_bash_env" \
-      "$cron_shell" -c 'printf "token=[%s]\n" "${GH_TOKEN-}"' 2>&1)"
+      "$cron_shell" -c 'printf "file=[%s] token=%s\n" "${SHDEPS_GITHUB_TOKEN_FILE-}" "${GH_TOKEN+set}"' 2>&1)"
   # shellcheck disable=SC2016 # The job shell expands GH_TOKEN, not this one.
   _assert_eq "env loader: a GH_TOKEN the job sets itself wins" \
     "token=[ghp_job]" \

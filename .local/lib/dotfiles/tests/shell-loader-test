@@ -695,14 +695,18 @@ echo ""
 echo "=== env.d: tracing a script does not trace env.d ==="
 
 # `bash -x script` must show the script, and no credential that env.d exports.
+# Base exports none; an overlay's fragment or a local one may.
 TRACE_HOME=$TEST_TMPDIR/trace-home
 cp -R "$ENV_HOME" "$TRACE_HOME"
 cp "$REAL_HOME/.zshrc" "$REAL_HOME/.zprofile" "$REAL_HOME/.bashrc" "$TRACE_HOME/"
-cp "$REAL_HOME/.config/shell/env.d/60-github.sh" "$TRACE_HOME/.config/shell/env.d/"
-mkdir -p "$TRACE_HOME/.config/gh"
-printf 'example-credential\n' >"$TRACE_HOME/.config/gh/github-pat"
+printf 'example-credential\n' >"$TRACE_HOME/credential"
+cat >"$TRACE_HOME/.config/shell/env.d/60-credential.sh" <<'EOF'
+read -r _credential <"$HOME/credential"
+_shell_env_set EXAMPLE_CREDENTIAL "${EXAMPLE_CREDENTIAL:-$_credential}"
+unset _credential
+EOF
 cat >"$TEST_TMPDIR/trace-script" <<'EOF'
-echo "loaded=${#GH_TOKEN}"
+echo "loaded=${#EXAMPLE_CREDENTIAL}"
 EOF
 trace_run() {
   ENV_LOG=$TEST_TMPDIR/env-trace.log
@@ -719,10 +723,10 @@ for _trace_shell in bash zsh; do
     _assert_contains "trace ($_trace_case): env.d still loads" "loaded=18" "$_trace_out"
     _assert_contains "trace ($_trace_case): the script is traced" "echo loaded=18" "${_trace_out//\'/}"
   done
-  _trace_out=$(trace_run GH_TOKEN=inherited-credential "$_trace_shell" -x "$TEST_TMPDIR/trace-script")
+  _trace_out=$(trace_run EXAMPLE_CREDENTIAL=inherited-credential "$_trace_shell" -x "$TEST_TMPDIR/trace-script")
   _assert_not_contains "trace ($_trace_shell): no inherited credential" "inherited-credential" "$_trace_out"
   _trace_out=$(trace_run SHELL_LOADER_TRACE=1 "$_trace_shell" -x "$TEST_TMPDIR/trace-script")
-  _assert_contains "trace ($_trace_shell): SHELL_LOADER_TRACE keeps the env.d trace" "_shell_env_set GH_TOKEN" "$_trace_out"
+  _assert_contains "trace ($_trace_shell): SHELL_LOADER_TRACE keeps the env.d trace" "_shell_env_set EXAMPLE_CREDENTIAL" "$_trace_out"
   _trace_out=$(trace_run "$_trace_shell" "$TEST_TMPDIR/trace-script")
   _assert_eq "trace ($_trace_shell): a shell without -x stays without it" "loaded=18" "$_trace_out"
 done
