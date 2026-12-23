@@ -17,8 +17,10 @@
   local conventions. Ask if unresolved ownership would materially change
   behavior, interfaces, or architecture.
 - Work in small code/test/review/fix cycles. Run `checkrun format` and
-  `checkrun lint` in repos that use them, matching the commit hook. Verify
-  build and tests before reporting completion.
+  `checkrun lint` in repos that use them, matching the commit hook. Before
+  reporting completion, verify build and tests, then exercise the real result as
+  its user would, only on hosts, devices, accounts, and data you are cleared
+  for. Say what you did not test.
 - When asked to scrub for updates, search code, docs, tests, config, CI, hooks,
   and generated-facing references, not just source files.
 - Keep the solution within scope. Read any `AGENTS.md` on entering a directory.

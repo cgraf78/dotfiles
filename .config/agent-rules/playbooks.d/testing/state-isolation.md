@@ -11,6 +11,8 @@ state. Core runtime isolation flags may not cover plugin-owned persistence.
   history, credential stores, and plugin-managed files.
 - Redirect writable channels to invocation-owned temporary roots. Disable
   persistence hooks explicitly when the test does not need them.
+- Sandbox normal code in a separate process or scope. Strip only what
+  interferes with isolation.
 - Do not assume one application's clean-start flag isolates extensions or
   plugins. Inspect the loaded configuration and persistence owners.
 - tmux tests use a private `tmux -L` or `-S` server with `-f /dev/null`, and
