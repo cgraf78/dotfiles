@@ -17,10 +17,6 @@ codex path $HOME/.vscode*/extensions/openai.chatgpt-*/package.json
 codex path $HOME/.cursor*/extensions/openai.chatgpt-*/package.json
 codex path /Applications/Codex.app
 
-gemini target $HOME/.gemini/GEMINI.md
-gemini command gemini
-gemini path $HOME/.local/share/fnm/node-versions/*/installation/bin/gemini
-
 grok target $HOME/.grok/rules/agent-rules.md
 grok command grok
 

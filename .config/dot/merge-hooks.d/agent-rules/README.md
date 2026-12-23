@@ -19,8 +19,8 @@ playbooks into a versioned TSV manifest, writes it privately and atomically to
 The manifest contains paths and routes rather than copying rule or playbook
 prose. It is generated machine state, not a user-maintained config file.
 
-Agent-specific merge hooks such as `claude`, `codex`, `gemini`, `muse`,
-`opencode`, and `grok` remain separate. They own settings, permissions,
+Agent-specific merge hooks such as `claude`, `codex`, `muse`, `opencode`,
+and `grok` remain separate. They own settings, permissions,
 profiles, and AgentGuard integration; this provider only publishes shared
 rule documents, including Grok's native home rules file at
 `$HOME/.grok/rules/agent-rules.md`. The Grok AgentGuard merge hook lives in
