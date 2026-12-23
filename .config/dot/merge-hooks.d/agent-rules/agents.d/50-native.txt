@@ -1,0 +1,33 @@
+# How to tell which agents this host has. See ../README.md, "Agent Presence".
+#
+# The fnm rows match every installed Node version on purpose: an agent in a
+# version that is not the default can still be started.
+
+claude target $HOME/.claude/CLAUDE.md
+claude command claude
+claude path $HOME/.claude/local/claude
+claude path $HOME/.local/share/fnm/node-versions/*/installation/bin/claude
+claude path $HOME/.vscode*/extensions/anthropic.claude-code-*/package.json
+claude path $HOME/.cursor*/extensions/anthropic.claude-code-*/package.json
+
+codex target $HOME/.codex/AGENTS.md
+codex command codex
+codex path $HOME/.local/share/fnm/node-versions/*/installation/bin/codex
+codex path $HOME/.vscode*/extensions/openai.chatgpt-*/package.json
+codex path $HOME/.cursor*/extensions/openai.chatgpt-*/package.json
+codex path /Applications/Codex.app
+
+gemini target $HOME/.gemini/GEMINI.md
+gemini command gemini
+gemini path $HOME/.local/share/fnm/node-versions/*/installation/bin/gemini
+
+grok target $HOME/.grok/rules/agent-rules.md
+grok command grok
+
+muse target $HOME/.config/muse/AGENTS.md
+muse command muse
+
+opencode target $HOME/.config/opencode/AGENTS.md
+opencode command opencode
+opencode path $HOME/.opencode/bin/opencode
+opencode path $HOME/.local/share/fnm/node-versions/*/installation/bin/opencode

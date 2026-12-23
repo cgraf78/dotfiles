@@ -55,7 +55,8 @@ a local file cannot silently become agent policy.
 
 This tree contains prose, not fleet target selection. Target profiles remain in
 `~/.config/dot/merge-hooks.d/agent-rules/targets.d/`, where dotfiles can apply
-overlay ordering and `.replace` policy. The merge hook writes the resolved
+overlay ordering and `.replace` policy and skip agents that are not installed.
+The merge hook writes the resolved
 rules, routes, and targets to a private generated manifest under XDG state;
 `agent-rules-sync` consumes that manifest without learning dotfiles overlay
 semantics.

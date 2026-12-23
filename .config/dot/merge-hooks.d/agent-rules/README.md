@@ -57,6 +57,42 @@ resolves these entries to absolute `target-file` records. The provider then
 preserves unmanaged text, writes private files atomically, and removes only its
 own managed blocks when a target becomes stale.
 
+## Agent Presence
+
+`agents.d/*.txt` says which agent reads each target and how to tell that the
+agent is on this host. Every active file adds rows, so an overlay can add a
+location without changing this repository; `.replace` groups do not apply here.
+A row is `<agent> <kind> <value>`; comments need a line of their own.
+
+| Kind | Meaning |
+| --- | --- |
+| `target` | The agent that reads this target file. |
+| `command` | The agent is present when this command is on `PATH`. |
+| `path` | The agent is present when this path or glob pattern exists. Use it for editor extensions, applications, and commands that cron's `PATH` does not have. |
+| `ignore` | A command found at this path does not count, for example a wrapper that dotfiles installs itself. |
+
+The hook then treats each target in `targets.d/` like this:
+
+- no `target` row: always write it, because no single agent owns the file;
+- present: write it;
+- absent on two updates in a row: stop selecting it, so the provider removes
+  its block and a file or directory that is then empty. One miss is not enough,
+  because an agent disappears for a moment while its package manager replaces
+  it;
+- unsure: leave it as it is. This applies to an agent without a `command` or
+  `path` row, a `PATH` directory that cannot be searched, and containers, which
+  can share the home of a host that has the agent.
+
+A file you delete yourself does not come back while its agent is absent or
+unsure.
+
+An unreadable or malformed file fails the hook and keeps the last rules. An
+agent's config directory is never a sign that the agent is installed, because
+other hooks write there too. An agent installed later gets its rules at the
+next update.
+
+To add an agent, add its path to `targets.d/` and its rows here.
+
 Generated runtime rule files and the resolved manifest are outputs. Edit prose
 under `~/.config/agent-rules/` or target policy here, then run `dot update` and
 the relevant dotfiles tests. The source-tree README documents rule and playbook

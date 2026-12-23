@@ -98,6 +98,17 @@ _assert_contains "agent rules: native profile includes Grok" \
   '$HOME/.grok/rules/agent-rules.md' "$(cat "$NATIVE_TARGETS")"
 _assert_not_contains "agent rules: native profile omits unused Grok AGENTS.md" \
   '$HOME/.grok/AGENTS.md' "$(cat "$NATIVE_TARGETS")"
+# A native path without a `target` row would be written on every host, whether
+# or not its agent is there; one without a signal could never be removed.
+AGENT_TABLE="$(cat "${NATIVE_TARGETS%/targets.d/*}/agents.d/50-native.txt")"
+while IFS= read -r native_target; do
+  [[ "$native_target" == '$HOME/'* ]] || continue
+  native_agent=$(awk -v file="$native_target" \
+    '$2 == "target" && $3 == file { print $1 }' <<<"$AGENT_TABLE")
+  _assert_eq "agent rules: $native_target has a known agent with a signal" yes \
+    "$(awk -v agent="$native_agent" \
+      '$1 == agent && $2 == "command" { found = "yes" } END { print found }' <<<"$AGENT_TABLE")"
+done <"$NATIVE_TARGETS"
 _assert_contains "agent rules: dotfiles operations remain routed from core" \
   '~/.config/agent-rules/playbooks.d/dotfiles/operations.md' "$DOTFILES_RULES_TEXT"
 _assert_contains "agent rules: verification preserves required command status" \

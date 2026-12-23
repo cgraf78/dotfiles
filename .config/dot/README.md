@@ -52,6 +52,7 @@ target-native config directories.
   target files for the current overlay profile. Dot resolves those inputs with
   trusted prose from `~/.config/agent-rules/` into a private generated
   manifest; the provider owns rendering and publication.
+  `merge-hooks.d/agent-rules/agents.d/` limits them to agents that are present.
 
 Related directories document their local conventions near the files they own.
 For agent rule orchestration, `merge-hooks.d/agent-rules/README.md` documents
