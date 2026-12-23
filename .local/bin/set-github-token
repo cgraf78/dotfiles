@@ -91,4 +91,7 @@ if ! _github_token_sync_hosts "$login"; then
   echo "set-github-token: gh's own ~/.config/gh/hosts.yml was left alone: $reason. Use gh auth login for it." >&2
   exit 1
 fi
+if [[ $REPLY == none ]]; then
+  echo 'gh keeps no token in hosts.yml. If "gh auth status" fails, run: gh auth login --insecure-storage --with-token <~/.config/gh/github-pat'
+fi
 echo 'Programs that were started with the old token keep it until they restart.'

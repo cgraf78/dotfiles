@@ -1,6 +1,9 @@
 # shellcheck shell=bash
-# Optional local GitHub authentication for every profile. Preserve caller
-# overrides in every mode and keep credential-store access out of startup.
+# Where this account's GitHub token is stored, for programs that read it when
+# they run. The token itself is not exported: every process would inherit it,
+# print it in dumps of its environment, and keep an old one after a change. gh
+# has its own copy (see github-token.sh). A GH_TOKEN that a caller sets is left
+# alone, and gh and shdeps prefer it.
 
 if [ -f "$HOME/.config/gh/github-pat" ]; then
   # A path, not the credential: shdeps reads the file when it needs a token.
@@ -14,9 +17,4 @@ if [ -f "$HOME/.config/gh/github-pat" ]; then
   case $- in
     *i*) chmod 600 "$HOME/.config/gh/github-pat" 2>/dev/null || true ;;
   esac
-  read -r _DOT_GITHUB_PAT <"$HOME/.config/gh/github-pat" || true
-  if [ -n "${_DOT_GITHUB_PAT:-}" ]; then
-    _shell_env_set GH_TOKEN "${GH_TOKEN:-$_DOT_GITHUB_PAT}"
-  fi
-  unset _DOT_GITHUB_PAT
 fi
