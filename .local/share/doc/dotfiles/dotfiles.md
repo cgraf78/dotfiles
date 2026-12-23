@@ -198,7 +198,7 @@ only on selected repositories that already exist.
 
 | Profile | Planning footprint |
 | --- | --- |
-| `base` | about 0.35--0.55 GiB on the Linux GitHub/font-fallback path; the canonical clean fixture measures about 6 MiB of repository/control-plane payload, while the installed JetBrains Mono Nerd Font family accounts for about 223 MiB |
+| `base` | about 0.35--0.55 GiB on the Linux GitHub/font-fallback path; the canonical clean fixture measures about 6 MiB of repository/control-plane payload, while the installed JetBrains Mono Nerd Font family accounts for about 223 MiB; a Linux host without a desktop does without the font |
 | `editor` | about 0.55--0.75 GiB cumulative; the current active Nvim executable, config, state, cache, and plugin graph add about 186 MiB |
 | `dev` | about 2.5--4.5 GiB cumulative before project build outputs |
 

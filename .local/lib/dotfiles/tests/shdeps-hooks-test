@@ -216,6 +216,8 @@ _nerd_calls_dir=$(_tmpdir)
   }
   unzip() { printf 'fixture font\n' >"${!#}/JetBrainsMono.ttf"; }
   fc-cache() { :; }
+  shdeps_platform() { printf 'linux\n'; }
+  _nerd_fonts_unneeded() { return 1; }
 
   _nerd_calls=$_nerd_calls_dir/installed
   HOME=$_nerd_test_home DOT_TEST_NERD_INSTALLED=yes install
@@ -232,6 +234,76 @@ _assert_file_exists "nerd-fonts: tokenless fallback installs from public release
   "$_nerd_test_home/.local/share/fonts/JetBrainsMono/JetBrainsMono.ttf"
 _assert_not_contains "nerd-fonts: fallback never queries REST" \
   "api.github.com" "$(cat "$_nerd_calls_dir/fallback")"
+
+# shellcheck disable=SC2329  # The sourced hook calls the test doubles below.
+_nerd_unneeded() (
+  # Arguments: platform, boot target, session count, then installed programs.
+  platform=$1 target=$2 sessions=$3
+  shift 3
+  # shellcheck source=/dev/null
+  . "$REAL_HOME/.config/shdeps/hooks.d/nerd-fonts.sh"
+  shdeps_platform() { printf '%s\n' "$platform"; }
+  systemctl() { [[ $target != none ]] && printf '%s\n' "$target"; }
+  _nerd_fonts_sessions() { ((sessions > 0)); }
+  programs=" $* "
+  command() {
+    if [[ $1 == -v ]]; then [[ $programs == *" $2 "* ]]; else builtin command "$@"; fi
+  }
+  _nerd_fonts_unneeded
+)
+_nerd_case() {
+  local want=$1 label=$2 got=needed
+  shift 2
+  _nerd_unneeded "$@" && got=unneeded
+  _assert_eq "nerd-fonts: $label" "$want" "$got"
+}
+if [[ ! -e /etc/systemd/system/display-manager.service && ! -e /usr/sbin/xrdp ]]; then
+  _nerd_case unneeded "a text-only server does without" linux multi-user.target 0
+  _nerd_case unneeded "a server image with a graphical target but no terminal app does without" \
+    linux graphical.target 0 chromium
+fi
+_nerd_case needed "macOS keeps it" macos none 0
+_nerd_case needed "WSL keeps it" wsl multi-user.target 0
+_nerd_case needed "an installed desktop session keeps it" linux multi-user.target 1
+_nerd_case needed "a display server keeps it" linux multi-user.target 0 Xorg
+_nerd_case needed "remote desktop keeps it" linux multi-user.target 0 xrdp
+_nerd_case needed "a terminal app under a graphical target keeps it" linux graphical.target 0 wezterm-gui
+_nerd_case needed "an unknown boot target keeps it" linux none 0
+
+# shellcheck disable=SC2329  # The sourced hook calls the test doubles below.
+_nerd_headless() (
+  # shellcheck source=/dev/null
+  . "$REAL_HOME/.config/shdeps/hooks.d/nerd-fonts.sh"
+  _nerd_fonts_unneeded() { return 0; }
+  shdeps_curl() { printf 'download\n' >>"$_nerd_calls_dir/headless"; }
+  shdeps_pkg_mgr() { printf 'pacman\n'; }
+  sudo() { printf 'package\n' >>"$_nerd_calls_dir/headless"; }
+  fc-cache() { :; }
+  HOME=$_nerd_headless_home "$@"
+)
+_nerd_headless_home=$(_tmpdir)
+_nerd_font_dir=$_nerd_headless_home/.local/share/fonts/JetBrainsMono
+_nerd_headless exists
+_assert_exit "nerd-fonts: nothing to do on a server without the font" 0 "$?"
+_assert_eq "nerd-fonts: the version says why a server has none" \
+  "not needed without a desktop" "$(_nerd_headless version)"
+_nerd_headless install
+_assert_file_missing "nerd-fonts: a server downloads and installs nothing" "$_nerd_calls_dir/headless"
+mkdir -p "$_nerd_font_dir"
+touch "$_nerd_font_dir/JetBrainsMonoNerdFont-Bold.ttf" "$_nerd_font_dir/JetBrainsMonoNLNerdFontMono-Thin.ttf"
+touch "${_nerd_font_dir%/*}/Other.ttf"
+_nerd_headless exists
+_assert_exit "nerd-fonts: a server's old copy needs work" 1 "$?"
+touch "$_nerd_font_dir/my-own.ttf"
+_nerd_headless install
+_assert_file_exists "nerd-fonts: a directory with other files is kept" "$_nerd_font_dir/JetBrainsMonoNerdFont-Bold.ttf"
+_nerd_headless exists
+_assert_exit "nerd-fonts: a kept directory is not retried" 0 "$?"
+rm "$_nerd_font_dir/my-own.ttf"
+_nerd_headless install
+_assert_exit "nerd-fonts: removing the old copy succeeds" 0 "$?"
+_assert_file_missing "nerd-fonts: the old copy is gone" "$_nerd_font_dir"
+_assert_file_exists "nerd-fonts: other fonts stay" "${_nerd_font_dir%/*}/Other.ttf"
 
 echo "=== wezterm hook ==="
 

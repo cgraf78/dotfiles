@@ -12,6 +12,68 @@ _nerd_fonts_entries() {
     "JetBrains Mono Nerd Font|font-jetbrains-mono-nerd-font|ttf-jetbrains-mono-nerd|JetBrainsMono|JetBrainsMono"
 }
 
+# Any installed desktop session, for a login screen or remote desktop.
+_nerd_fonts_sessions() {
+  local dir
+  for dir in /usr/share /usr/local/share "$HOME/.local/share"; do
+    compgen -G "$dir/xsessions/*.desktop" && return 0
+    compgen -G "$dir/wayland-sessions/*.desktop" && return 0
+  done
+  return 1
+}
+
+# Succeed only when nothing on this host can show the font. Terminals draw text
+# with the fonts of the machine they run on, so a server reached over SSH needs
+# none, whatever its editor, prompt or tmux print. DISPLAY is no evidence: cron
+# and SSH runs of a desktop have none. Every doubt keeps the font.
+_nerd_fonts_unneeded() {
+  local command
+  # Not WSL either: its terminal is a Windows program, set up from here.
+  [[ $(shdeps_platform) == linux ]] || return 1
+  _nerd_fonts_sessions >/dev/null && return 1
+  # The PATH of a scheduled run can lack the directory of xrdp.
+  [[ ! -e /etc/systemd/system/display-manager.service && ! -e /usr/sbin/xrdp ]] || return 1
+  for command in Xorg Xwayland startx xrdp Xvnc Xtigervnc weston sway Hyprland niri labwc river \
+    kwin_wayland gnome-shell cosmic-comp; do
+    command -v "$command" >/dev/null 2>&1 && return 1
+  done
+  case "$(systemctl get-default 2>/dev/null)" in
+    multi-user.target) return 0 ;;
+    graphical.target)
+      # Some server images boot to this target without a desktop. An installed
+      # terminal app says that someone uses one here all the same.
+      for command in wezterm-gui kitty alacritty ghostty foot konsole gnome-terminal \
+        xfce4-terminal ptyxis kgx xterm; do
+        command -v "$command" >/dev/null 2>&1 && return 1
+      done
+      return 0
+      ;;
+  esac
+  return 1
+}
+
+# Whether directory $1 holds what install() downloads and nothing else.
+_nerd_font_downloaded() {
+  local dir=$1 family=$2 file found=1
+  [[ -d $dir && ! -L $dir ]] || return 1
+  while IFS= read -r file; do
+    [[ $file == "$dir/$family"*NerdFont*.ttf ]] || return 1
+    found=0
+  done < <(find "$dir" -mindepth 1)
+  return "$found"
+}
+
+# Print the download directories that a host without a desktop can drop.
+_nerd_fonts_leftover() {
+  local entry _name _brew _pacman _zip font_dir
+  while IFS= read -r entry; do
+    IFS='|' read -r _name _brew _pacman _zip font_dir <<<"$entry"
+    if _nerd_font_downloaded "$HOME/.local/share/fonts/$font_dir" "$font_dir"; then
+      printf '%s\n' "$HOME/.local/share/fonts/$font_dir"
+    fi
+  done < <(_nerd_fonts_entries)
+}
+
 _nerd_font_installed() {
   local brew_pkg="$1" pacman_pkg="$2" font_dir="$3"
   case "$(shdeps_pkg_mgr)" in
@@ -51,6 +113,11 @@ _nerd_font_version() {
 }
 
 exists() {
+  if _nerd_fonts_unneeded; then
+    # Report a leftover copy as missing, so that install() removes it.
+    [[ -z $(_nerd_fonts_leftover) ]]
+    return
+  fi
   local entry name brew_pkg pacman_pkg _nerd_zip font_dir
   while IFS= read -r entry; do
     IFS='|' read -r name brew_pkg pacman_pkg _nerd_zip font_dir <<<"$entry"
@@ -62,6 +129,10 @@ exists() {
 }
 
 version() {
+  if _nerd_fonts_unneeded; then
+    printf 'not needed without a desktop\n'
+    return
+  fi
   local installed=0 total=0 entry name brew_pkg pacman_pkg _nerd_zip font_dir version versions=()
   while IFS= read -r entry; do
     IFS='|' read -r name brew_pkg pacman_pkg _nerd_zip font_dir <<<"$entry"
@@ -87,6 +158,15 @@ version() {
 }
 
 install() {
+  if _nerd_fonts_unneeded; then
+    local leftover
+    while IFS= read -r leftover; do
+      [[ -n $leftover ]] || continue
+      rm -rf -- "$leftover" || return 1
+      if command -v fc-cache &>/dev/null; then fc-cache -f 2>/dev/null || true; fi
+    done <<<"$(_nerd_fonts_leftover)"
+    return 0
+  fi
   local entry name brew_pkg pacman_pkg nerd_zip font_dir
   while IFS= read -r entry; do
     IFS='|' read -r name brew_pkg pacman_pkg nerd_zip font_dir <<<"$entry"
