@@ -217,6 +217,16 @@ _dot_git_exact_marker_exists() {
     [ -e "$root/.hg" ] || [ -L "$root/.hg" ]
 }
 
+# Whether the cwd or a parent below HOME is the root of some checkout.
+_dot_git_in_marked_checkout() {
+  local dir="$1" stop="$2"
+  while [ "$dir" != "$stop" ] && [ -n "$dir" ]; do
+    { _dot_git_root_still_exists "$dir" || [ -L "$dir/.git" ]; } && return 0
+    dir="${dir%/*}"
+  done
+  return 1
+}
+
 _dot_git_has_sl_marker_ancestor() {
   local dir="$1"
   while :; do
@@ -420,6 +430,12 @@ fi
 if _dot_git_has_sl_marker_ancestor "$_dot_git_effective_cwd" &&
   _dot_git_nested_root=$(_dot_git_real_sl_worktree_root "$_dot_git_effective_cwd"); then
   _dot_git_cache_nested_root sl "$_dot_git_nested_root"
+  exec "$_dot_git_real" "$@"
+fi
+# A checkout that no probe could open, such as a linked worktree whose
+# repository is gone, still owns the cwd. Real Git reports what is wrong with
+# it; the base client would run the command on the wrong repository.
+if _dot_git_in_marked_checkout "$_dot_git_effective_cwd" "$_dot_git_home_phys"; then
   exec "$_dot_git_real" "$@"
 fi
 
