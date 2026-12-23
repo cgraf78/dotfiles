@@ -103,6 +103,9 @@ go/
 .gemini/history/
 .gemini/tmp/
 
+# Pi chat transcripts. Settings, rules, and extensions stay searchable.
+.pi/agent/sessions/
+
 # Tool caches
 .dotfiles/
 .dotfiles-backup/

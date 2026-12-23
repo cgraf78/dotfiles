@@ -349,7 +349,7 @@ prepare_shdeps() {
     # The installer is pinned by Dot's trust anchor, while this client opts into
     # Shdeps' latest-release policy. Do not forward workflow credentials into
     # the public release download path.
-    env -u GH_TOKEN -u GITHUB_TOKEN HOME="$home" \
+    env -u GH_TOKEN -u GITHUB_TOKEN -u SHDEPS_GITHUB_TOKEN_FILE HOME="$home" \
       SHDEPS_DIR="$install" \
       SHDEPS_BIN="$home/.local/bin/shdeps" \
       SHDEPS_LUA_DIR="$home/.local/lib/shdeps" \
