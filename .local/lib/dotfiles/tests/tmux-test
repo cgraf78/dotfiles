@@ -167,13 +167,13 @@ _assert_contains "tmux: continuum coordination uses the provider command" \
 _assert_contains "tmux: last-output copy uses the provider command" \
   'tmux-copy-last-output' "$tmux_content"
 # The PTY test skips muse and only sees the split race under load, so pin the
-# shape of all five task-window entries here: each opens an automatically
+# shape of all six task-window entries here: each opens an automatically
 # named window in the current directory and splits from the agent pane's start.
 _assert_not_contains "tmux: task windows take the command line as %1, not %% (3.8 escapes it)" \
   '"%%"' "$tmux_content"
-_assert_eq "tmux: every task window opens unnamed in the current directory" 5 \
+_assert_eq "tmux: every task window opens unnamed in the current directory" 6 \
   "$(grep -o 'new-window -c "##{pane_current_path}" ;' <<<"$tmux_content" | wc -l | tr -d ' ')"
-_assert_eq "tmux: every task window splits from the agent pane's start path" 5 \
+_assert_eq "tmux: every task window splits from the agent pane's start path" 6 \
   "$(grep -o 'split-window -h -l 40% -c "##{pane_start_path}" ; select-pane -L' <<<"$tmux_content" | wc -l | tr -d ' ')"
 _assert_contains "tmux: terminal boundary routing uses Termnav" \
   'termnav navigate' "$tmux_content"
@@ -1312,7 +1312,7 @@ if $tmux_usable; then
     # that much of a command name, and muse-bin-1.4.3- is exactly how it
     # truncates a real muse-bin-1.4.3-R5018.1.
     for app_name in agentx ssh zsh muse-bin-1.4.3- muse-bin-R6001 \
-      muse-bin museum opencode; do
+      muse-bin museum opencode pi pip; do
       cp "$(command -v bash)" "$labels_dir/bin/$app_name"
     done
     cat >"$labels_dir/app" <<'SH'
@@ -1411,6 +1411,15 @@ SH
       _assert_eq "tmux: $binary is still labelled muse" \
         muse "$(window_name "$upgraded_pane")"
     done
+    # A short name must match whole: pip is not Pi.
+    pi_pane=$(tmux_cmd new-window -d -P -F '#{pane_id}' \
+      -c "$labels_dir/proj-a" "$labels_dir/inline pi")
+    pip_pane=$(tmux_cmd new-window -d -P -F '#{pane_id}' \
+      -c "$labels_dir/proj-a" "$labels_dir/inline pip")
+    wait_command "$pi_pane" pi 0
+    wait_command "$pip_pane" pip 0
+    _assert_eq 'tmux: pi is an agent' pi "$(window_name "$pi_pane")"
+    _assert_eq 'tmux: pip is not' proj-a "$(window_name "$pip_pane")"
     lookalike_pane=$(tmux_cmd new-window -d -P -F '#{pane_id}' \
       -c "$labels_dir/proj-a" "$labels_dir/inline museum")
     wait_command "$lookalike_pane" museum 0
