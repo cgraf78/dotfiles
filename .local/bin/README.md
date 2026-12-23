@@ -17,6 +17,8 @@ implementation belongs in its owning repository or under
   port. An unmapped port, arbitrary proxy command or multiple jumps
   require an explicit ET route or ordinary SSH. Use the native client's
   absolute path to bypass the launcher.
+- `set-github-token` replaces the account's stored GitHub token: hidden input,
+  a check with GitHub, then `github-pat` and GitHub CLI's `hosts.yml` together.
 - `shell-time` profiles Bash or Zsh startup.
 - `browser-open` is `$BROWSER` on Linux hosts without a display, outside WSL
   and Termux (set in `env.d/70-platform.sh`, except in VS Code's integrated

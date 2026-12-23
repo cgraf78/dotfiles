@@ -37,7 +37,8 @@ it.
 
 Base's `gh-token` hook owns the optional local GitHub token file independently
 of GitHub CLI preferences. It repairs existing file permissions or seeds a
-missing file using available GitHub CLI credentials. The development overlay's
+missing file using available GitHub CLI credentials, and copies a replaced token
+into GitHub CLI's `hosts.yml`. The development overlay's
 `gh` hook owns preferences only; neither hook requires the other to run first.
 
 Terminal profile adapters share `~/.config/terminal/settings.json`, with WezTerm
