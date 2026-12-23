@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# shell-helpers-test — the interactive helpers in 56-dot.sh: which file and
+# line `rgv` previews and opens, and what `reloadsh` loads again in Bash.
+
+# shellcheck disable=SC1091 # dotfiles test helper lives under HOME.
+. "${BASH_SOURCE[0]%/*}/helpers.sh"
+
+command -v rg >/dev/null 2>&1 || _test_skip_suite "rg is not installed"
+
+_mock_home || exit 1
+mkdir -p "$TEST_HOME/.config/shell" "$TEST_HOME/.local/lib" "$TEST_HOME/bin"
+ln -s "$REAL_HOME/.config/shell/interactive.d" "$TEST_HOME/.config/shell/interactive.d"
+HELPERS="$TEST_HOME/.config/shell/interactive.d/56-dot.sh"
+
+# Pick the first hit, and render its preview the way fzf does: `{}` becomes
+# the hit, quoted. FZF_PREVIEW_OUT gets what the user would see.
+cat >"$TEST_HOME/bin/fzf" <<'EOF'
+#!/usr/bin/env bash
+IFS= read -r hit || exit 1
+for arg in "$@"; do
+  case $arg in
+    --preview=*)
+      printf -v quoted '%q' "$hit"
+      preview=${arg#--preview=}
+      bash -c "${preview//\{\}/$quoted}" >"$FZF_PREVIEW_OUT" 2>&1
+      ;;
+  esac
+done
+printf '%s\n' "$hit"
+EOF
+
+# Record the arguments, one per line.
+cat >"$TEST_HOME/bin/editor" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >"$EDITOR_ARGS"
+EOF
+# Plain text, so the preview does not depend on whether bat is installed.
+cat >"$TEST_HOME/bin/bat" <<'EOF'
+#!/usr/bin/env bash
+exec cat "${@: -1}"
+EOF
+chmod +x "$TEST_HOME/bin/fzf" "$TEST_HOME/bin/editor" "$TEST_HOME/bin/bat"
+
+export PATH="$TEST_HOME/bin:$PATH"
+export EDITOR=editor
+export EDITOR_ARGS="$TEST_HOME/editor-args"
+export FZF_PREVIEW_OUT="$TEST_HOME/preview"
+
+# Run a helper from a fresh shell in $WORK, as a user would.
+WORK="$TEST_HOME/work"
+mkdir -p "$WORK"
+run_helper() {
+  rm -f "$EDITOR_ARGS" "$FZF_PREVIEW_OUT"
+  # shellcheck disable=SC2016 # expanded by the child shell
+  (cd "$WORK" && bash -c '. "$1"; shift; "$@"' _ "$HELPERS" "$@")
+}
+
+# ---------------------------------------------------------------------------
+# rgv: which file, which line
+# ---------------------------------------------------------------------------
+
+printf 'first\nneedle here\n' >"$WORK/notes.txt"
+
+run_helper rgv needle
+_assert_file_content "rgv: opens the hit at its line" \
+  $'+2\nnotes.txt' "$EDITOR_ARGS"
+_assert_file_content "rgv: previews the file with the hit" \
+  $'first\nneedle here' "$FZF_PREVIEW_OUT"
+
+# rg prints no file name when it is given one file, unless asked.
+run_helper rgv needle notes.txt
+_assert_file_content "rgv: a search in one file opens that file at the hit" \
+  $'+2\nnotes.txt' "$EDITOR_ARGS"
+_assert_file_content "rgv: a search in one file previews that file" \
+  $'first\nneedle here' "$FZF_PREVIEW_OUT"
+
+# ---------------------------------------------------------------------------
+# A hit is text from a file: it must never run
+# ---------------------------------------------------------------------------
+
+# With a colon in the file name, the text after it lands in the line field.
+RAN="$TEST_HOME/ran"
+rm -f "$WORK/notes.txt"
+printf 'decoy\n' >"$WORK/a"
+# shellcheck disable=SC2016 # the file name holds the unexpanded text
+printf 'needle\n' >"$WORK/"'a:x[$(touch $RAN)]:1'
+export RAN
+run_helper rgv needle
+_assert_file_missing "rgv: a file name is not run by the preview" "$RAN"
+_assert_file_content "rgv: text that is no line number is not given to the editor" \
+  "a" "$EDITOR_ARGS"
+
+# shellcheck disable=SC2016 # the line argument holds the unexpanded text
+run_helper _preview_file a 'x[$(touch $RAN)]' >/dev/null
+_assert_file_missing "preview: a line that is not a number is not evaluated" "$RAN"
+
+for line in '!touch ran' '2x' '-1' '0' '08' ''; do
+  run_helper _edit_file a "$line"
+  _assert_file_content "edit: line '$line' opens the file without a line" \
+    "a" "$EDITOR_ARGS"
+done
+run_helper _edit_file a 108
+_assert_file_content "edit: a plain line number is used" $'+108\na' "$EDITOR_ARGS"
+
+# A file name must not reach a command as an option either.
+rm -rf "$WORK"
+mkdir "$WORK"
+printf 'needle\n' >"$WORK/+!touch ran"
+run_helper rgv needle
+_assert_file_content "rgv: a file name with a plus is not an editor command" \
+  $'+1\n./+!touch ran' "$EDITOR_ARGS"
+_assert_file_content "rgv: a file name with a plus is previewed" \
+  "needle" "$FZF_PREVIEW_OUT"
+printf 'dash\n' >"$WORK/-c name"
+run_helper _edit_file '-c name'
+_assert_file_content "edit: a file name with a dash is not an option" \
+  './-c name' "$EDITOR_ARGS"
+_assert_eq "preview: a file name with a dash is not an option" \
+  "dash" "$(run_helper _preview_file '-c name' 2>&1)"
+run_helper _edit_file '' 2>/dev/null
+_assert_exit "edit: no file is still an error" 1 $?
+
+# ---------------------------------------------------------------------------
+# reloadsh in Bash
+# ---------------------------------------------------------------------------
+
+# The real loader and .bashrc, with one fixture setting in place of env.d.
+RELOAD="$TEST_HOME/reload"
+mkdir -p "$RELOAD/.config/shell/env.d" "$RELOAD/.config/shell/interactive.d" "$RELOAD/.local/lib"
+ln -s "$REAL_HOME/.local/lib/dotfiles" "$RELOAD/.local/lib/dotfiles"
+cp "$REAL_HOME/.bashrc" "$RELOAD/.bashrc"
+cp "$HELPERS" "$REAL_HOME/.config/shell/interactive.d/54-tool-init.sh" \
+  "$RELOAD/.config/shell/interactive.d/"
+printf 'export RELOAD_PROBE=old\n' >"$RELOAD/.config/shell/env.d/50-probe.sh"
+
+# shellcheck disable=SC2016 # expanded by the child shell
+reload_out=$(
+  HOME="$RELOAD" HISTFILE='' bash --rcfile "$RELOAD/.bashrc" -ic '
+    before=$RELOAD_PROBE
+    printf "export RELOAD_PROBE=new\n" >"$HOME/.config/shell/env.d/50-probe.sh"
+    reloadsh
+    printf "%s then %s\n" "$before" "$RELOAD_PROBE"
+  ' 2>/dev/null </dev/null
+)
+_assert_eq "reloadsh: Bash picks up a changed env.d file" "old then new" "$reload_out"
+
+_test_summary

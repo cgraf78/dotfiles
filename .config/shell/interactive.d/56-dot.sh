@@ -14,11 +14,32 @@ fi
 _fzf_pick=(--height 40% --reverse)
 _fzf_preview=(--height 70% --reverse --preview-window="bottom,60%,border-top")
 
+# Print <line> when it is a plain number, else nothing. Pickers cut it out of
+# search output, where a colon in a file name shifts the fields. Other text
+# would run code: Bash evaluates `$(...)` inside arithmetic, and editors take
+# `+text` as a command.
+_line_number() {
+  case "$1" in
+    '' | 0* | *[!0-9]*) ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+
+# Print <file> so that no command takes it for an option: editors run the text
+# of a `+...` argument, and `-...` is an option everywhere.
+_file_operand() {
+  case "$1" in
+    [+-]*) printf './%s\n' "$1" ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+
 # Render a file preview with `bat`/`batcat` when available.
 # Args: <file> [highlight-line]
 _preview_file() {
-  local file="$1"
-  local line="${2:-}"
+  local file line
+  file=$(_file_operand "$1")
+  line=$(_line_number "${2:-}")
   local start=1
   local end=200
 
@@ -44,8 +65,9 @@ _preview_file() {
 # Open a file at an optional line using `$EDITOR`.
 # Args: <file> [line]
 _edit_file() {
-  local file="$1"
-  local line="${2:-}"
+  local file line
+  file=$(_file_operand "$1")
+  line=$(_line_number "${2:-}")
 
   if [[ -z "$file" ]]; then
     echo "error: missing file path" >&2
@@ -89,6 +111,8 @@ _reload_shell() {
     # ZLE-wrapping plugins are not reliably idempotent in a live zsh session.
     exec zsh
   elif [[ -n "${BASH_VERSION:-}" ]]; then
+    # The loader loads env.d once per process; this one asks for it again.
+    unset _SHELL_ENV_LOADED_PID
     source "$HOME/.bashrc"
   fi
 }
@@ -218,7 +242,8 @@ rgv() {
 
   preview="bash -c 'source ~/.config/shell/interactive.d/56-dot.sh; hit=\$1; file=\${hit%%:*}; rest=\${hit#*:}; line=\${rest%%:*}; _preview_file \"\$file\" \"\$line\"' _ {}"
   hit="$(
-    rg --hidden --glob '!.git' --line-number --no-heading --color=never "$@" |
+    # rg leaves the name out when it searches a single file.
+    rg --hidden --glob '!.git' --with-filename --line-number --no-heading --color=never "$@" |
       fzf "${_fzf_preview[@]}" --prompt="rg> " --preview="$preview"
   )" || return
   [[ -n "$hit" ]] || return
