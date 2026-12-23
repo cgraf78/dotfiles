@@ -8,7 +8,8 @@ dot_hook_source merge-hooks.d/lib/compat.sh || return
 # Requires jq.
 #
 # Policy: dotfiles profiles replace local profiles with the same name.
-# Local-only profiles are preserved. Profile order is maintained.
+# Local-only profiles are preserved. Profile order is maintained. Which profile is
+# selected stays the user's choice once the profile exists locally.
 
 _karabiner_profile_sources() {
   _karabiner_sources=()
@@ -68,7 +69,9 @@ merge() {
   src="$REPLY"
 
   # Merge: for each local profile, replace with dotfiles version if name matches.
-  # Append any dotfiles profiles not already present locally.
+  # Append any dotfiles profiles not already present locally. The dotfiles profile
+  # says it is selected, so keep the local value: it changes when the user picks
+  # another profile in Karabiner.
   dot_sibling_tmp_for "$dst" || return 1
   tmp="$REPLY"
   if ! jq -n --indent 4 --slurpfile s "$src" --slurpfile d "$dst" '
@@ -76,7 +79,9 @@ merge() {
     ($s[0].profiles | map(.name)) as $src_names |
     $d[0] | .profiles = (
       [.profiles[] |
-        if .name as $n | $src_names | index($n) then $src_map[.name]
+        if .name as $n | $src_names | index($n) then
+          . as $local | $src_map[.name] | del(.selected) +
+            ($local | with_entries(select(.key == "selected")))
         else . end] +
       [$s[0].profiles[] |
         select(.name as $n | [$d[0].profiles[].name] | index($n) | not)]
@@ -87,5 +92,10 @@ merge() {
     return 1
   fi
   rm -f "$src"
+  # Karabiner reloads its configuration whenever the file is replaced.
+  if dot_config_files_equal "$tmp" "$dst"; then
+    rm -f "$tmp"
+    return 0
+  fi
   dot_commit_tmp "$tmp" "$dst"
 }
