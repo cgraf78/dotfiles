@@ -11,6 +11,13 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request replaces its older run. The shared workflows
+# cancel their own jobs, but not the cold bootstraps below, which would hold a
+# macOS runner for ten more minutes. Every other event gets a group of its own.
+concurrency:
+  group: tests-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   shell:
     uses: cgraf78/actions/.github/workflows/shell-ci.yml@7f1d6c2c45efeafdbd7c965d1dd76779e2ccde5b

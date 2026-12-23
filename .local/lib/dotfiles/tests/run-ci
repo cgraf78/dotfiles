@@ -152,8 +152,11 @@ export DOT_TEST_DOT_ROOT=$DOT_STACK_DOT_ROOT
 export DOT_TEST_SOURCE_HOME=$root
 cd "$root"
 
-# Run one suite set from one discovery directory.
-_run_set() {
+# Run one suite set from one discovery directory, in place of the calling
+# shell. Call it in a subshell or in the background: with `exec`, the process a
+# caller waits for or stops is Dot itself, not a shell that would leave Dot
+# running.
+_exec_set() {
   local directory=$1
   shift
   # Reassert immediately before executing each selected suite set. The direct
@@ -167,26 +170,100 @@ _run_set() {
     printf 'run-ci: resolved Dot runtime changed before test execution\n' >&2
     exit 1
   }
-  (
-    # The control-plane tag selected this runtime; suites resolve their own
-    # (offline probes pin fixture revisions, the live suite floats its fleet
-    # tag). Do not leak the ambient tag into stubbed-origin probes. Scope the
-    # unset to the child so the next reassertion still checks the tag.
-    unset DOT_STACK_DOT_RELEASE_TAG DOT_STACK_DOT_RELEASE_REPO
-    export DOT_TEST_TESTS_DIR=$root/$directory
-    exec "$DOT_STACK_DOT_BIN" test "$@"
-  )
+  # The control-plane tag selected this runtime; suites resolve their own
+  # (offline probes pin fixture revisions, the live suite floats its fleet
+  # tag). Do not leak the ambient tag into stubbed-origin probes. Only this
+  # process loses the tag, so the other set's reassertion still checks it.
+  unset DOT_STACK_DOT_RELEASE_TAG DOT_STACK_DOT_RELEASE_REPO
+  export DOT_TEST_TESTS_DIR=$root/$directory
+  exec "$DOT_STACK_DOT_BIN" test "$@"
 }
 
-# Run both sets even when the first fails so one CI log reports every failing
-# suite, then exit with the first failing status.
-status=0
-if ((${#suites[@]} > 0 && ci_only == 0)); then
-  _run_set "$tests_rel" "${suites[@]}" || status=$?
+live_pid=
+held_pid=
+held_log=
+# shellcheck disable=SC2329 # Invoked by the EXIT trap below.
+_cleanup() {
+  # Dot can take seconds to stop its suites. A second signal must not end this
+  # wait early and leave them running.
+  trap '' INT TERM
+  local pid
+  for pid in $live_pid $held_pid; do
+    kill -TERM "$pid" 2>/dev/null || :
+  done
+  for pid in $live_pid $held_pid; do
+    wait "$pid" 2>/dev/null || :
+  done
+  # Interrupted, perhaps because the held set hung: show how far it got.
+  [[ -z $held_pid ]] || cat -- "$held_log" || :
+  [[ -z $held_log ]] || rm -f -- "$held_log"
+}
+trap _cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# Both sets check the candidate and runtime when they start. Check again once
+# both are done, so a suite that changed either still fails the run. A leftover
+# file in the checkout counts too: the CI-only suite looks for one, but only
+# partway through the others.
+_require_unchanged() {
+  _require_candidate || {
+    printf 'run-ci: candidate checkout changed during test execution\n' >&2
+    return 1
+  }
+  _require_runtime || {
+    printf 'run-ci: resolved Dot runtime changed during test execution\n' >&2
+    return 1
+  }
+  [[ ${GITHUB_ACTIONS:-false} == true ]] || return 0
+  local changes
+  changes=$(git -C "$root" status --porcelain) || return 1
+  [[ -z $changes ]] || {
+    printf 'run-ci: suites left changes in the candidate checkout:\n%s\n' \
+      "$changes" >&2
+    return 1
+  }
+}
+
+# Run both sets at once. The CI-only set is one long suite, so running it after
+# the others left all but one core idle for its whole length. Hold its output
+# back and print it last, so the two reports never mix. A set that runs alone
+# shows its output as it happens.
+#
+# Run both even when one fails, so one CI log reports every failing suite, then
+# exit with the top-level status if that failed, else the CI-only one.
+((ci_only == 0)) || suites=()
+((top_level == 0)) || ci_only_suites=()
+live_rel=$tests_rel
+# Bash before 4.4 rejects a plain expansion of an empty array under `set -u`.
+declare -a live=("${suites[@]+"${suites[@]}"}")
+declare -a held=("${ci_only_suites[@]+"${ci_only_suites[@]}"}")
+if ((${#live[@]} == 0)); then
+  live_rel=$ci_only_rel
+  live=("${held[@]+"${held[@]}"}")
+  held=()
 fi
-if ((${#ci_only_suites[@]} > 0 && top_level == 0)); then
+
+if ((${#held[@]} > 0)); then
+  held_log=$(mktemp)
+  _exec_set "$ci_only_rel" "${held[@]}" >"$held_log" 2>&1 &
+  held_pid=$!
+fi
+# In the background too: Bash runs a trap only after a foreground child ends,
+# which here could be many minutes after the signal.
+status=0
+if ((${#live[@]} > 0)); then
+  _exec_set "$live_rel" "${live[@]}" &
+  live_pid=$!
+  wait "$live_pid" || status=$?
+  live_pid=
+fi
+if [[ -n $held_pid ]]; then
   rc=0
-  _run_set "$ci_only_rel" "${ci_only_suites[@]}" || rc=$?
+  wait "$held_pid" || rc=$?
+  held_pid=
+  cat -- "$held_log"
   ((status != 0)) || status=$rc
+  _require_unchanged || ((status != 0)) || status=1
 fi
 exit "$status"
