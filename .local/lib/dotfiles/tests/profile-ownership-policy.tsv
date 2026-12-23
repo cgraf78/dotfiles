@@ -95,7 +95,6 @@ dev	agent-tooling	.config/dot/merge-hooks.d/superpowers/**
 dev	agent-tooling	.config/ds/profile.conf
 dev	agent-tooling	.config/gstack-register/**
 dev	agent-tooling	.config/hive-memory/**
-dev	agent-tooling	.grok/skills/**
 dev	agent-tooling	.local/bin/hm
 dev	agent-tooling	.local/lib/dotfiles/doctor.d/40-agent-hooks.sh
 dev	agent-tooling	.local/lib/dotfiles/doctor.d/lib/agent-hooks.sh
