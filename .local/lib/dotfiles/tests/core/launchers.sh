@@ -431,6 +431,41 @@ EOF
   _assert_not_contains "git launcher nested probe: no marker skips Sapling" \
     "sl:root --config ui.color=never" "$(cat "$_git_nested_probe_log")"
 
+  # A Git directory has no work tree. Commands there must reach that
+  # repository, never the base client: this deletes a branch of the same name.
+  local _git_bare_where _git_bare_dir _git_bare_out _git_bare="$TEST_HOME/git/bare probe.git"
+  local _git_bare_side="$TEST_HOME/git/bare-side"
+  mkdir -p "$_git_bare_side"
+  "$BIN_DIR/git" init -q --bare "$_git_bare"
+  "$BIN_DIR/git" init -q "$_git_bare_side"
+  $GIT branch keep-me
+  for _git_bare_where in "$_git_bare" "$_git_bare/refs/heads" "$_git_bare_side/.git"; do
+    _git_bare_dir=$_git_bare_side/.git
+    [[ $_git_bare_where == "$_git_bare"* ]] && _git_bare_dir=$_git_bare
+    _git_bare_out=$("$BIN_DIR/git" -C "$_git_bare_where" rev-parse --absolute-git-dir 2>&1)
+    _assert_eq "git launcher Git directory: -C reaches ${_git_bare_where#"$TEST_HOME"/}" \
+      "$(_test_realpath "$_git_bare_dir")" "$_git_bare_out"
+    _git_bare_out=$(cd "$_git_bare_where" && "$BIN_DIR/git" rev-parse --absolute-git-dir 2>&1)
+    _assert_eq "git launcher Git directory: cwd reaches ${_git_bare_where#"$TEST_HOME"/}" \
+      "$(_test_realpath "$_git_bare_dir")" "$_git_bare_out"
+  done
+  "$BIN_DIR/git" -C "$_git_bare" branch -D keep-me >/dev/null 2>&1
+  _assert_eq "git launcher Git directory: a branch delete spares the base client" \
+    keep-me "$($GIT branch --list --format='%(refname:short)' keep-me)"
+  $GIT branch -q -D keep-me
+  # Git refuses a bare repository found this way; so must the launcher.
+  _git_bare_out=$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.bareRepository GIT_CONFIG_VALUE_0=explicit \
+    "$BIN_DIR/git" -C "$_git_bare" rev-parse --absolute-git-dir 2>&1)
+  _assert_contains "git launcher Git directory: a refused bare repository is not replaced" \
+    "safe.bareRepository" "$_git_bare_out"
+  _git_bare_out=$("$BIN_DIR/git" -C "$TEST_HOME/.dotfiles" rev-parse --show-toplevel 2>&1)
+  _assert_eq "git launcher Git directory: the base client's own keeps its work tree" \
+    "$(_test_realpath "$TEST_HOME")" "$_git_bare_out"
+  mkdir -p "$TEST_HOME/git/not-a-repo/objects"
+  _git_bare_out=$("$BIN_DIR/git" -C "$TEST_HOME/git/not-a-repo" rev-parse --absolute-git-dir 2>&1)
+  _assert_eq "git launcher Git directory: a lookalike still falls back to dotfiles" \
+    "$(_test_realpath "$TEST_HOME/.dotfiles")" "$_git_bare_out"
+
   _git_hg_probe_cache=$(_tmpdir)
   _git_hg_probe_root="$TEST_HOME/git/hg-worktree"
   _git_hg_probe_leaf="$_git_hg_probe_root/project/src"
