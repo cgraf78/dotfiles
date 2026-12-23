@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+# with-process-dump-test — time limit, process report, and cleanup of the
+# wrapper that bounds the cold bootstrap jobs.
+# shellcheck disable=SC1091 # Shared suite helper resolves beside this file.
+. "${BASH_SOURCE[0]%/*}/helpers.sh"
+
+WRAPPER=${BASH_SOURCE[0]%/*}/with-process-dump
+FIXTURE=$(_tmpdir)
+# macOS' own Bash is 3.2, which a fresh host may use for the wrapper.
+INTERPRETER=/bin/bash
+[[ -x $INTERPRETER ]] || INTERPRETER=$BASH
+
+# A suite must not act as root, and sudo would also skip the stand-in tools
+# below, because it searches its own PATH.
+mkdir "$FIXTURE/bin"
+printf '#!/bin/sh\nexit 1\n' >"$FIXTURE/bin/sudo"
+chmod +x "$FIXTURE/bin/sudo"
+PATH=$FIXTURE/bin:$PATH
+
+# Run the wrapper with its output in files, so that a process it failed to stop
+# cannot hold a command substitution open.
+_run_wrapper() {
+  TMPDIR=$FIXTURE "$INTERPRETER" "$WRAPPER" "$@" >"$FIXTURE/out" 2>"$FIXTURE/err"
+}
+
+# Wait up to 10 seconds for command "$@" to succeed.
+_await() {
+  local deadline=$((SECONDS + 10))
+  until "$@"; do
+    ((SECONDS < deadline)) || return 1
+    sleep 0.1
+  done
+}
+
+# True when process $1 is gone or only waits for its parent to collect it.
+_stopped() {
+  local state
+  state=$(ps -o stat= -p "$1" 2>/dev/null)
+  [[ -z $state || $state == *Z* ]]
+}
+
+for bad in '' 0 -5 1.5 ten 100000; do
+  _run_wrapper "$bad" touch "$FIXTURE/ran"
+  _assert_exit "limit '$bad' is refused" 2 $?
+done
+_run_wrapper 5
+_assert_exit "a missing command is refused" 2 $?
+_assert_file_missing "a refused call runs nothing" "$FIXTURE/ran"
+
+# A command that ends in time is unchanged by the wrapper.
+# shellcheck disable=SC2016 # The child expands its own arguments.
+printf 'typed\n' | _run_wrapper 60 bash -c 'read -r line; echo "$line|$1|$2"; echo note >&2; exit 7' \
+  _ 'two words' ''
+_assert_exit "a finished command keeps its status" 7 "${PIPESTATUS[1]}"
+_assert_file_content "a finished command keeps its input, arguments, and output" \
+  'typed|two words|' "$FIXTURE/out"
+_assert_file_content "a finished command adds no report" note "$FIXTURE/err"
+_run_wrapper 60 "$FIXTURE/absent"
+_assert_exit "a command that cannot start keeps the shell's status" 127 $?
+
+# The tree a stalled bootstrap leaves: a command waiting for a child, and a
+# grandchild that ignores TERM and loses its parent when the others stop.
+cat >"$FIXTURE/stall" <<'SH'
+#!/usr/bin/env bash
+exec 9>"$1/held-open"
+bash -c 'trap "" TERM; echo "$$" >"$1/stubborn"; while :; do sleep 1; done' _ "$1" &
+echo "$$" >"$1/leader"
+wait
+SH
+chmod +x "$FIXTURE/stall"
+_run_wrapper 5 "$FIXTURE/stall" "$FIXTURE"
+_assert_exit "a stalled command ends with the timeout status" 124 $?
+report=$(<"$FIXTURE/err")
+leader=$(<"$FIXTURE/leader")
+stubborn=$(<"$FIXTURE/stubborn")
+_assert_contains "the report names its limit" 'still running after 5 seconds' "$report"
+_assert_contains "the report describes the command" "=== process $leader: " "$report"
+_assert_contains "the report describes its descendants" "=== process $stubborn: " "$report"
+_assert_contains "the report is complete" '=== end of dump ===' "$report"
+if [[ -d /proc/self/task ]]; then
+  _assert_contains "the report says what each thread waits for" "  thread $leader " "$report"
+fi
+if [[ -d /proc/self/task ]] || command -v lsof >/dev/null 2>&1; then
+  _assert_contains "the report lists open files" "$FIXTURE/held-open" "$report"
+fi
+for pid in "$leader" "$stubborn"; do
+  _stopped "$pid"
+  _assert_exit "process $pid of the stalled command is stopped" 0 $?
+done
+
+# Stopping a process can make it start another, and a probe can hang too.
+mkdir "$FIXTURE/slow"
+printf '#!/bin/sh\necho "$$" >>"%s"\nexec sleep 120\n' "$FIXTURE/probes" |
+  tee "$FIXTURE/slow/readlink" >"$FIXTURE/slow/lsof"
+chmod +x "$FIXTURE/slow/readlink" "$FIXTURE/slow/lsof"
+cat >"$FIXTURE/late" <<'SH'
+#!/usr/bin/env bash
+late() {
+  sleep 120 &
+  echo "$!" >"$1/late-child"
+  sleep 1
+  exit 1
+}
+trap 'late "$1"' TERM
+while :; do sleep 0.1; done
+SH
+chmod +x "$FIXTURE/late"
+started=$SECONDS
+PATH=$FIXTURE/slow:$PATH WITH_PROCESS_DUMP_REPORT_SECONDS=5 _run_wrapper 3 "$FIXTURE/late" "$FIXTURE"
+_assert_exit "a hung probe does not prevent the stop" 124 $?
+_assert_eq "a hung probe does not delay the stop" yes \
+  "$( ((SECONDS - started < 60)) && echo yes)"
+_assert_contains "an unfinished report says so" 'report unfinished after 5 seconds' "$(<"$FIXTURE/err")"
+late_child=$(<"$FIXTURE/late-child")
+_assert_eq "the stop made the command start a child" yes \
+  "$([[ $late_child =~ ^[0-9]+$ ]] && echo yes)"
+_await _stopped "$late_child"
+_assert_exit "a child started during the stop is stopped" 0 $?
+
+_all_probes_stopped() {
+  local probe
+  while read -r probe; do _stopped "$probe" || return 1; done <"$FIXTURE/probes"
+}
+_await _all_probes_stopped
+_assert_exit "the report leaves no probe behind" 0 $?
+
+# A signal to the wrapper alone ends it. Its watchdog must follow, not act on
+# whoever gets that process ID next.
+TMPDIR=$FIXTURE "$INTERPRETER" "$WRAPPER" 3 sleep 8 >/dev/null 2>"$FIXTURE/err" &
+wrapper=$!
+_watchdog() { ps -A -o pid= -o ppid= | awk -v parent="$wrapper" '$2 == parent { print $1 }'; }
+_both_started() { (($(_watchdog | wc -l) == 2)); }
+_await _both_started
+children=$(_watchdog)
+kill -TERM "$wrapper"
+wait "$wrapper" 2>/dev/null
+_assert_exit "a signal ends the wrapper" 143 $?
+_only_the_command_left() {
+  local pid left=0
+  for pid in $children; do _stopped "$pid" || left=$((left + 1)); done
+  ((left <= 1))
+}
+_await _only_the_command_left
+_assert_exit "the watchdog ends with the wrapper" 0 $?
+_command_ended() { for pid in $children; do _stopped "$pid" || return 1; done; }
+_await _command_ended
+_assert_file_content "a watchdog without its wrapper reports nothing" '' "$FIXTURE/err"
+
+set -- "$FIXTURE"/with-process-dump.*
+_assert_file_missing "no run leaves its marker file" "$1"
+
+_test_summary

@@ -126,6 +126,12 @@ provider. Test fixtures therefore exercise the same current repository set as
 `dot update` without depending on a runner's pre-existing dotfiles setup or
 maintainer-updated cross-repository SHA files.
 
+The cold bootstrap jobs run under `with-process-dump SECONDS COMMAND`. A
+bootstrap that outlives its limit fails with status 124, after the log lists
+the processes it left, what each one waits for, and its open files. One known
+cause is a runner with a very slow package mirror: look for a package manager
+at the end of the process tree before suspecting Dot or Shdeps.
+
 The installed-profile gate runs real unfiltered `dot test --list` discovery
 and then executes `dot test` in isolated base, editor, and dev homes. The
 update fixture also exercises a dev-to-editor-to-base downgrade, including a
