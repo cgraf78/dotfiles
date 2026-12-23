@@ -466,6 +466,28 @@ EOF
   _assert_eq "git launcher Git directory: a lookalike still falls back to dotfiles" \
     "$(_test_realpath "$TEST_HOME/.dotfiles")" "$_git_bare_out"
 
+  # A linked worktree whose repository is gone. Commands in its subdirectories
+  # must fail as they do in its root, not act on the base client.
+  local _git_dead="$TEST_HOME/git/dead-worktree" _git_dead_where _git_dead_rc
+  mkdir -p "$_git_dead/sub/dir"
+  printf 'gitdir: %s\n' "$TEST_HOME/git/gone/.git/worktrees/dead" >"$_git_dead/.git"
+  $GIT branch keep-me
+  for _git_dead_where in "$_git_dead" "$_git_dead/sub/dir"; do
+    _git_bare_out=$("$BIN_DIR/git" -C "$_git_dead_where" branch -D keep-me 2>&1)
+    _git_dead_rc=$?
+    _assert_eq "git launcher broken checkout: ${_git_dead_where#"$TEST_HOME"/} fails" \
+      128 "$_git_dead_rc"
+    # The wording differs between Git versions.
+    _assert_contains "git launcher broken checkout: ${_git_dead_where#"$TEST_HOME"/} shows Git's reason" \
+      "repository" "$_git_bare_out"
+  done
+  ln -sfn "$TEST_HOME/git/gone/.git" "$_git_dead/.git"
+  "$BIN_DIR/git" -C "$_git_dead/sub/dir" branch -D keep-me >/dev/null 2>&1
+  _assert_eq "git launcher broken checkout: a dangling .git link fails too" 128 "$?"
+  _assert_eq "git launcher broken checkout: the base client keeps its branch" \
+    keep-me "$($GIT branch --list --format='%(refname:short)' keep-me)"
+  $GIT branch -q -D keep-me >/dev/null 2>&1
+
   _git_hg_probe_cache=$(_tmpdir)
   _git_hg_probe_root="$TEST_HOME/git/hg-worktree"
   _git_hg_probe_leaf="$_git_hg_probe_root/project/src"
