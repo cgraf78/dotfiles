@@ -78,8 +78,10 @@ dot_core_test_static() {
     '.local/lib/dotfiles/tests/checkout-ci-candidate' "$workflow"
   _assert_contains "CI workflow: prepares the exact Termux candidate head" \
     'termux-host-command:' "$workflow"
-  _assert_contains "CI workflow: Termux runs the top-level suites one at a time" \
-    'DOT_TEST_JOBS=1 .local/lib/dotfiles/tests/run-ci --top-level' "$workflow"
+  _assert_contains "CI workflow: Termux runs the top-level suites three at a time" \
+    'DOT_TEST_JOBS=3 .local/lib/dotfiles/tests/run-ci --top-level' "$workflow"
+  _assert_contains "CI workflow: Termux gives those suites four cores" \
+    'termux-cores: 4' "$workflow"
   _assert_contains "CI workflow: every Dot invocation enters the resolved wrapper" \
     "stack-dot-runtime control-plane-run-ci" "$workflow"
   # The cold bootstrap guards the README one-liner on a brand-new host. These

@@ -14,9 +14,10 @@ locally with `DOT_TEST_TESTS_DIR=~/.local/lib/dotfiles/tests/ci-only dot test`; 
 skips without the resolved runtime.
 
 The Termux leg runs the top-level suites through `run-ci --top-level` with
-`DOT_TEST_JOBS=1`, after `dot update` (which installs the declared tools the
-suites use) and `android-ci-smoke`; a parallel run
-on a real phone gets the whole Termux app killed by Android. CI installs
+`DOT_TEST_JOBS=3`, after `dot update` (which installs the declared tools the
+suites use) and `android-ci-smoke`. CI starts them over adb, outside the Termux
+app. On a phone they are the app's own processes, and Android kills the whole
+app for running too many, so `dot test` runs one suite at a time there. CI installs
 Termux's GitHub build, which can execute binaries in app data directly, so it
 cannot reproduce the Google Play build's exec shim. The base static suite
 therefore rejects a bare `env -i` (use `_env_clean` or `DOT_TEST_ENV_CLEAN`)

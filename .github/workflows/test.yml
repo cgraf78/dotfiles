@@ -98,9 +98,12 @@ jobs:
                 "$DOT_STACK_DOT_BIN" update
               PATH="$dot_bin_dir:$HOME/.local/bin:$PATH" \
                 bash .local/lib/dotfiles/tests/android-ci-smoke
-              # The top-level suites, one at a time: a parallel run on a
-              # real phone gets the whole Termux app killed by Android.
-              DOT_TEST_JOBS=1 .local/lib/dotfiles/tests/run-ci --top-level
+              # The top-level suites, three at a time on the four cores below.
+              # CI starts them over adb, outside the Termux app, where Android
+              # should not count them against the app. On a phone it does, and
+              # kills the whole app, so `dot test` itself defaults to one suite
+              # at a time there.
+              DOT_TEST_JOBS=3 .local/lib/dotfiles/tests/run-ci --top-level
             '
       termux-host-command: |-
         set -euo pipefail
@@ -110,6 +113,8 @@ jobs:
       # a suite runtime no dependency declares. jq is required before
       # update so the control-plane Dot release download can authenticate.
       termux-profiles: base,jq,python,tmux,ripgrep,hostname
+      # All of the hosted runner's cores; the default is two.
+      termux-cores: 4
 
   wezterm-install:
     name: WezTerm Shdeps install / Ubuntu
