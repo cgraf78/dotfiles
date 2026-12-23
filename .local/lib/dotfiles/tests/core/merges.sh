@@ -1218,18 +1218,37 @@ EOF
     }
     karabiner_ok_status=0
     HOME="$karabiner_home" PATH="$karabiner_bin:$PATH" _run_karabiner_merge_for_test || karabiner_ok_status=$?
-    unset -f _run_karabiner_merge_for_test merge 2>/dev/null
     _assert_exit "karabiner merge: successful merge reports success" \
       0 "$karabiner_ok_status"
     karabiner_output=$(jq -c . "$karabiner_home/.config/karabiner/karabiner.json")
     _assert_contains "karabiner merge: local-only profile preserved" \
       '{"name":"Local Only"}' "$karabiner_output"
-    _assert_contains "karabiner merge: matching source profile replaces local stale copy" \
-      '{"name":"Source Replacement","selected":true}' "$karabiner_output"
+    _assert_contains "karabiner merge: matching profile is replaced but stays unselected" \
+      '{"name":"Source Replacement","selected":false}' "$karabiner_output"
     _assert_not_contains "karabiner merge: stale local profile copy removed" \
       '"stale":true' "$karabiner_output"
     _assert_contains "karabiner merge: source-only profile appended" \
       '{"name":"Source Only"}' "$karabiner_output"
+
+    # A replaced file has another inode number.
+    karabiner_inode=$(ls -i "$karabiner_home/.config/karabiner/karabiner.json")
+    HOME="$karabiner_home" PATH="$karabiner_bin:$PATH" _run_karabiner_merge_for_test
+    _assert_exit "karabiner merge: repeated merge reports success" 0 "$?"
+    _assert_eq "karabiner merge: unchanged config is not replaced" \
+      "$karabiner_inode" "$(ls -i "$karabiner_home/.config/karabiner/karabiner.json")"
+    _assert_eq "karabiner merge: unchanged config leaves no temporary file" \
+      "karabiner.json" "$(ls -A "$karabiner_home/.config/karabiner")"
+
+    # A profile without the key is not selected; a new one brings its own value.
+    printf '%s\n' '{"profiles": [{"name": "Local Only", "selected": true}, {"name": "Source Only"}]}' \
+      >"$karabiner_home/.config/karabiner/karabiner.json"
+    printf '%s\n' '{"profiles": [{"name": "Source Only", "selected": true}, {"name": "Source New", "selected": true}]}' \
+      >"$karabiner_home/.config/dot/merge-hooks.d/karabiner/profiles.d/10-profiles.json"
+    HOME="$karabiner_home" PATH="$karabiner_bin:$PATH" _run_karabiner_merge_for_test
+    unset -f _run_karabiner_merge_for_test merge 2>/dev/null
+    _assert_eq "karabiner merge: only a new profile brings its selection" \
+      '[{"name":"Local Only","selected":true},{"name":"Source Only"},{"name":"Source New","selected":true}]' \
+      "$(jq -c .profiles "$karabiner_home/.config/karabiner/karabiner.json")"
   else
     echo "  SKIP: Karabiner merge hook assertions (jq unavailable)"
   fi

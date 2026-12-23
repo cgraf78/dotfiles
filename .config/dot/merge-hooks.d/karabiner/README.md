@@ -4,6 +4,10 @@ This directory declares the `karabiner` merge-hook instance. Its declarative
 source is the ordered `profiles.d/` family in this directory. Each JSON file
 uses the native Karabiner top-level shape with a `profiles` array.
 
+An update replaces the content of a profile declared here, but not which
+profile is selected: pick another one in Karabiner and it stays. A declared
+profile's own `selected` value applies only when the profile is first added.
+
 The executable hook implementation lives at
 `~/.local/lib/dotfiles/merge-hooks.d/karabiner.sh`.
 
