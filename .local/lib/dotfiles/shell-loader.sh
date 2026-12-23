@@ -37,7 +37,7 @@ _shell_load_env() {
   # Suspend tracing like nounset below. SHELL_LOADER_TRACE=1 keeps it on.
   local _shell_env_xtrace=0
   case $- in *x*)
-    if [ -z "${SHELL_LOADER_TRACE:-}" ]; then
+    if [ "${SHELL_LOADER_TRACE:-}" != 1 ]; then
       _shell_env_xtrace=1
       { set +x; } 2>/dev/null
     fi
