@@ -1,7 +1,8 @@
 # iTerm2 merge hook
 
 During `dot update` on macOS, this hook publishes the managed **Dotfiles**
-Dynamic Profile and explicitly selects it through `Default Bookmark Guid`.
+Dynamic Profile and selects it through `Default Bookmark Guid` when it adds the
+profile. After that your choice of default stays.
 It preserves the old Windows (Dotfiles) profile's GUID and output filename so
 saved references continue to work while the profile is renamed in place.
 Other profiles and unrelated application preferences remain unchanged.
@@ -18,7 +19,7 @@ Sources:
 - `profiles.d/*.json`: ordered Dynamic Profile inputs; numeric prefixes are
   stripped from destination filenames. Custom profiles are validated and
   copied unchanged. `Dotfiles Appearance: true` applies the shared settings;
-  `Dotfiles Default: true` selects that profile as default. Metadata is removed
+  `Dotfiles Default: true` selects that profile as default when it is added. Metadata is removed
   from the published JSON. The last default-marked source wins; duplicate
   GUIDs or multiple defaults within one source are errors. In a keyboard
   action, `Dotfiles Profile: true` fills its Text with that profile's GUID.

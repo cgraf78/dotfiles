@@ -51,6 +51,24 @@ class TerminalProfileTest(unittest.TestCase):
         self.assertEqual(font["$objects"][1]["NSSize"], self.appearance["macos_font_size"])
         self.assertIsInstance(font["$objects"][1]["NSSize"], float)
 
+    def test_later_choice_of_default_and_startup_stays(self):
+        merged = self.merge()
+        merged["Default Window Settings"] = "Clear Dark"
+        merged["Startup Window Settings"] = "Built-in profile that is not listed"
+        merged["Window Settings"]["Dotfiles"] = {"name": "Dotfiles", "stale": True}
+        again = self.merge(merged)
+        self.assertEqual(again["Default Window Settings"], "Clear Dark")
+        self.assertEqual(again["Startup Window Settings"], "Built-in profile that is not listed")
+        self.assertNotIn("stale", again["Window Settings"]["Dotfiles"])
+
+    def test_missing_selection_is_filled_in(self):
+        merged = self.merge()
+        del merged["Default Window Settings"]
+        merged["Startup Window Settings"] = "Pro"
+        again = self.merge(merged)
+        self.assertEqual(again["Default Window Settings"], "Dotfiles")
+        self.assertEqual(again["Startup Window Settings"], "Pro")
+
     def test_preserves_existing_profiles_and_unrelated_preferences(self):
         original = copy.deepcopy(self.original)
         merged = self.merge()
