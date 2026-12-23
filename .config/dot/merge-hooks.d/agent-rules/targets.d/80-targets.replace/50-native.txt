@@ -1,7 +1,6 @@
 $HOME/.claude/CLAUDE.md
 $HOME/.codex/AGENTS.md
 $HOME/.config/opencode/AGENTS.md
-$HOME/.gemini/GEMINI.md
 $HOME/.config/muse/AGENTS.md
 $HOME/.grok/rules/agent-rules.md
 $HOME/.pi/agent/AGENTS.md

@@ -83,12 +83,12 @@ _assert_contains "agent rules: scope avoids generated target edits" \
 # OpenCode can fall back to Claude's global file today, but that compatibility
 # path is optional runtime behavior. A native target keeps the shared rules
 # available if compatibility is disabled and makes ownership visible to doctor
-# and operators alongside the Claude, Codex, and Gemini targets.
+# and operators alongside the Claude and Codex targets.
 _assert_contains "agent rules: native profile includes OpenCode" \
   '$HOME/.config/opencode/AGENTS.md' "$(cat "$NATIVE_TARGETS")"
 # Muse reads its config-home AGENTS.md as user-global rules; a native target
 # keeps the shared rules available without relying on another agent's
-# directory, alongside the Claude, Codex, Gemini, and OpenCode targets.
+# directory, alongside the Claude, Codex, and OpenCode targets.
 _assert_contains "agent rules: native profile includes Muse" \
   '$HOME/.config/muse/AGENTS.md' "$(cat "$NATIVE_TARGETS")"
 # Grok always scans $GROK_HOME/rules/ (default ~/.grok/rules/) for *.md; it

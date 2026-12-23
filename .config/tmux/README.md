@@ -131,7 +131,7 @@ tmux over SSH) contributes its name, in pane order; shells and short-lived
 commands such as `git`, `make`, or `less` never do, so tabs do not flicker
 while a side shell works. A window of plain shells falls back to the active
 pane's directory. The agents AgentGuard integrates (`claude`, `codex`,
-`gemini`, `grok`, `muse`, `opencode`, `pi`) always count by name, because some,
+`grok`, `muse`, `opencode`, `pi`) always count by name, because some,
 such as muse, draw inline without mouse reporting. A versioned binary such
 as `muse-bin-1.4.3-R5018.1`, whose name changes on every upgrade, is shown as
 the bare agent name; names that merely start with one, such as `museum`, are not. Sandboxes, SSH transports, and interpreters (`bwrap`,
@@ -243,10 +243,9 @@ and on an Interrupt or failed-request event for runtimes that report one
 enabled. Claude reports no event for an Esc interrupt. When Esc dismisses a
 prompt, its idle notification about 60 seconds later clears the busy mark; when
 Esc interrupts a running tool, no hook fires at all, so the pane stays busy
-until the next prompt or turn. Gemini and
-Grok report no interrupt or other turn-ending event, so after an Esc their
-panes stay busy until the next turn or the session ends. A busy pane is blue
-only while it shows no other dot.
+until the next prompt or turn. Grok reports no interrupt or other turn-ending
+event, so after an Esc its panes stay busy until the next turn or the session
+ends. A busy pane is blue only while it shows no other dot.
 Only the pane terminal's foreground agent changes the mark, so an agent it
 launches (a reviewer, a memory classifier), which inherits the pane but not its
 terminal, cannot set or clear it, nor mark the pane pending; Codex's

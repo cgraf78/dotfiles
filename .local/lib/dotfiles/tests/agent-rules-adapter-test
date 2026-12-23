@@ -282,7 +282,7 @@ _assert_file_content "agent rules adapter: unsafe manifest is not handed to the 
   "" "$call_log"
 chmod 600 "$manifest"
 
-printf '%s\n' '$HOME/.gemini/GEMINI.md' >>"$target_root/50-native.txt"
+printf '%s\n' '$HOME/.unlisted-agent/AGENTS.md' >>"$target_root/50-native.txt"
 _check_with 0
 _assert_eq "agent rules adapter: installed check rejects source-manifest drift" \
   "manifest-mismatch" "$check_reply"
@@ -410,7 +410,7 @@ _doctor_with 0
 _assert_contains "agent rules doctor: a public manifest is a failing row" \
   $'fail\tgenerated policy permissions are unsafe' "$doctor_rows"
 chmod 600 "$manifest"
-printf '%s\n' '$HOME/.gemini/GEMINI.md' >>"$target_root/50-native.txt"
+printf '%s\n' '$HOME/.unlisted-agent/AGENTS.md' >>"$target_root/50-native.txt"
 _doctor_with 0
 _assert_contains "agent rules doctor: a stale manifest is a failing row" \
   $'fail\tgenerated policy manifest is stale' "$doctor_rows"
