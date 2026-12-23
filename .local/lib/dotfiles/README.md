@@ -14,6 +14,8 @@ those interfaces execute.
 - `git-credential-github-pat` is the Git credential helper the
   `github-transport` merge hook registers for HTTPS accounts; it answers
   GitHub requests from `~/.config/gh/github-pat`.
+- `ssh-github-443` tells SSH config whether GitHub answers on port 443, for
+  networks that drop port 22.
 - `shell-grok-rc.sh` detects and strips the Grok installer block in the thin
   shell loaders; the `grok-rc` merge hook and the dev overlay's grok/agent
   wrappers strip, `dot doctor` only reports.

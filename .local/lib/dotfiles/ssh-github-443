@@ -1,0 +1,27 @@
+#!/bin/sh
+# Reach GitHub's SSH server on port 443, for networks that drop port 22.
+#
+#   ssh-github-443 check     succeed if the server answers there
+#   ssh-github-443 connect   join stdin and stdout to it, as a ProxyCommand
+#
+# SSH config runs `check` before every connection to GitHub, and stays on port
+# 22 when it fails. So a host without nc, or whose network does not offer this
+# port, connects as it always did.
+host=ssh.github.com
+
+case ${1:-} in
+  check)
+    command -v nc >/dev/null 2>&1 || exit 1
+    # A scan proves that an SSH server answers, where an open port may belong to
+    # a web proxy, and -T limits the connection attempt on every system. Older
+    # versions report a failed scan as success, so look at the output.
+    [ -n "$(ssh-keyscan -T 3 -t ed25519 -p 443 "$host" 2>/dev/null </dev/null)" ]
+    ;;
+  connect)
+    exec nc "$host" 443
+    ;;
+  *)
+    echo "usage: ssh-github-443 check|connect" >&2
+    exit 2
+    ;;
+esac
