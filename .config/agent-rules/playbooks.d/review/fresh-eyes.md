@@ -1,7 +1,7 @@
 # Adversarial Review
 
 <!-- agent-rule-id: review-adversarial-fresh-eyes -->
-<!-- agent-rule-trigger: Completing non-trivial work or starting changes to process lifecycles, networking, connection handling, concurrency, hooks, or guards -->
+<!-- agent-rule-trigger: Planning or completing non-trivial work, or starting changes to process lifecycles, networking, connection handling, concurrency, hooks, or guards -->
 
 Before calling work complete, run a mix of adversarial expert subagent
 reviewers by default; only a truly small change (below) may instead get a
@@ -14,6 +14,8 @@ distinct axes instead of asking several generalists the same broad question.
   concurrency, or the behavior of hooks or guards, have reviewers challenge
   a short written design before implementation. Cover the approach, failure
   modes, and compatibility. Still review the finished change.
+- Also have the plan reviewed before building when it spans several pull
+  requests or the user asked for a plan. Bring them the reviewed version.
 - Scale the review to risk. A truly small change is a typo, comment, or
   formatting fix, or a one-line change whose effect is confined to its stated
   target; rewording a rule or playbook changes agent behavior and is not
@@ -35,9 +37,17 @@ distinct axes instead of asking several generalists the same broad question.
 - Treat reviewer output as evidence to triage, not as truth. Validate material
   findings against the code and discard low-confidence or change-for-change's
   sake suggestions.
-- After actionable fixes, rerun affected checks. For high-risk work or an
-  explicitly requested independent-review gate, continue with a new independent
-  pass until the current diff receives a clean review.
+- After actionable fixes, rerun affected checks. Start another round only when
+  the last one found a blocker, the change was materially altered since, or the
+  user asked for one. A blocker is a wrong result, data loss, a security or
+  privacy hole, a broken contract, a harmful side effect, or missing coverage
+  of a real risk. For high-risk work, that round uses a reviewer who has not
+  seen the change.
+- Stop when a round finds no blockers and nothing material changed since. Fix a
+  nit only in lines you are already changing, and never start a round for nits.
+- Say in your final report, without being asked, which axes were reviewed, how
+  many rounds ran, the verdict, and what changed because of it. If no review
+  ran, say so and why.
 - Do not delegate when the user explicitly asks for no extra review, the work
   is an urgent operational command, the runtime cannot run subagents, the
   reviewer would need unavailable tools or private context, or the workflow

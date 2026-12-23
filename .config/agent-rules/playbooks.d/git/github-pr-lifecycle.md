@@ -42,6 +42,10 @@ explicit and verifiable.
   upstream configuration for feature-branch publication.
 - After pushing, verify that the destination branch resolves to the intended
   commit and that the pull request head matches it.
+- Where the repository runs CI, open the pull request as a draft once local
+  checks pass and the privacy and repository-boundary review is finished, so CI
+  runs while expert review continues. Push fixes in batches. Mark it ready when
+  review has no blockers; a draft cannot be landed.
 
 ## Format the pull request
 
@@ -97,9 +101,27 @@ pass on the commit you pushed.
 
 ## Land and clean up
 
-- Monitor checks as described above and review feedback. Enable auto-merge
-  only when it is part of the repository's established policy and the requested
-  work includes landing.
+- Monitor checks as described above and review feedback.
+- In a repository under the user's own account, merging your own finished pull
+  request is part of the work and needs no separate approval. Merge once the
+  review in `review/fresh-eyes.md` is done with its blockers fixed, a public
+  repository's full diff, commits, and pull request text were checked for
+  private content, and the checks are green on the current head (or the
+  repository has no CI and local tests pass). Leave it open and say why when:
+  - the user or a coordinator asked to hold it, or to look at or test it first;
+  - merging would trigger something that needs its own approval, such as a
+    release or a change to a live system;
+  - it changes agent rules or playbooks, permissions, secrets, or repository
+    visibility and the user has not confirmed that change;
+  - it is a large cutover, or changes interactive behavior the user will want to
+    try first;
+  - it deletes or migrates data, or needs a decision only the user can make;
+  - someone else, or another agent, owns the pull request.
+- In any other repository, merge only when the user asks. This covers GitHub
+  only: publishing a release and landing in another review system keep their
+  own rules.
+- Enable auto-merge only when it is part of the repository's established policy
+  and you may merge under the rules above.
 - After merge, remove the completed worktree together with its merged local
   branch, using the host's landing or cleanup tooling scoped to that one
   worktree (an on-demand playbook names it when it is installed), with the

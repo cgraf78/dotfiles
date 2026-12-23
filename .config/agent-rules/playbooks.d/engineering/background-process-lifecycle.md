@@ -1,7 +1,7 @@
 # Background Process Lifecycle
 
 <!-- agent-rule-id: engineering-background-process-lifecycle -->
-<!-- agent-rule-trigger: Launching, supervising, cancelling, or testing background processes -->
+<!-- agent-rule-trigger: Launching, supervising, cancelling, or testing background processes, or writing timers or delayed callbacks -->
 
 Treat every spawned process as an owned resource with an explicit lifecycle.
 Design normal completion, partial startup, failure, and cancellation together.
@@ -17,6 +17,10 @@ Design normal completion, partial startup, failure, and cancellation together.
   child must also terminate its descendants.
 - Give concurrent invocations distinct state. Include a stable resource
   identity plus an invocation-specific component when paths can overlap.
+- Revalidate every handle a delayed callback uses. Timers, deferred work, and
+  completions can outlive resources.
+- Guard timers and event loops with an in-flight flag to skip overlapping
+  runs and avoid unbounded queues.
 
 ## Shut down completely
 
