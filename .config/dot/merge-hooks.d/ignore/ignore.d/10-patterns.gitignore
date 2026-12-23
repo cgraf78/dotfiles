@@ -61,7 +61,6 @@ __pycache__/
 go/
 
 # Claude Code runtime data
-.claude/agent-market/
 .claude/backups/
 .claude/cache/
 .claude/debug/
@@ -111,7 +110,6 @@ go/
 .vscode-remote/
 .cursor-server/
 .antigravity-server/
-.dotsync/conflicts/
 .nuget/
 .ruff_cache/
 .solargraph/cache/
