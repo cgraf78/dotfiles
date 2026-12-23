@@ -83,7 +83,6 @@ dev	agent-tooling	.config/agent-rules/rules.d/015-hive-memory.md
 dev	agent-tooling	.config/agent-rules/rules.d/025-gstack.md
 dev	agent-tooling	.config/dot/merge-hooks.d/claude/**
 dev	agent-tooling	.config/dot/merge-hooks.d/codex/**
-dev	agent-tooling	.config/dot/merge-hooks.d/gemini/**
 dev	agent-tooling	.config/dot/merge-hooks.d/grok-config/**
 dev	agent-tooling	.config/dot/merge-hooks.d/grok/**
 dev	agent-tooling	.config/dot/merge-hooks.d/gstack/**
@@ -103,7 +102,6 @@ dev	agent-tooling	.local/lib/dotfiles/doctor.d/lib/dev-common.sh
 dev	agent-tooling	.local/lib/dotfiles/doctor.d/lib/hive-memory.sh
 dev	agent-tooling	.local/lib/dotfiles/merge-hooks.d/claude.sh
 dev	agent-tooling	.local/lib/dotfiles/merge-hooks.d/codex.sh
-dev	agent-tooling	.local/lib/dotfiles/merge-hooks.d/gemini.sh
 dev	agent-tooling	.local/lib/dotfiles/merge-hooks.d/grok-config.sh
 dev	agent-tooling	.local/lib/dotfiles/merge-hooks.d/grok.sh
 dev	agent-tooling	.local/lib/dotfiles/merge-hooks.d/gstack.sh
