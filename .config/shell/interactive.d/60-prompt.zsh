@@ -11,6 +11,8 @@
 # process substitutions out of $! and the job table, so there is no
 # parent-side handle to kill on cancel.
 zmodload zsh/system 2>/dev/null
+# $EPOCHSECONDS times commands. Without it every prompt prints a math error.
+zmodload -F zsh/datetime p:EPOCHSECONDS 2>/dev/null
 
 __git_prompt_result=""
 __git_prompt_fd=""
@@ -95,8 +97,8 @@ __prompt_precmd() {
   local rc=$? elapsed=$((EPOCHSECONDS - ${__cmd_start:-$EPOCHSECONDS}))
   __cmd_start=$EPOCHSECONDS
   if ((elapsed >= 2)); then
-    # Pre-color with dim + \001/\002 wrappers so ZLE counts correctly.
-    __cmd_time=$'\001\033[2m\002 '"${elapsed}s"$'\001\033[0m\002'
+    # Dim, inside %{...%} so ZLE counts only the text.
+    __cmd_time=$'%{\033[2m%} '"${elapsed}s"$'%{\033[0m%}'
   else
     __cmd_time=""
   fi
