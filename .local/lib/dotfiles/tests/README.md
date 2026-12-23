@@ -7,10 +7,10 @@ every executable suite owned by the top-level repository.
 Suites that only make sense with the resolved CI runtime live in `ci-only/`.
 Dot discovers only top-level `*-test` files, so local `dot test` runs never
 list them. The inventory still names them, and CI selects them explicitly:
-`run-ci` runs a second `dot test` invocation scoped to `ci-only/` on every
-shell platform. The installed-profile gate only checks that its homes do not
-discover them. Run one locally
-with `DOT_TEST_TESTS_DIR=~/.local/lib/dotfiles/tests/ci-only dot test`; it
+`run-ci` runs a second `dot test` invocation scoped to `ci-only/` alongside the
+main one on every shell platform, and prints its report last. The
+installed-profile gate only checks that its homes do not discover them. Run one
+locally with `DOT_TEST_TESTS_DIR=~/.local/lib/dotfiles/tests/ci-only dot test`; it
 skips without the resolved runtime.
 
 The Termux leg runs the top-level suites through `run-ci --top-level` with

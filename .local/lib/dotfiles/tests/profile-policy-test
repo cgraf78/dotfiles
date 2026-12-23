@@ -149,20 +149,60 @@ _check_run_ci_sets() {
   printf '%s\n' \
     '#!/usr/bin/env bash' \
     'if [[ $1 == version ]]; then' \
+    '  [[ ! -e $RUNNER_LOG.swapped ]] || exit 1' \
     '  printf "dot 20260101-000000-0123abcd (fake)\n"' \
     '  exit 0' \
     'fi' \
     'set_dir=${DOT_TEST_TESTS_DIR#"$RUNNER_ROOT"/.local/lib/dotfiles/}' \
     'tag=${DOT_STACK_DOT_RELEASE_TAG-unset}' \
     'printf "%s|%s|%s\n" "$set_dir" "$*" "$tag" >>"$RUNNER_LOG"' \
+    'printf "report of %s\n" "$set_dir"' \
+    '# Each set waits here for the other, so it only passes if they overlap.' \
+    'if [[ -n ${RUNNER_MEET:-} ]]; then' \
+    '  : >"$RUNNER_MEET/${set_dir##*/}"' \
+    '  for _ in $(seq 200); do' \
+    '    if [[ -e $RUNNER_MEET/tests && -e $RUNNER_MEET/ci-only ]]; then' \
+    '      [[ $set_dir != tests ]] || eval "${RUNNER_SPOIL:-}"' \
+    '      exit 0' \
+    '    fi' \
+    '    sleep 0.05' \
+    '  done' \
+    '  exit 5' \
+    'fi' \
+    '# Once both sets run, the main one signals run-ci and keeps going, as real' \
+    '# suites would. With RUNNER_AGAIN, a second signal arrives while the' \
+    '# CI-only set is still stopping.' \
+    'stop() {' \
+    '  if [[ -n ${RUNNER_AGAIN:-} ]]; then' \
+    '    [[ $set_dir != tests ]] || kill -TERM "$PPID"' \
+    '    [[ $set_dir == tests ]] || sleep 1' \
+    '  fi' \
+    '  echo stopped >>"$RUNNER_LOG"' \
+    '  exit 143' \
+    '}' \
+    'if [[ -n ${RUNNER_SIGNAL:-} ]]; then' \
+    '  trap stop TERM' \
+    '  : >"$RUNNER_HANG/${set_dir##*/}"' \
+    '  for _ in $(seq 300); do' \
+    '    if [[ $set_dir == tests && -e $RUNNER_HANG/ci-only && -z ${sent:-} ]]; then' \
+    '      sent=1' \
+    '      kill -"$RUNNER_SIGNAL" "$PPID"' \
+    '    fi' \
+    '    sleep 0.05' \
+    '  done' \
+    '  echo finished >>"$RUNNER_LOG"' \
+    '  exit 5' \
+    'fi' \
     '[[ " ${RUNNER_FAIL_SETS:-} " != *" $set_dir "* ]] || {' \
     '  [[ $set_dir == tests ]] && exit 3' \
     '  exit 4' \
     '}' >"$fake_dot/dot"
   chmod 0755 "$fake_dot/dot"
 
+  local runner_mode=
   _run_ci_fixture() {
     : >"$runner_log"
+    # shellcheck disable=SC2086 # An empty mode must pass no argument.
     env -u DOT_STACK_GROUP -u DOT_STACK_DOT_ORIGIN \
       -u DOT_STACK_DOT_RELEASE_REPO \
       -u DOT_TEST_TESTS_DIR -u DOTFILES_CANDIDATE_SHA \
@@ -171,15 +211,81 @@ _check_run_ci_sets() {
       DOT_STACK_DOT_SHA=0123abcd00000000000000000000000000000000 \
       DOT_STACK_DOT_ROOT="$fake_dot" DOT_STACK_DOT_BIN="$fake_dot/dot" \
       DOT_STACK_DOT_RELEASE_TAG=20260101-000000-0123abcd \
-      PATH="$fake_dot:$PATH" "$@" "$runner_tests/run-ci" 2>&1
+      PATH="$fake_dot:$PATH" "$@" "$runner_tests/run-ci" $runner_mode 2>&1
   }
 
   runner_status=0
   runner_output=$(_run_ci_fixture) || runner_status=$?
   _assert_exit 'run-ci runs the top-level and CI-only sets' 0 "$runner_status"
   _assert_eq 'run-ci selects each set from its own discovery directory' \
-    $'tests|test alpha|unset\ntests/ci-only|test beta|unset' \
-    "$(<"$runner_log")"
+    $'tests/ci-only|test beta|unset\ntests|test alpha|unset' \
+    "$(LC_ALL=C sort "$runner_log")"
+  _assert_eq 'run-ci prints the CI-only report after the top-level one' \
+    $'report of tests\nreport of tests/ci-only' "$runner_output"
+
+  runner_status=0
+  runner_output=$(_run_ci_fixture env RUNNER_MEET="$(_tmpdir)") ||
+    runner_status=$?
+  _assert_exit 'run-ci runs the two sets at the same time' 0 "$runner_status"
+
+  local signal again expected
+  for signal in 'TERM 143' 'INT 130' 'INT 130 again'; do
+    read -r signal expected again <<<"$signal"
+    runner_status=0
+    runner_output=$(_run_ci_fixture env RUNNER_HANG="$(_tmpdir)" \
+      RUNNER_SIGNAL="$signal" RUNNER_AGAIN="$again") || runner_status=$?
+    signal+=${again:+ then TERM}
+    _assert_exit "run-ci on $signal: exits with the signal status" \
+      "$expected" "$runner_status"
+    _assert_eq "run-ci on $signal: stops both sets before it exits" \
+      $'stopped\nstopped' "$(grep -v '|' "$runner_log")"
+    _assert_contains "run-ci on $signal: shows how far the CI-only set got" \
+      'report of tests/ci-only' "$runner_output"
+  done
+
+  # A main suite that changes the runtime or the checkout after the CI-only set
+  # has started must still fail the run.
+  runner_status=0
+  # shellcheck disable=SC2016 # The fake Dot expands its own variables.
+  runner_output=$(_run_ci_fixture env RUNNER_MEET="$(_tmpdir)" \
+    RUNNER_SPOIL=': >"$RUNNER_LOG.swapped"') || runner_status=$?
+  rm -f "$runner_log.swapped"
+  _assert_exit 'run-ci fails when a suite changes the runtime' 1 "$runner_status"
+  _assert_contains 'run-ci explains the changed runtime' \
+    'resolved Dot runtime changed during test execution' "$runner_output"
+
+  git -C "$runner_root" init --quiet
+  git -C "$runner_root" add -A
+  git -C "$runner_root" -c user.name=test -c user.email=test@example.invalid \
+    commit --quiet -m fixture
+  local runner_sha
+  runner_sha=$(git -C "$runner_root" rev-parse HEAD)
+  runner_status=0
+  runner_output=$(_run_ci_fixture env GITHUB_ACTIONS=true \
+    DOTFILES_CANDIDATE_SHA="$runner_sha" RUNNER_MEET="$(_tmpdir)") ||
+    runner_status=$?
+  _assert_exit 'run-ci accepts a clean candidate checkout' 0 "$runner_status"
+  runner_status=0
+  # shellcheck disable=SC2016 # The fake Dot expands its own variables.
+  runner_output=$(_run_ci_fixture env GITHUB_ACTIONS=true \
+    DOTFILES_CANDIDATE_SHA="$runner_sha" RUNNER_MEET="$(_tmpdir)" \
+    RUNNER_SPOIL=': >"$RUNNER_ROOT/stray"') || runner_status=$?
+  rm -f "$runner_root/stray"
+  _assert_exit 'run-ci fails when a suite leaves a file in the checkout' 1 \
+    "$runner_status"
+  _assert_contains 'run-ci names the leftover file' '?? stray' "$runner_output"
+
+  for runner_mode in --ci-only --top-level; do
+    runner_status=0
+    runner_output=$(_run_ci_fixture) || runner_status=$?
+    _assert_exit "run-ci $runner_mode succeeds" 0 "$runner_status"
+    case $runner_mode in
+      --ci-only) set -- 'tests/ci-only|test beta|unset' ;;
+      --top-level) set -- 'tests|test alpha|unset' ;;
+    esac
+    _assert_eq "run-ci $runner_mode runs only that set" "$1" "$(<"$runner_log")"
+  done
+  runner_mode=
 
   # The fake exits 3 for a failing top-level set, 4 for a failing CI-only set.
   runner_status=0
