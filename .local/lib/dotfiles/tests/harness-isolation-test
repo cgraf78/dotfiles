@@ -31,8 +31,14 @@ if [[ "${DOT_TEST:-0}" = 1 ]]; then
   IFS=: read -r runner_source_bin runner_git_bin _ <<<"$PATH"
   _assert_eq "harness runtime: source launchers remain first" \
     "$SOURCE_HOME/.local/bin" "$runner_source_bin"
+  # The runner makes a directory that holds only Git. On macOS it can instead
+  # name the directory of the Git behind Apple's /usr/bin/git shim.
+  runner_git_expected="${TMPDIR%/*}/system-git"
+  if [[ "${OSTYPE:-}" == darwin* && "$runner_git_bin" != "$runner_git_expected" ]]; then
+    runner_git_expected=$(env -u GIT_EXEC_PATH /usr/bin/git --exec-path)
+  fi
   _assert_eq "harness runtime: isolated Git backend follows launchers" \
-    "${TMPDIR%/*}/system-git" "$runner_git_bin"
+    "$runner_git_expected" "$runner_git_bin"
   if [[ -x $runner_git_bin/git && ! -d $runner_git_bin/git ]]; then
     _pass "harness runtime: isolated Git backend is executable"
   else
