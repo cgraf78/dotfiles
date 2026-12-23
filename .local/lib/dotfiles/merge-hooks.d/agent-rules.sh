@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 dot_hook_source merge-hooks.d/lib/compat.sh || return
 dot_hook_source merge-hooks.d/lib/agent-rules-budget.sh || return
+dot_hook_source merge-hooks.d/lib/agent-presence.sh || return
 
 # shellcheck shell=bash
 # Resolve dotfiles-owned rule policy for the standalone agent-rules-sync provider.
@@ -94,10 +95,53 @@ _dot_agent_rules_emit_playbooks() {
   done <<<"$listing"
 }
 
+# Report whether there is something to keep: the file exists and the last
+# update selected it. A file the owner deleted must not come back while its
+# agent is absent. An unreadable manifest counts as a selection, so losing it
+# cannot remove a file.
+_dot_agent_rules_was_written() {
+  local target="$1" installed="$2"
+  [[ -e "$target" ]] || return 1
+  [[ ! -r "$installed" ]] || grep -Fxq -- $'target-file\t'"$target" "$installed"
+}
+
+# Decide whether a target belongs in the manifest. A target whose agent is not
+# in the agent table is unconditional. An agent must be missing on two updates
+# in a row before its target goes: a package manager removes a program for a
+# moment while it replaces it. The first miss leaves a marker in the manifest,
+# as a comment the provider skips. A check only reports what an update would
+# still accept, so it never counts as a miss itself.
+#
+# Args: $1 = target, $2 = installed manifest, $3 = update or check
+_dot_agent_rules_target_wanted() {
+  local target="$1" installed="$2" mode="$3" agent marker
+  _dot_agent_for_target "$target" || return 0
+  agent="$REPLY"
+  _dot_agent_presence "$agent"
+  case $? in
+    0) return 0 ;;
+    1) ;;
+    *)
+      _dot_agent_rules_was_written "$target" "$installed"
+      return
+      ;;
+  esac
+  _dot_agent_rules_was_written "$target" "$installed" || return 1
+  marker=$'# agent-missing\t'"$agent"
+  if [[ "$mode" == update && -r "$installed" ]] &&
+    grep -Fxq -- "$marker" "$installed"; then
+    _DOT_AGENT_RULES_DROPPED+=("$agent"$'\t'"$target")
+    return 1
+  fi
+  printf '%s\n' "$marker"
+}
+
 _dot_agent_rules_emit_targets() {
-  local listing conf line target
+  local installed="$1" mode="$2" listing conf line target
   local -A seen=()
 
+  _DOT_AGENT_RULES_DROPPED=()
+  _dot_agent_load || return 1
   listing=$(_dot_agent_rules_target_confs) || return 1
   while IFS= read -r conf; do
     [[ -n "$conf" ]] || continue
@@ -109,13 +153,15 @@ _dot_agent_rules_emit_targets() {
       _dot_agent_rules_manifest_field_valid "$target" || return 1
       [[ -n "${seen[$target]+x}" ]] && continue
       seen[$target]=1
+      _dot_agent_rules_target_wanted "$target" "$installed" "$mode" || continue
       printf 'target-file\t%s\n' "$target"
     done <"$conf"
   done <<<"$listing"
 }
 
+# Args: $1 = destination, $2 = installed manifest, $3 = update or check
 _dot_agent_rules_build_manifest() {
-  local destination="$1" rule_root playbook_root
+  local destination="$1" installed="$2" mode="$3" rule_root playbook_root
 
   rule_root="$HOME/.config/agent-rules/rules.d"
   playbook_root=$(_dot_playbook_root) || return 1
@@ -129,7 +175,7 @@ _dot_agent_rules_build_manifest() {
       printf 'playbook-root\t%s\n' "$playbook_root" &&
       _dot_agent_rules_emit_rules &&
       _dot_agent_rules_emit_playbooks "$playbook_root" &&
-      _dot_agent_rules_emit_targets
+      _dot_agent_rules_emit_targets "$installed" "$mode"
   } >"$destination"
 }
 
@@ -147,7 +193,7 @@ _dot_agent_rules_write_manifest() {
   dot_sibling_tmp_for "$manifest" || return 1
   tmp="$REPLY"
 
-  _dot_agent_rules_build_manifest "$tmp" || {
+  _dot_agent_rules_build_manifest "$tmp" "$manifest" update || {
     rm -f "$tmp"
     return 1
   }
@@ -207,9 +253,12 @@ _dot_agent_rules_check_installed() {
   REPLY='temporary-workspace-failed'
   work=$(mktemp -d 2>/dev/null || mktemp -d -t dot-agent-rules-check) || return 1
 
-  if ! _dot_agent_rules_build_manifest "$work/expected.tsv"; then
+  # A missing-agent marker is bookkeeping between updates, not policy.
+  if ! _dot_agent_rules_build_manifest "$work/expected.tsv" "$manifest" check; then
     REPLY='source-selection-failed'
-  elif ! dot_config_files_equal "$work/expected.tsv" "$manifest"; then
+  elif ! sed '/^# agent-missing/d' "$work/expected.tsv" >"$work/expected.policy" ||
+    ! sed '/^# agent-missing/d' "$manifest" >"$work/installed.policy" ||
+    ! dot_config_files_equal "$work/expected.policy" "$work/installed.policy"; then
     REPLY='manifest-mismatch'
   else
     "$provider" check --manifest "$manifest" >"$work/check.out" 2>"$work/check.err"
@@ -255,7 +304,7 @@ _dot_agent_rules_check_installed() {
 
 merge() {
   _dot_tool_present agent-rules || return 0
-  local provider manifest
+  local provider manifest dropped
   provider=$(command -v agent-rules-sync) || return 0
 
   _dot_agent_rules_write_manifest || {
@@ -265,5 +314,8 @@ merge() {
   manifest="$REPLY"
 
   dot_hook_log "  Agent rules"
+  for dropped in "${_DOT_AGENT_RULES_DROPPED[@]+"${_DOT_AGENT_RULES_DROPPED[@]}"}"; do
+    dot_hook_log "    ${dropped%%$'\t'*} is not installed; removing its rules: ${dropped#*$'\t'}"
+  done
   "$provider" --manifest "$manifest"
 }

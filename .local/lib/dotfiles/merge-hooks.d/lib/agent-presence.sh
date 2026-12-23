@@ -1,0 +1,149 @@
+# shellcheck shell=bash
+# Decide whether a coding agent is present on this host.
+#
+# Policy written for an agent that is not here clutters its config directory
+# and comes back after the owner removes it. Policy missing for an agent that
+# is here is worse, so the answer has three values and only a clear "absent"
+# may remove anything.
+#
+# What identifies an agent is data in agent-rules/agents.d, so an overlay can
+# add a location without this file knowing it. The agent-rules README there
+# describes the row format. The content of an agent's config directory is
+# deliberately not a signal: other hooks write there whether or not the agent
+# is installed, so our own files would keep themselves alive.
+
+# One entry per row: `<agent> TAB <kind> TAB <value>`, with HOME expanded.
+_DOT_AGENT_ROWS=()
+
+# Set REPLY to the agent that reads a target file, or fail when none is known.
+_dot_agent_for_target() {
+  local target="$1" row
+  for row in "${_DOT_AGENT_ROWS[@]+"${_DOT_AGENT_ROWS[@]}"}"; do
+    [[ "$row" == *$'\ttarget\t'"$target" ]] || continue
+    REPLY=${row%%$'\t'*}
+    return 0
+  done
+  return 1
+}
+
+# Load every agents.d row. Fail on anything unreadable or malformed: skipping
+# one row could hide the only sign of an agent and so remove its policy.
+_dot_agent_load() {
+  local root="$HOME/.config/dot/merge-hooks.d/agent-rules/agents.d"
+  local file agent kind value text
+  _DOT_AGENT_ROWS=()
+
+  # Without the table no target has a known agent, and callers then write all
+  # of them, as they did before the table existed.
+  [[ -e "$root" || -L "$root" ]] || return 0
+  if [[ ! -d "$root" || ! -r "$root" || ! -x "$root" ]]; then
+    dot_hook_warn "    warning: cannot read the agent table: $root"
+    return 1
+  fi
+  for file in "$root"/*.txt; do
+    # An unmatched pattern stays literal; a dangling overlay link does not
+    # exist either, but its signals are missing and that must not pass.
+    [[ -e "$file" || -L "$file" ]] || continue
+    text=$(cat -- "$file" 2>/dev/null) || {
+      dot_hook_warn "    warning: cannot read the agent table: $file"
+      return 1
+    }
+    while read -r agent kind value; do
+      [[ -n "$agent" && "$agent" != '#'* ]] || continue
+      # A trailing comment or carriage return would become part of the value,
+      # which would then match nothing.
+      if [[ "$agent" == *[!a-z0-9-]* || -z "$value" ||
+        "$value" == *[$'\t\r']* || "$value" == *' #'* ]]; then
+        kind=invalid
+      fi
+      case "$kind" in
+        command) [[ "$value" != */* ]] || kind=invalid ;;
+        target | path | ignore)
+          value=$(dot_expand_home "$value") && [[ "$value" == /* ]] || kind=invalid
+          ;;
+        *) kind=invalid ;;
+      esac
+      if [[ "$kind" == target ]]; then
+        # Two agents sharing one file would need both answers; no agent does.
+        ! _dot_agent_for_target "$value" || [[ "$REPLY" == "$agent" ]] || kind=invalid
+      fi
+      if [[ "$kind" == invalid ]]; then
+        dot_hook_warn "    warning: invalid agent table row in $file: $agent"
+        return 1
+      fi
+      _DOT_AGENT_ROWS+=("$agent"$'\t'"$kind"$'\t'"$value")
+    done <<<"$text"
+  done
+}
+
+# A container can share the home of a host whose agents it cannot see.
+_dot_agent_in_container() {
+  [[ -e /.dockerenv || -e /run/.containerenv ]]
+}
+
+_dot_agent_path_ignored() {
+  local candidate="$1" ignored
+  shift
+  for ignored in "$@"; do
+    [[ "$candidate" == "$ignored" || "$candidate" -ef "$ignored" ]] && return 0
+  done
+  return 1
+}
+
+# Return 0 when the agent is present, 1 when it is absent, and 2 when this run
+# cannot tell. On 2 a caller must leave things as they are: create nothing and
+# remove nothing. A caller that removes on 1 should want the same answer from
+# two separate runs, because an agent disappears for a moment while its package
+# manager replaces it.
+#
+# Call _dot_agent_load first. An agent without a command or path row is 2.
+_dot_agent_presence() {
+  local agent="$1" row kind value directory candidate search
+  local signals=0 unsure=0
+  local -a names=() patterns=() ignored=() directories=()
+
+  for row in "${_DOT_AGENT_ROWS[@]+"${_DOT_AGENT_ROWS[@]}"}"; do
+    [[ "$row" == "$agent"$'\t'* ]] || continue
+    row=${row#*$'\t'}
+    kind=${row%%$'\t'*}
+    value=${row#*$'\t'}
+    case "$kind" in
+      command) names+=("$value") signals=1 ;;
+      path) patterns+=("$value") signals=1 ;;
+      ignore) ignored+=("$value") ;;
+    esac
+  done
+  ((signals)) || return 2
+
+  # Walk PATH here rather than use `command -v`, which stops at the first
+  # match: an ignored wrapper may stand in front of the real program.
+  search="$PATH:"
+  while [[ -n "$search" ]]; do
+    directory=${search%%:*}
+    search=${search#*:}
+    [[ "$directory" == /* && -d "$directory" ]] && directories+=("$directory")
+  done
+  for directory in "${directories[@]+"${directories[@]}"}"; do
+    [[ -x "$directory" ]] || unsure=1
+    for value in "${names[@]+"${names[@]}"}"; do
+      candidate="$directory/$value"
+      [[ -f "$candidate" && -x "$candidate" ]] || continue
+      _dot_agent_path_ignored "$candidate" "${ignored[@]+"${ignored[@]}"}" && continue
+      return 0
+    done
+  done
+
+  # Rows may hold glob patterns, for example for a versioned directory. An
+  # empty IFS keeps a home directory with spaces in one word.
+  local IFS=
+  for value in "${patterns[@]+"${patterns[@]}"}"; do
+    # shellcheck disable=SC2086 # pattern expansion is the point
+    for candidate in $value; do
+      [[ -e "$candidate" ]] && return 0
+    done
+  done
+
+  _dot_agent_in_container && unsure=1
+  ((unsure == 0)) || return 2
+  return 1
+}

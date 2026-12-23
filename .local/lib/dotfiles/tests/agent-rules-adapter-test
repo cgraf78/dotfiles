@@ -101,6 +101,15 @@ if [[ "${1:-}" == check ]]; then
 fi
 if [[ "${1:-}" == --manifest && -n "${2:-}" ]]; then
   cp "$2" "$DOT_TEST_AGENT_RULES_SYNC_MANIFEST_COPY"
+  # The hook looks at the files of the last update, so presence cases need them.
+  if [[ -n "${DOT_TEST_AGENT_RULES_SYNC_FILES:-}" ]]; then
+    rm -f "$DOT_TEST_AGENT_RULES_SYNC_FILES"
+    while IFS=$'\t' read -r kind target _; do
+      [[ "$kind" == target-file ]] || continue
+      mkdir -p "${target%/*}"
+      : >"$target"
+    done <"$2"
+  fi
 fi
 exit "${DOT_TEST_AGENT_RULES_SYNC_STATUS:-0}"
 EOF
@@ -512,5 +521,196 @@ hook=$real_hook
 _assert_not_contains "agent rules doctor: a hook without the budget helpers reports no size" \
   "budget" "$doctor_rows"
 rm -f "$claude_target"
+
+# Agent presence. The table below names invented agents, so no agent on the
+# machine running this suite can change a result. The hook's whole decision is
+# which targets the manifest selects; the scripted provider writes and removes
+# files accordingly.
+# Cases below assert failing statuses, so they collect them instead of exiting.
+set +e
+agents_root="$fixture_home/.config/dot/merge-hooks.d/agent-rules/agents.d"
+agents_file="$agents_root/50-native.txt"
+agent_bin="$fixture_home/agent bin"
+agent_target="$fixture_home/.fake/AGENTS.md"
+plain_target="$fixture_home/.always/AGENTS.md"
+presence_log="$work/presence.log"
+mkdir -p "$agents_root" "$agent_bin"
+printf '%s\n' '$HOME/.fake/AGENTS.md' '$HOME/.always/AGENTS.md' >"$target_root/50-native.txt"
+_write_agents() {
+  printf '%s\n' '# comment' '' 'fake target $HOME/.fake/AGENTS.md' "$@" >"$agents_file"
+}
+_install_agent() {
+  mkdir -p "${1%/*}"
+  printf '#!/bin/sh\n' >"$1"
+  chmod +x "$1"
+}
+
+# Args: $1 = PATH, $2 = yes when the run is in a container, $3 = hook function
+_run_presence() {
+  local path="$1" container="${2:-no}" action="${3:-merge}"
+  (
+    HOME="$fixture_home"
+    PATH="$path"
+    unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME
+    export HOME PATH
+    export DOT_OVERLAY_MANIFEST="$fixture_home/.local/state/dot/overlay-links"
+    export DOT_TEST_AGENT_RULES_SYNC_LOG="$call_log"
+    export DOT_TEST_AGENT_RULES_SYNC_MANIFEST_COPY="$manifest_copy"
+    export DOT_TEST_AGENT_RULES_SYNC_FILES="$agent_target"
+    _log() { printf '%s\n' "$*"; }
+    _warn() { printf '%s\n' "$*"; }
+    source "$hook"
+    # The suite itself may run in a container.
+    if [[ "$container" == yes ]]; then
+      _dot_agent_in_container() { return 0; }
+    else
+      _dot_agent_in_container() { return 1; }
+    fi
+    "$action"
+  ) >"$presence_log" 2>&1
+}
+_selected() {
+  if grep -Fxq -- $'target-file\t'"$1" "$manifest"; then echo yes; else echo no; fi
+}
+_update() {
+  local description="$1" expected="$2"
+  shift 2
+  _run_presence "$@"
+  _assert_exit "agent presence: $description: update succeeds" 0 "$?"
+  _assert_eq "agent presence: $description" "$expected" "$(_selected "$agent_target")"
+}
+
+short_path="$mock_bin:$DOT_TEST_SYSTEM_PATH"
+shell_path="$agent_bin:$short_path"
+_write_agents 'fake command fake-agent'
+rm -f "$manifest"
+
+_update "an absent agent gets no rules" no "$short_path"
+_assert_eq "agent presence: a target without an agent is always written" yes \
+  "$(_selected "$plain_target")"
+_install_agent "$agent_bin/fake-agent"
+_update "an agent installed later gets its rules" yes "$shell_path"
+_assert_not_contains "agent presence: a present agent has no missing marker" \
+  "agent-missing" "$(<"$manifest")"
+
+rm -f "$agent_bin/fake-agent"
+_run_presence "$shell_path" no _dot_agent_rules_check_installed
+_assert_exit "agent presence: doctor accepts an agent missing since the update" 0 "$?"
+_update "one miss keeps the rules" yes "$shell_path"
+_run_presence "$shell_path" no _dot_agent_rules_check_installed
+_assert_exit "agent presence: doctor accepts the missing marker" 0 "$?"
+_install_agent "$agent_bin/fake-agent"
+_update "an agent that returns keeps its rules" yes "$shell_path"
+rm -f "$agent_bin/fake-agent"
+_update "misses count only in a row" yes "$shell_path"
+_update "a second miss in a row removes the rules" no "$shell_path"
+_assert_contains "agent presence: the removal is reported" \
+  "fake is not installed; removing its rules: $agent_target" "$(<"$presence_log")"
+_run_presence "$shell_path" no _dot_agent_rules_check_installed
+_assert_exit "agent presence: doctor accepts the removal" 0 "$?"
+_install_agent "$agent_bin/fake-agent"
+_run_presence "$shell_path" no _dot_agent_rules_check_installed
+_assert_exit "agent presence: doctor reports an agent without rules" 1 "$?"
+
+# The owner removes the agent together with its files: they must not return.
+_update "a present agent's rules are written again" yes "$shell_path"
+rm -f "$agent_bin/fake-agent" "$agent_target"
+_update "a deleted file of an absent agent does not come back" no "$shell_path"
+_install_agent "$agent_bin/fake-agent"
+
+# Cron's PATH is shorter than a shell's. A `path` row makes both agree.
+_write_agents 'fake command fake-agent' 'fake path $HOME/agent*/fake-agent'
+_update "a shell finds the command" yes "$shell_path"
+_update "cron finds it through its path row" yes "$short_path"
+_update "cron finds it again" yes "$short_path"
+_run_presence "$shell_path" no _dot_agent_rules_check_installed
+_assert_exit "agent presence: doctor in a shell agrees with cron" 0 "$?"
+
+# An overlay adds a signal in its own file.
+_write_agents 'fake command fake-agent'
+printf '%s\n' 'fake path $HOME/app/agent.txt' >"$agents_root/80-overlay.txt"
+rm -f "$agent_bin/fake-agent"
+mkdir -p "$fixture_home/app"
+: >"$fixture_home/app/agent.txt"
+_update "an overlay's signal counts" yes "$short_path"
+rm -f "$agents_root/80-overlay.txt"
+
+# An ignored wrapper is no proof, directly or through a link, but the real
+# program behind it on PATH is.
+_write_agents 'fake command fake-agent' 'fake ignore $HOME/agent bin/fake-agent'
+_install_agent "$agent_bin/fake-agent"
+rm -f "$manifest" "$agent_target"
+_update "an ignored wrapper does not count" no "$shell_path"
+mkdir -p "$fixture_home/links" "$fixture_home/real"
+ln -s "$agent_bin/fake-agent" "$fixture_home/links/fake-agent"
+_update "a link to an ignored wrapper does not count" no "$fixture_home/links:$short_path"
+_install_agent "$fixture_home/real/fake-agent"
+_update "the program behind a wrapper counts" yes \
+  "$agent_bin:$fixture_home/real:$short_path"
+rm -f "$fixture_home/real/fake-agent" "$agent_bin/fake-agent"
+
+# Unsure leaves things as they are, however often it is the answer.
+_unsure_case() {
+  local description="$1" container="$2" run
+  rm -f "$manifest" "$agent_target"
+  _update "$description creates nothing" no "$short_path" "$container"
+  : >"$agent_target"
+  printf 'target-file\t%s\n' "$agent_target" >>"$manifest"
+  for run in first second third; do
+    _update "$description keeps existing rules, $run run" yes "$short_path" "$container"
+  done
+  rm -f "$agent_target"
+  _update "$description does not restore a deleted file" no "$short_path" "$container"
+}
+_write_agents 'fake command fake-agent'
+_unsure_case "a container" yes
+_write_agents
+_unsure_case "an agent without a signal" no
+if [[ "$(id -u)" -ne 0 ]]; then
+  _write_agents 'fake command fake-agent'
+  mkdir -p "$fixture_home/closed"
+  chmod 000 "$fixture_home/closed"
+  short_path="$fixture_home/closed:$short_path"
+  _unsure_case "an unsearchable PATH directory" no
+  short_path="$mock_bin:$DOT_TEST_SYSTEM_PATH"
+  chmod 700 "$fixture_home/closed"
+fi
+
+# Without an installed manifest, an existing file is what must not vanish.
+_write_agents 'fake command fake-agent'
+rm -f "$manifest"
+mkdir -p "${agent_target%/*}"
+: >"$agent_target"
+_update "a lost manifest does not remove an existing file" yes "$short_path"
+rm -f "$agent_target"
+
+# A signal that cannot be read may be the only one, so nothing may change.
+_run_presence "$short_path"
+cp "$manifest" "$last_good"
+_broken_table_case() {
+  : >"$call_log"
+  _run_presence "$short_path"
+  _assert_exit "agent presence: $1 fails the hook" 2 "$?"
+  _assert_file_content "agent presence: $1 keeps the last manifest" \
+    "$(<"$last_good")" "$manifest"
+  _assert_file_content "agent presence: $1 starts no provider" "" "$call_log"
+}
+ln -s "$work/no-such-table" "$agents_root/80-overlay.txt"
+_broken_table_case "a dangling table link"
+rm -f "$agents_root/80-overlay.txt"
+for row in 'fake unknown value' 'fake command' 'fake command a/b' 'fake path relative' \
+  'Fake command x' 'fake path $HOME/x # note' $'fake command x\r' 'other target $HOME/.fake/AGENTS.md'; do
+  _write_agents "$row"
+  _broken_table_case "the row '$row'"
+done
+if [[ "$(id -u)" -ne 0 ]]; then
+  _write_agents 'fake command fake-agent'
+  chmod 000 "$agents_file"
+  _broken_table_case "an unreadable table"
+  chmod 600 "$agents_file"
+  chmod 000 "$agents_root"
+  _broken_table_case "an unreadable table directory"
+  chmod 700 "$agents_root"
+fi
 
 _test_summary
