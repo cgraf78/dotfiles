@@ -86,6 +86,13 @@ The hook then treats each target in `targets.d/` like this:
 A file you delete yourself does not come back while its agent is absent or
 unsure.
 
+Another hook that writes files for one agent uses the same answers from
+`lib/agent-presence.sh`, after `_dot_agent_load`: it creates files when
+`_dot_agent_presence` returns 0, removes its own files when `_dot_agent_gone`
+succeeds, and otherwise leaves them. Every update records each absent agent in
+the manifest, `# agent-missing` first and `# agent-gone` from the second miss in
+a row, also for agents without a target here.
+
 An unreadable or malformed file fails the hook and keeps the last rules. An
 agent's config directory is never a sign that the agent is installed, because
 other hooks write there too. An agent installed later gets its rules at the

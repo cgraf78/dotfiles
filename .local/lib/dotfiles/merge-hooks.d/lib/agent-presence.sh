@@ -147,3 +147,25 @@ _dot_agent_presence() {
   ((unsure == 0)) || return 2
   return 1
 }
+
+# The manifest is generated state rather than user configuration: its records
+# contain resolved overlay paths which can differ across machines and runs.
+_dot_agent_rules_manifest_path() {
+  dot_xdg_path state "dot/agent-rules-sync-manifest-v1.tsv"
+}
+
+# Succeed only when an agent is absent now and was absent on two updates in a
+# row, so that another hook may remove what it wrote for that agent. The
+# agent-rules hook counts the misses in its manifest. Hooks run in parallel, and
+# this one may read the manifest of this update or of the last; both are right,
+# because only a second miss writes the marker.
+#
+# Call _dot_agent_load first.
+_dot_agent_gone() {
+  local agent="$1" answer=0 manifest
+  _dot_agent_presence "$agent" || answer=$?
+  ((answer == 1)) || return 1
+  _dot_agent_rules_manifest_path || return 1
+  manifest="$REPLY"
+  [[ -r "$manifest" ]] && grep -Fxq -- $'# agent-gone\t'"$agent" "$manifest"
+}
