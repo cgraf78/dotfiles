@@ -41,11 +41,24 @@ file, so root's crontab needs `/root/.config/gh/github-pat`. Without a token,
 scheduled `dot update` runs make anonymous GitHub API calls, which share one
 60-per-hour quota per public IP.
 
+The same fragment sets `SHDEPS_GITHUB_TOKEN_FILE` to the file's path, so shdeps
+can read the token when it needs one instead of relying on the exported value.
+
+To replace the token, run `set-github-token` in a terminal. It asks for the new
+one without showing it, checks it with GitHub, and stores it in this file and in
+GitHub CLI's own `hosts.yml`. Add `--repo OWNER/NAME` for each private
+repository it must be able to read.
+
 The base `gh-token` merge hook preserves an existing token file and repairs its
 mode to `0600` during `dot update`. When the file is missing, it can seed it
 from GitHub CLI's local `hosts.yml` if Mike Farah's `yq` is available. Missing
 files, missing tokens, unavailable YAML tooling, or parse failures skip seeding
-quietly. Base does not install `gh` or `yq` for this integration, and neither
+quietly. Once the file exists, the hook copies its token into `hosts.yml` when
+that file changed, because `gh` cannot read `github-pat`. It never copies the
+other way: `gh auth login` stores a broad token that must not replace a
+deliberately narrow one. A token in `hosts.yml` that did not come from the file
+is kept and reported once. So is the file as a whole when `gh` knows several
+accounts, because nothing says whose token the file then holds. Base does not install `gh` or `yq` for this integration, and neither
 shell startup nor the seed hook invokes `gh auth token` or accesses a keyring.
 Shell startup only reads the file; interactive shells also repair its mode,
 while non-interactive shells avoid spawning `chmod` on every command.

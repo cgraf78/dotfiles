@@ -3,6 +3,8 @@
 # overrides in every mode and keep credential-store access out of startup.
 
 if [ -f "$HOME/.config/gh/github-pat" ]; then
+  # A path, not the credential: shdeps reads the file when it needs a token.
+  _shell_env_set SHDEPS_GITHUB_TOKEN_FILE "${SHDEPS_GITHUB_TOKEN_FILE:-$HOME/.config/gh/github-pat}"
   # Keep a hand-written token owner-only, but repair the mode only in
   # interactive shells. env.d also loads in every non-interactive bash
   # (BASH_ENV) and zsh (~/.zshenv), where chmod would fork on each agent tool

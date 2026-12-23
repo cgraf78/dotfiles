@@ -32,6 +32,8 @@ export PYTHONDONTWRITEBYTECODE=1
 # The suite shell itself has already loaded env.d at startup, and zsh children
 # still read $HOME/.zshenv, so use a fixture HOME or `zsh -f` where it matters.
 unset BASH_ENV ENV
+# Names the developer's token file; no suite may authenticate with it.
+unset SHDEPS_GITHUB_TOKEN_FILE
 
 # Whether the suite runs inside Termux on Android. The PREFIX spelling is the
 # same signal android-ci-smoke and the runtime resolver use.

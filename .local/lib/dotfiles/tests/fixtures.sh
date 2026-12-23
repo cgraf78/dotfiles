@@ -38,8 +38,10 @@ dot_fixture_copy_core() {
     "$TEST_HOME/.local/lib/dotfiles/"
   # Shared base helpers that extensions load from the extension root too:
   # the Grok loader helper serves the grok-rc merge hook, the doctor shell
-  # check, and the dev overlay's grok/agent wrappers.
+  # check, and the dev overlay's grok/agent wrappers. The token library serves
+  # the gh-token merge hook.
   cp "$source_home/.local/lib/dotfiles/shell-grok-rc.sh" \
+    "$source_home/.local/lib/dotfiles/github-token.sh" \
     "$TEST_HOME/.local/lib/dotfiles/"
   # A composed installed HOME adds capability extensions as managed symlinks.
   # Core fixtures exercise only the base-owned copies; capability owners run

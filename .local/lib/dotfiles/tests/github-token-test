@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # github-token-test — base GitHub credential loading and safe local seeding.
 # shellcheck disable=SC1091 # Shared suite helper resolves beside this file.
+# shellcheck disable=SC2030,SC2031 # Each case sets HOME for its own subshell only.
 . "${BASH_SOURCE[0]%/*}/helpers.sh"
 SOURCE_HOME=${DOT_TEST_SOURCE_HOME:-${BASH_SOURCE[0]%/.local/lib/dotfiles/tests/*}}
+# A direct run must test the library beside this file, not the installed one.
+export DOT_TEST_SOURCE_HOME=$SOURCE_HOME
 ENV_FRAGMENT=$SOURCE_HOME/.config/shell/env.d/60-github.sh
 TOKEN_HOOK=$SOURCE_HOME/.local/lib/dotfiles/merge-hooks.d/gh-token.sh
 _assert_file_exists "base owns GitHub environment fragment" "$ENV_FRAGMENT"
@@ -36,6 +39,7 @@ case "$4" in
 esac
 . "$2"
 printf "%s|%s\n" "${GH_TOKEN+set}" "${GH_TOKEN-}"
+[ -z "${PRINT_FILE_SETTING-}" ] || printf "%s\n" "${SHDEPS_GITHUB_TOKEN_FILE-unset}"
 '
 _probe_env() {
   local shell=$1 mode=$2
@@ -48,6 +52,8 @@ for token_shell in bash zsh sh; do
   command -v "$token_shell" >/dev/null 2>&1 || continue
   rm -f "$PAT"
   _assert_eq "$token_shell missing PAT leaves token unset" '|' "$(_probe_env "$token_shell" normal)"
+  _assert_contains "$token_shell missing PAT names no token file" unset \
+    "$(_probe_env "$token_shell" normal PRINT_FILE_SETTING=1)"
   : >"$PAT"
   _assert_eq "$token_shell empty PAT leaves token unset" '|' "$(_probe_env "$token_shell" normal)"
   printf '\nsecond-line-token\n' >"$PAT"
@@ -61,6 +67,14 @@ for token_shell in bash zsh sh; do
       "$(_probe_env "$token_shell" fill GH_TOKEN=)"
     _assert_eq "$token_shell fill-only fills missing token" 'set|fixture-token' \
       "$(_probe_env "$token_shell" fill)"
+  fi
+  _assert_contains "$token_shell names the token file for shdeps" "$PAT" \
+    "$(_probe_env "$token_shell" normal PRINT_FILE_SETTING=1)"
+  if [[ $token_shell != sh ]]; then
+    _assert_contains "$token_shell keeps a caller's token file setting" /caller/file \
+      "$(_probe_env "$token_shell" fill PRINT_FILE_SETTING=1 SHDEPS_GITHUB_TOKEN_FILE=/caller/file)"
+    _assert_contains "$token_shell keeps it in a login shell too" /caller/file \
+      "$(_probe_env "$token_shell" normal PRINT_FILE_SETTING=1 SHDEPS_GITHUB_TOKEN_FILE=/caller/file)"
   fi
   rm -f "$FIXTURE/chmod.log"
   chmod 644 "$PAT"
@@ -189,4 +203,415 @@ if [[ -n $TEST_YQ_BIN ]]; then
 else
   echo '  SKIP: hosts.yml parsing (mikefarah/yq unavailable)'
 fi
+
+echo '=== hosts.yml follows the token file ==='
+HOSTS=$MERGE_HOME/.config/gh/hosts.yml
+RECORD=$MERGE_HOME/.local/state/dotfiles/github-token-copied.sha256
+_mode() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
+# _hosts TOKEN: the layout gh writes for one account, with a second host.
+_hosts() {
+  printf '%s\n' 'github.com:' '    git_protocol: https' '    users:' \
+    '        fixture-user:' "            oauth_token: $1" \
+    '    user: fixture-user' "    oauth_token: $1" \
+    'ghe.example.com:' '    oauth_token: old-token' '    user: fixture-user'
+}
+_reset_hosts() {
+  rm -rf "$MERGE_HOME/.local/state/dotfiles"
+  _hosts "$1" >"$HOSTS"
+  printf '%s\n' "$2" >"$MERGE_PAT"
+}
+# _follow NAME EXPECTED-HOSTS-TOKEN [WARNING]: one merge, then the whole file.
+_follow() {
+  local warning
+  warning=$(_run_merge 2>&1)
+  _assert_exit "$1: never fails the update" 0 "$?"
+  _assert_eq "$1: hosts.yml" "$(_hosts "$2")" "$(<"$HOSTS")"
+  if [[ -n ${3-} ]]; then
+    _assert_contains "$1: warns" "$3" "$warning"
+  else
+    _assert_eq "$1: says nothing" '' "$warning"
+  fi
+  if [[ $warning == *old-token* || $warning == *new-token* ]]; then
+    _fail "$1: never prints a token"
+  else
+    _pass "$1: never prints a token"
+  fi
+}
+rm -f "$CALLS"
+_reset_hosts old-token old-token
+chmod 600 "$HOSTS"
+_follow 'equal copies' old-token
+_assert_file_exists 'equal copies leave a record' "$RECORD"
+_assert_not_contains 'the record holds no token' old-token "$(<"$RECORD")"
+_assert_eq 'the record is private' 600 "$(_mode "$RECORD")"
+printf 'new-token\r\nsecond-line\n' >"$MERGE_PAT"
+_follow 'a replaced token is copied' new-token
+_assert_eq 'the new hosts.yml is private' 600 "$(_mode "$HOSTS")"
+_follow 'a second run changes nothing' new-token
+printf 'newer-token\n' >"$MERGE_PAT"
+_follow 'the next replacement is copied too' newer-token
+_assert_file_missing 'following never invokes gh' "$CALLS"
+
+_reset_hosts login-token old-token
+_follow 'a first run that differs' login-token 'run set-github-token'
+_follow 'the same difference is reported once' login-token
+_hosts second-login-token >"$HOSTS"
+_follow 'another login is reported again' second-login-token 'run set-github-token'
+_assert_file_content 'a gh login never reaches the token file' old-token "$MERGE_PAT"
+_reset_hosts old-token old-token
+_run_merge
+_hosts login-token >"$HOSTS"
+_follow 'a later gh login is kept' login-token 'run set-github-token'
+printf 'new-token\n' >"$MERGE_PAT"
+_follow 'both changed' login-token
+
+_reset_hosts old-token old-token
+_run_merge
+: >"$MERGE_PAT"
+_follow 'an empty token file changes nothing' old-token
+printf 'two words\n' >"$MERGE_PAT"
+_follow 'an impossible token changes nothing' old-token
+printf 'new-token\n' >"$MERGE_PAT"
+TEST_PUBLISH_FAIL=1 _follow 'a failed write' old-token 'could not copy'
+if compgen -G "$MERGE_HOME/.config/gh/.hosts.yml.*" >/dev/null; then
+  _fail 'a failed write leaves no temporary file'
+else
+  _pass 'a failed write leaves no temporary file'
+fi
+_follow 'the next run repairs it' new-token
+
+# Layouts without a token gh would use, and layouts the reader must not guess at.
+_layout() {
+  local name=$1 text=$2 want=$3 warning
+  _reset_hosts old-token old-token
+  _run_merge
+  printf '%s\n' "$text" >"$HOSTS"
+  printf 'new-token\n' >"$MERGE_PAT"
+  warning=$(_run_merge 2>&1)
+  _assert_eq "$name: kept" "$text" "$(<"$HOSTS")"
+  if [[ -n $want ]]; then
+    _assert_contains "$name: warns" "$want" "$warning"
+  else
+    _assert_eq "$name: says nothing" '' "$warning"
+  fi
+}
+_layout 'keychain login' $'github.com:\n    users:\n        fixture-user:\n    user: fixture-user' ''
+_layout 'empty token' $'github.com:\n    users:\n        fixture-user:\n            oauth_token: ""\n    user: fixture-user' ''
+_layout 'only another host' $'ghe.example.com:\n    oauth_token: old-token' ''
+_layout 'one-line mapping' 'github.com: {oauth_token: old-token}' 'cannot be read'
+_layout 'tokens but no active account' $'github.com:\n    users:\n        me:\n            oauth_token: old-token' 'cannot be read'
+_layout 'active account in a keychain' $'github.com:\n    users:\n        me:\n            oauth_token: old-token\n        you:\n    user: you' ''
+_assert_eq 'an unusual layout is reported once' '' "$(
+  _reset_hosts old-token old-token
+  printf 'github.com: {oauth_token: login-token}\n' >"$HOSTS"
+  _run_merge >/dev/null 2>&1
+  _run_merge 2>&1
+)"
+_layout 'token with a comment' $'github.com:\n    oauth_token: old-token # mine' 'cannot be read'
+
+# With two accounts, a changed file does not say whose token it now holds.
+two_accounts=$'github.com:\n    users:\n        me:\n            oauth_token: old-token\n        you:\n            oauth_token: your-token\n    user: me\n    oauth_token: old-token'
+_layout 'two accounts' "$two_accounts" 'run set-github-token'
+
+# _rewrite NAME BEFORE AFTER: exact bytes of the file once the token is replaced.
+_rewrite() {
+  _reset_hosts old-token old-token
+  _run_merge
+  printf '%s' "$2" >"$HOSTS"
+  printf 'new-token\n' >"$MERGE_PAT"
+  _assert_eq "$1: says nothing" '' "$(_run_merge 2>&1)"
+  _assert_eq "$1" "$3." "$(cat "$HOSTS" && printf .)"
+  _assert_eq "$1: recorded" "$(printf new-token | { sha256sum 2>/dev/null || shasum -a 256; } | cut -d' ' -f1)" "$(<"$RECORD")"
+}
+_rewrite 'only a token at the top' $'github.com:\n    oauth_token: old-token\n    user: me\n' \
+  $'github.com:\n    oauth_token: new-token\n    user: me\n'
+_rewrite 'only a token under the active user' \
+  $'github.com:\n  users:\n    me:\n      oauth_token: "old-token"\n  user: me\n' \
+  $'github.com:\n  users:\n    me:\n      oauth_token: new-token\n  user: me\n'
+_rewrite 'no final newline' $'github.com:\n    user: me\n    oauth_token: old-token' \
+  $'github.com:\n    user: me\n    oauth_token: new-token\n'
+_rewrite 'Windows line ends' $'github.com:\r\n    user: me\r\n    oauth_token: old-token\r\nghe.example.com:\r\n    user: me\r\n' \
+  $'github.com:\r\n    user: me\r\n    oauth_token: new-token\nghe.example.com:\r\n    user: me\r\n'
+_rewrite 'quotes and a comment line' $'github.com:\n# mine\n    # ours\n    users:\n        "123":\n            oauth_token: \'old-token\'\n    user: \'123\'\n' \
+  $'github.com:\n# mine\n    # ours\n    users:\n        "123":\n            oauth_token: new-token\n    user: \'123\'\n'
+
+# A file that changes or vanishes between the read and the write is left alone.
+_changed_meanwhile() {
+  local name=$1 action=$2 outcome
+  _reset_hosts old-token old-token
+  _run_merge
+  printf 'new-token\n' >"$MERGE_PAT"
+  outcome=$(
+    export HOME=$MERGE_HOME XDG_STATE_HOME=$MERGE_HOME/.local/state
+    # shellcheck source=/dev/null
+    . "$SOURCE_HOME/.local/lib/dotfiles/github-token.sh"
+    # shellcheck disable=SC2329 # The library calls it, first to read the file.
+    cat() {
+      command cat "$@"
+      [[ $# -eq 0 || -e $MERGE_HOME/meanwhile ]] || {
+        : >"$MERGE_HOME/meanwhile"
+        eval "$action"
+      }
+    }
+    _github_token_sync_hosts
+    printf '%s' "$REPLY"
+  )
+  rm -f "$MERGE_HOME/meanwhile"
+  _assert_eq "$name: not published" failed "$outcome"
+}
+# shellcheck disable=SC2016 # Expanded when the stand-in runs them.
+_changed_meanwhile 'a file cut short meanwhile' ': >"$HOSTS"'
+_assert_eq 'a file cut short meanwhile stays as it was left' '' "$(<"$HOSTS")"
+# shellcheck disable=SC2016
+_changed_meanwhile 'a login meanwhile' '_hosts login-token >"$HOSTS"'
+_assert_eq 'a login meanwhile is kept' "$(_hosts login-token)" "$(<"$HOSTS")"
+# shellcheck disable=SC2016
+_changed_meanwhile 'a file removed meanwhile' 'rm -f "$HOSTS"'
+_assert_file_missing 'a file removed meanwhile stays away' "$HOSTS"
+if [[ $EUID -ne 0 ]]; then
+  _reset_hosts old-token old-token
+  chmod 000 "$HOSTS"
+  _assert_contains 'an unreadable hosts.yml is reported' 'cannot be read' "$(_run_merge 2>&1)"
+  chmod 600 "$HOSTS"
+fi
+
+# Without sha256sum, as on macOS, the hash comes from shasum.
+if command -v shasum >/dev/null 2>&1; then
+  _assert_eq 'both hash tools agree' "$(printf new-token | shasum -a 256 | cut -d' ' -f1)" "$(
+    # shellcheck source=/dev/null
+    . "$SOURCE_HOME/.local/lib/dotfiles/github-token.sh"
+    # shellcheck disable=SC2329 # The library calls it.
+    command() { [[ $2 != sha256sum ]] && builtin command "$@"; }
+    _github_token_hash new-token
+    printf '%s' "$REPLY"
+  )"
+fi
+
+_reset_hosts old-token old-token
+rm -f "$MERGE_PAT"
+mkfifo "$MERGE_PAT"
+# The writer unblocks a reader that did open it, so a failure cannot hang.
+(sleep 10 && printf 'late\n' 1<>"$MERGE_PAT" >"$MERGE_PAT") 2>/dev/null &
+fifo_writer=$!
+# shellcheck disable=SC2016 # The child expands its arguments.
+_assert_eq 'a FIFO in place of the token file is not read' none "$(
+  "$BASH" -c 'HOME=$1; . "$2"; _github_token_sync_hosts; printf %s "$REPLY"' _ \
+    "$MERGE_HOME" "$SOURCE_HOME/.local/lib/dotfiles/github-token.sh"
+)"
+kill "$fifo_writer" 2>/dev/null
+wait "$fifo_writer" 2>/dev/null
+rm -f "$MERGE_PAT"
+
+_reset_hosts old-token old-token
+mv "$HOSTS" "$MERGE_HOME/linked-hosts.yml"
+ln -s "$MERGE_HOME/linked-hosts.yml" "$HOSTS"
+_assert_contains 'a linked hosts.yml is reported' 'cannot be read' "$(_run_merge 2>&1)"
+_assert_eq 'a linked hosts.yml stays a link' "$MERGE_HOME/linked-hosts.yml" "$(readlink "$HOSTS")"
+rm -f "$HOSTS"
+
+echo '=== set-github-token ==='
+SET_TOKEN=$SOURCE_HOME/.local/bin/set-github-token
+SET_HOME=$FIXTURE/set-home
+SET_PAT=$SET_HOME/.config/gh/github-pat
+mkdir -p "$SET_HOME/.config/gh" "$FIXTURE/set-bin"
+cat >"$FIXTURE/set-bin/curl" <<'SH'
+#!/bin/sh
+printf 'args:%s\n' "$*" >>"$HOME/curl.log"
+printf 'stdin:%s\n' "$(cat)" >>"$HOME/curl.log"
+printf 'env:%s\n' "${token-none}" >>"$HOME/curl.log"
+for url; do :; done
+case $url in
+  */user) printf '{\n  "login": "%s",\n  "id": 1\n}\n%s' "${USER_LOGIN-Fixture-User}" "${USER_ANSWER:-200}" ;;
+  *) printf '{"owner": {"login": "someone"}}\n%s' "${REPO_ANSWER:-200}" ;;
+esac
+SH
+chmod +x "$FIXTURE/set-bin/curl"
+# _set_token INPUT ARG...: run it on a terminal of its own, with INPUT typed.
+# Sets SET_STATUS and SET_OUT. HOME is always the fixture: this command writes
+# the live token anywhere else.
+_set_token() {
+  local input=$1
+  shift
+  rm -f "$SET_HOME/curl.log"
+  SET_OUT=$(_env_clean HOME="$SET_HOME" PATH="$FIXTURE/set-bin:$DOT_TEST_SYSTEM_PATH" \
+    USER_ANSWER="${USER_ANSWER-}" REPO_ANSWER="${REPO_ANSWER-}" \
+    USER_LOGIN="${USER_LOGIN-Fixture-User}" GH_TOKEN="${OLD_TOKEN-}" token=caller \
+    python3 - "$input" "$BASH" "$SET_TOKEN" "$@" <<'PY' 2>&1
+import os, pty, sys
+
+typed, argv = sys.argv[1], sys.argv[2:]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(argv[0], argv)
+out, sent = b"", False
+while True:
+    try:
+        chunk = os.read(fd, 4096)
+    except OSError:
+        break
+    if not chunk:
+        break
+    out += chunk
+    # Type only after the prompt, when the terminal no longer echoes.
+    if not sent and b"hidden): " in out:
+        os.write(fd, typed.encode() + b"\n")
+        sent = True
+sys.stdout.write(out.decode())
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+PY
+  )
+  SET_STATUS=$?
+}
+_set_reset() {
+  printf 'old-token\n' >"$SET_PAT"
+  _hosts old-token >"$SET_HOME/.config/gh/hosts.yml"
+  rm -rf "$SET_HOME/.local/state"
+}
+_set_unchanged() {
+  _assert_file_content "$1: token file kept" old-token "$SET_PAT"
+  _assert_eq "$1: hosts.yml kept" "$(_hosts old-token)" "$(<"$SET_HOME/.config/gh/hosts.yml")"
+  _assert_contains "$1: says so" 'Nothing was changed.' "$SET_OUT"
+  _assert_exit "$1: fails" 1 "$SET_STATUS"
+}
+if python3 -c 'import os, pty; os.waitstatus_to_exitcode' 2>/dev/null; then
+  _set_reset
+  _set_token new-token --repo fixture/private
+  _assert_exit 'set-github-token succeeds' 0 "$SET_STATUS"
+  _assert_file_content 'set-github-token stores the token' new-token "$SET_PAT"
+  _assert_eq 'set-github-token keeps the file private' 600 "$(_mode "$SET_PAT")"
+  _assert_eq 'set-github-token updates gh too' "$(_hosts new-token)" "$(<"$SET_HOME/.config/gh/hosts.yml")"
+  _assert_not_contains 'set-github-token never shows the token' new-token "$SET_OUT"
+  _assert_not_contains 'the token is no argument' new-token "$(grep '^args:' "$SET_HOME/curl.log")"
+  _assert_eq 'every check sends the typed token' 2 \
+    "$(grep -c '^stdin:Authorization: Bearer new-token$' "$SET_HOME/curl.log")"
+  _assert_contains 'the named repository is checked' https://api.github.com/repos/fixture/private \
+    "$(<"$SET_HOME/curl.log")"
+
+  _assert_contains 'curl reads no configuration of its own' 'args:--disable ' "$(<"$SET_HOME/curl.log")"
+  _assert_contains 'a check cannot hang' '--max-time' "$(<"$SET_HOME/curl.log")"
+
+  _set_reset
+  _set_token new-token --repo fixture/one --repo fixture/two
+  _assert_eq 'every named repository is checked' 2 \
+    "$(grep -cE '^args:.*repos/fixture/(one|two)$' "$SET_HOME/curl.log")"
+
+  _set_reset
+  printf 'github.com:\n    oauth_token: login-token\n    user: me\n' >"$SET_HOME/.config/gh/hosts.yml"
+  USER_LOGIN=Me _set_token $'new-token\r'
+  _assert_file_content 'a pasted carriage return is dropped' new-token "$SET_PAT"
+  _assert_eq 'a separate gh login is replaced on request' \
+    $'github.com:\n    oauth_token: new-token\n    user: me' "$(<"$SET_HOME/.config/gh/hosts.yml")"
+
+  # Two accounts: only the one the token belongs to may change.
+  _set_reset
+  printf '%s\n' "$two_accounts" >"$SET_HOME/.config/gh/hosts.yml"
+  USER_LOGIN=me _set_token new-token
+  _assert_exit 'two accounts, the active one: succeeds' 0 "$SET_STATUS"
+  _assert_eq 'two accounts, the active one: only its token changes' \
+    "${two_accounts//old-token/new-token}" "$(<"$SET_HOME/.config/gh/hosts.yml")"
+  for owner in you stranger; do
+    _set_reset
+    printf '%s\n' "$two_accounts" >"$SET_HOME/.config/gh/hosts.yml"
+    USER_LOGIN=$owner _set_token your-token
+    _assert_exit "a token of $owner: reports it" 1 "$SET_STATUS"
+    _assert_eq "a token of $owner: gh is left alone" "$two_accounts" "$(<"$SET_HOME/.config/gh/hosts.yml")"
+    _assert_contains "a token of $owner: says why" "another account than $owner" "$SET_OUT"
+    _assert_file_content "a token of $owner: the token file is replaced" your-token "$SET_PAT"
+  done
+  # In a shell with job control, Ctrl-Z would hand the terminal back with echo on.
+  _set_reset
+  suspend_out=$(_env_clean HOME="$SET_HOME" PATH="$FIXTURE/set-bin:$DOT_TEST_SYSTEM_PATH" PS1='$ ' \
+    python3 - "$BASH" "$SET_TOKEN" <<'PY' 2>&1
+import os, pty, signal, sys
+
+# A command that was suspended after all would leave this waiting.
+signal.alarm(20)
+shell, command = sys.argv[1:]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(shell, [shell, "--norc", "--noprofile", "-i"])
+out = b""
+
+
+def until(mark, start=0):
+    global out
+    while mark not in out[start:]:
+        chunk = os.read(fd, 4096)
+        if not chunk:
+            break
+        out += chunk
+
+
+os.write(fd, f"'{shell}' '{command}'; echo ended\n".encode())
+until(b"hidden): ")
+start = len(out)
+os.write(fd, b"\x1anew-token\n")
+until(b"\nended", start)
+os.write(fd, b"exit\n")
+try:
+    until(b"never printed")
+except OSError:
+    pass
+os.waitpid(pid, 0)
+sys.stdout.write(out[start:].decode())
+PY
+  )
+  _assert_not_contains 'Ctrl-Z does not show the token' new-token "$suspend_out"
+  _assert_file_content 'Ctrl-Z does not end the command' new-token "$SET_PAT"
+
+  _set_reset
+  USER_LOGIN='' _set_token new-token
+  _set_unchanged 'an answer without an account'
+
+  _set_reset
+  _set_token new-token
+  _assert_not_contains 'no note without an exported token' 'unset GH_TOKEN' "$SET_OUT"
+  _assert_not_contains 'the token is in no child environment' new-token "$(grep '^env:' "$SET_HOME/curl.log")"
+  OLD_TOKEN=old-token USER_LOGIN=stranger _set_token new-token
+  _assert_contains 'an exported token is pointed out, whatever happens to gh' 'unset GH_TOKEN' "$SET_OUT"
+
+  _set_reset
+  mv "$SET_PAT" "$SET_HOME/linked-pat"
+  ln -s "$SET_HOME/linked-pat" "$SET_PAT"
+  _set_token new-token
+  _assert_exit 'a linked token file is refused' 1 "$SET_STATUS"
+  _assert_file_content 'a linked token file keeps its target' old-token "$SET_HOME/linked-pat"
+  _assert_contains 'a linked token file: says so' 'Nothing was changed.' "$SET_OUT"
+  rm -f "$SET_PAT"
+
+  for bad_repo in ../user name https://github.com/fixture/private fixture/..; do
+    _set_reset
+    _set_token new-token --repo "$bad_repo"
+    _set_unchanged "--repo $bad_repo"
+    _assert_file_missing "--repo $bad_repo asks GitHub nothing" "$SET_HOME/curl.log"
+  done
+  _set_reset
+  _set_token new-token pasted-token
+  _set_unchanged 'a token as an argument'
+  _assert_not_contains 'a token as an argument is not repeated' pasted-token "$SET_OUT"
+  REPO_ANSWER=301 _set_token new-token --repo fixture/private
+  _set_unchanged 'a moved repository'
+
+  _set_reset
+  _set_token ''
+  _set_unchanged 'an empty answer'
+  _assert_file_missing 'an empty answer asks GitHub nothing' "$SET_HOME/curl.log"
+  _set_token 'bad"token'
+  _set_unchanged 'an impossible token'
+  _assert_file_missing 'an impossible token asks GitHub nothing' "$SET_HOME/curl.log"
+  USER_ANSWER=401 _set_token new-token
+  _set_unchanged 'a rejected token'
+  REPO_ANSWER=404 _set_token new-token --repo fixture/private
+  _set_unchanged 'a token without the repository'
+  _assert_contains 'the missing repository is named' fixture/private "$SET_OUT"
+else
+  echo '  SKIP: set-github-token on a terminal (python3 unavailable)'
+fi
+_set_reset
+SET_OUT=$(printf 'new-token\n' | _env_clean HOME="$SET_HOME" \
+  PATH="$FIXTURE/set-bin:$DOT_TEST_SYSTEM_PATH" "$BASH" "$SET_TOKEN" 2>&1)
+SET_STATUS=$?
+_set_unchanged 'piped input'
+SET_OUT=$(_env_clean HOME="$SET_HOME" PATH="$DOT_TEST_SYSTEM_PATH" "$BASH" "$SET_TOKEN" --help 2>&1)
+_assert_contains 'help explains the command' 'Usage: set-github-token' "$SET_OUT"
 _test_summary

@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# set-github-token -- replace this account's stored GitHub token.
+#
+# Usage: set-github-token [--repo OWNER/NAME]...
+#
+# Asks for the new token without showing it, checks it with GitHub, then stores
+# it in ~/.config/gh/github-pat and in GitHub CLI's own hosts.yml. Each --repo
+# names a repository the token must be able to read. Nothing changes unless
+# every check passes.
+#
+# The token is never an argument, so it reaches neither the shell history nor
+# the process list.
+set -u
+# An inherited trace mode would print the token.
+set +x
+
+die() {
+  printf 'set-github-token: %s Nothing was changed.\n' "$1" >&2
+  exit 1
+}
+
+repos=()
+while (($#)); do
+  case $1 in
+    -h | --help)
+      sed -n '2,/^set -u/{/^#/s/^# \{0,1\}//p;}' "$0"
+      exit 0
+      ;;
+    --repo)
+      [[ ${2-} =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$ && ${2#*/} != . && ${2#*/} != .. ]] ||
+        die '--repo needs OWNER/NAME.'
+      repos+=("$2")
+      shift 2
+      ;;
+    # Not repeated: someone may have pasted the token here.
+    *) die 'Unknown argument; the token is asked for, not passed.' ;;
+  esac
+done
+
+# shellcheck source=../lib/dotfiles/github-token.sh disable=SC1091
+. "${BASH_SOURCE[0]%/*}/../lib/dotfiles/github-token.sh" || die 'its library is missing; run dot update.'
+
+# A person at a terminal only: a script or a test that pipes a value in must not
+# be able to replace the live token.
+[[ -t 0 && -t 2 ]] || die 'run it in a terminal.'
+command -v curl >/dev/null 2>&1 || die 'curl is needed to check the token.'
+
+# Hide the input before asking: what is typed or pasted at once must not show.
+terminal=$(stty -g) || die 'This terminal cannot hide the input.'
+trap 'stty "$terminal"' EXIT
+trap 'exit 130' INT TERM HUP
+# Ctrl-Z and `fg` would bring the echo back.
+trap '' TSTP
+stty -echo || die 'This terminal cannot hide the input.'
+printf 'New GitHub token (input is hidden): ' >&2
+# An exported variable of that name would hand the token to every child.
+unset token
+IFS= read -r token || token=''
+stty "$terminal"
+printf '\n' >&2
+token=${token//[[:space:]]/}
+[[ -n $token ]] || die 'No token was entered.'
+_github_token_plausible "$token" || die 'That does not look like a GitHub token.'
+
+# The header goes through standard input, not the argument list. `--disable`
+# must come first: a ~/.curlrc with `verbose` or `trace` would record it.
+answer() {
+  printf 'Authorization: Bearer %s\n' "$token" |
+    curl --disable -sS -w '\n%{http_code}' --max-time 30 -H @- "https://api.github.com/$1"
+}
+login=''
+for what in user ${repos[@]+"${repos[@]/#/repos/}"}; do
+  reply=$(answer "$what")
+  code=${reply##*$'\n'}
+  [[ $code == 200 ]] || die "GitHub did not accept the token for \`$what\` (answer ${code:-none})."
+  [[ -n $login || ! $reply =~ \"login\":[[:space:]]*\"([A-Za-z0-9_-]+)\" ]] || login=${BASH_REMATCH[1]}
+done
+[[ -n $login ]] || die 'GitHub did not say which account the token belongs to.'
+
+_github_token_write "$token" || die 'Could not replace ~/.config/gh/github-pat (a link is not replaced).'
+echo 'Stored the token in ~/.config/gh/github-pat.'
+if [[ -n ${GH_TOKEN-} && $GH_TOKEN != "$token" ]]; then
+  echo 'GH_TOKEN is set in this terminal and wins over the stored token. Run: unset GH_TOKEN'
+fi
+if ! _github_token_sync_hosts "$login"; then
+  case $REPLY in
+    other) reason="it is logged in to another account than $login" ;;
+    unreadable) reason='its layout is not one this command reads' ;;
+    *) reason='it could not be written' ;;
+  esac
+  echo "set-github-token: gh's own ~/.config/gh/hosts.yml was left alone: $reason. Use gh auth login for it." >&2
+  exit 1
+fi
+echo 'Programs that were started with the old token keep it until they restart.'
