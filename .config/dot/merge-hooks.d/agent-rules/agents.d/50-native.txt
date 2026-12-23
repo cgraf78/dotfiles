@@ -31,3 +31,12 @@ opencode target $HOME/.config/opencode/AGENTS.md
 opencode command opencode
 opencode path $HOME/.opencode/bin/opencode
 opencode path $HOME/.local/share/fnm/node-versions/*/installation/bin/opencode
+
+# Pi's installer links `pi` into the first of ~/.pi/agent/bin, ~/.local/bin, and
+# ~/bin that is on PATH. cron's PATH can lack all three.
+pi target $HOME/.pi/agent/AGENTS.md
+pi command pi
+pi path $HOME/.pi/agent/bin/pi
+pi path $HOME/.local/bin/pi
+pi path $HOME/bin/pi
+pi path $HOME/.local/share/fnm/node-versions/*/installation/bin/pi
