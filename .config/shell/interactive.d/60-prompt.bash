@@ -116,9 +116,10 @@ set_prompt() {
   fi
 }
 
-# Set a hostname alias for the prompt and tmux pane borders.
+# Set a hostname alias for the prompt and the terminal title tmux sets.
 # Args: $1 - alias to display (e.g., "short-host").
-#        Call from ~/.bashrc_local to override the default hostname.
+# Nothing in the repository calls it: a machine that wants an alias calls it
+# from its own untracked fragment, such as interactive.d/99-local.sh.
 set_hostname_alias() {
   # shellcheck disable=SC2034  # used by interactive sessions and tmux integrations
   HOSTNAME_ALIAS="$1"
