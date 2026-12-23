@@ -1016,6 +1016,102 @@ if [[ -f $_tmux_hook ]]; then
   _assert_eq "tmux: a version mismatch preserves the previous executable" \
     "$_tmux_previous_payload" "$(<"$_tmux_managed/tmux")"
 
+  # Endpoint security kills a binary that nobody approved yet. The hook names
+  # what to approve, and unattended updates do not ask again every time.
+  _tmux_refusal=$_tmux_install/tmux/.tmux-builds.refused
+  _tmux_previous_downloader=$(declare -f shdeps_curl)
+  _tmux_downloads=$_tmux_home/downloads
+  eval "_tmux_fixture_curl ${_tmux_previous_downloader#shdeps_curl }"
+  # shellcheck disable=SC2329 # Called by the hook under test.
+  shdeps_curl() {
+    printf 'download\n' >>"$_tmux_downloads"
+    _tmux_fixture_curl "$@"
+  }
+  # _tmux_try ATTENDED: one update, leaving its messages in _tmux_warning and
+  # the number of downloads in _tmux_tries.
+  _tmux_try() {
+    : >"$_tmux_downloads"
+    _tmux_warning=$(
+      # shellcheck disable=SC2329 # Called by the hook under test.
+      shdeps_warn() { printf '%s\n' "$*"; }
+      SHDEPS_HOOK_ATTENDED=$1 install tmux 2>&1
+    )
+    _tmux_status=$?
+    _tmux_tries=$(grep -c . "$_tmux_downloads")
+    # Shdeps drops a warning with any other character, or a longer one.
+    if [[ ${#_tmux_warning} -gt 256 || $_tmux_warning == *[!A-Za-z0-9\ _.:,\(\)-]* ]]; then
+      _fail "tmux: Shdeps can show the warning: $_tmux_warning"
+    fi
+  }
+  # _tmux_payload BODY: an archive whose tmux runs BODY, pinned as v9.7-4.
+  _tmux_payload() {
+    printf '%s\n' '#!/usr/bin/env bash' "$1" >"$_tmux_archive_root/payload/tmux"
+    tar -czf "$_tmux_archive_root/tmux.tar.gz" -C "$_tmux_archive_root/payload" tmux
+    _tmux_write_fixture_lock v9.7-4 "$(sha256sum "$_tmux_archive_root/tmux.tar.gz" | awk '{print $1}')"
+    _tmux_payload_sha=$(sha256sum "$_tmux_archive_root/payload/tmux" | awk '{print $1}')
+  }
+  # shellcheck disable=SC2016 # The payload expands its own PID.
+  _tmux_payload 'kill -9 $$'
+  _tmux_try 0
+  _assert_eq "tmux refused: the update fails" 1 "$_tmux_status"
+  _assert_contains "tmux refused: names the release and the hash to approve" \
+    "keeping the installed tmux: this system refused to start tmux 9.7-4. Approve SHA-256 $_tmux_payload_sha in its security software, then update again from a terminal" \
+    "$_tmux_warning"
+  _assert_eq "tmux refused: keeps the installed executable" \
+    "$_tmux_previous_payload" "$(<"$_tmux_managed/tmux")"
+  _assert_eq "tmux refused: leaves no staging directories" \
+    "" "$(printf '%s\n' "$_tmux_install/tmux"/.tmux-stage.* | sed "/[*]/d")"
+  _tmux_try 0
+  _assert_eq "tmux refused: an unattended update does not try again yet" "1 0" "$_tmux_status $_tmux_tries"
+  _assert_contains "tmux refused: a waiting update still names the hash" "$_tmux_payload_sha" "$_tmux_warning"
+  _tmux_try 1
+  _assert_eq "tmux refused: a user at a terminal tries at once" 1 "$_tmux_tries"
+  _tmux_try ''
+  _assert_eq "tmux refused: without the Shdeps setting it tries as before" 1 "$_tmux_tries"
+  _tmux_refused_at() { printf '%s\n' "$1" "$_tmux_payload_sha" "$(($(date +%s) - $2))" >"$_tmux_refusal"; }
+  _tmux_refused_at v9.7-4 21500
+  _tmux_try 0
+  _assert_eq "tmux refused: waits for almost six hours" 0 "$_tmux_tries"
+  _tmux_refused_at v9.7-4 21601
+  _tmux_try 0
+  _assert_eq "tmux refused: tries again after six hours" 1 "$_tmux_tries"
+  _tmux_refused_at v9.7-4 -3600
+  _tmux_try 0
+  _assert_eq "tmux refused: a record from the future does not count" 1 "$_tmux_tries"
+  _tmux_refused_at v9.7-3 0
+  _tmux_try 0
+  _assert_eq "tmux refused: another release does not wait" 1 "$_tmux_tries"
+  printf 'v9.7-4\n' >"$_tmux_refusal"
+  _tmux_try 0
+  _assert_eq "tmux refused: a damaged record does not count" 1 "$_tmux_tries"
+
+  # Only a refusal counts: a crash is the ordinary wrong-version failure.
+  rm -f "$_tmux_refusal"
+  _tmux_payload 'exit 126'
+  _tmux_try 0
+  _assert_contains "tmux: a failing binary is not a refusal" 'does not report the pinned version 9.7' "$_tmux_warning"
+  _assert_file_missing "tmux: a failing binary leaves no refusal record" "$_tmux_refusal"
+  _tmux_payload 'echo "tmux: Operation not permitted" >&2; exit 126'
+  _tmux_try 0
+  _assert_contains "tmux: a launch that is not permitted is a refusal" 'refused to start' "$_tmux_warning"
+
+  # Without an installed tmux there is none to keep, and uninstall forgets.
+  mv "$_tmux_managed" "$_tmux_managed.aside"
+  _tmux_try 1
+  _assert_not_contains "tmux refused on a first install: keeps nothing" 'keeping' "$_tmux_warning"
+  _assert_contains "tmux refused on a first install: names the hash" "$_tmux_payload_sha" "$_tmux_warning"
+  _assert_file_exists "tmux refused on a first install: records it" "$_tmux_refusal"
+  (uninstall tmux)
+  _assert_file_missing "tmux: uninstall drops the refusal record" "$_tmux_refusal"
+  mv "$_tmux_managed.aside" "$_tmux_managed"
+
+  # A build that the system lets start.
+  _tmux_payload 'printf "tmux 9.7\n"'
+  _tmux_try 1
+  _assert_eq "tmux approved: installs" "0 version=9.7-4" "$_tmux_status $(<"$_tmux_managed/.shdeps-tmux-build")"
+  _assert_file_missing "tmux approved: drops the refusal record" "$_tmux_refusal"
+  eval "$_tmux_previous_downloader"
+
   printf '%s\n' '#!/usr/bin/env bash' 'printf "tmux 9.7-3+cgraf78\n"' \
     >"$_tmux_archive_root/payload/tmux"
   tar -czf "$_tmux_archive_root/tmux.tar.gz" -C "$_tmux_archive_root/payload" tmux
