@@ -91,6 +91,10 @@ it runs and restores the caller's setting afterwards: a `bash -u` or
 system rc code a fragment sources. A child that inherits `BASH_ENV` but runs
 with a `HOME` lacking dotfiles (test fixtures) skips `env.d/` silently.
 
+It also suspends `set -x`, so `bash -x script` shows the script and not a
+thousand lines of `env.d/`, which would include exported credentials. To trace
+`env.d/` itself, set `SHELL_LOADER_TRACE=1`; do not share that output.
+
 Commands that tmux launches itself (`tmux new-window cmd`, `split-window cmd`,
 `display-popup cmd`, `run-shell`, hooks) run under a non-interactive shell, so
 they keep tmux's global environment as it was when the server started or last

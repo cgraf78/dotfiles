@@ -32,6 +32,17 @@ _shell_load_env() {
   _pid="${BASHPID:-$$}"
   [ "${_SHELL_ENV_LOADED_PID:-}" = "$_pid" ] && return 0
   _SHELL_ENV_LOADED_PID="$_pid"
+  # `bash -x script` traces this load too: over a thousand lines before the
+  # script's first, with every credential that env.d exports among them.
+  # Suspend tracing like nounset below. SHELL_LOADER_TRACE=1 keeps it on.
+  local _shell_env_xtrace=0
+  case $- in *x*)
+    if [ -z "${SHELL_LOADER_TRACE:-}" ]; then
+      _shell_env_xtrace=1
+      { set +x; } 2>/dev/null
+    fi
+    ;;
+  esac
   # Scrub the retired exported guard from env-noninteractive.sh. Long-lived
   # tmux servers keep it in their global environment; unsetting it here stops
   # new shells from re-exporting a stale value to their children.
@@ -60,6 +71,9 @@ _shell_load_env() {
   unset _SHELL_ENV_MODE _SHELL_ENV_OWNED _SHELL_ENV_INHERITED_PATH
   if [ "$_shell_env_nounset" = 1 ]; then
     set -u
+  fi
+  if [ "$_shell_env_xtrace" = 1 ]; then
+    set -x
   fi
 }
 
