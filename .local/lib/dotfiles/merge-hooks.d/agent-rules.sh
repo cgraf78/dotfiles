@@ -11,12 +11,6 @@ dot_hook_source merge-hooks.d/lib/agent-presence.sh || return
 # migration, and cleanup behavior. Keeping this hook at that boundary prevents
 # the reusable repository from learning anything about dot overlay internals.
 
-# The manifest is generated state rather than user configuration: its records
-# contain resolved overlay paths which can differ across machines and runs.
-_dot_agent_rules_manifest_path() {
-  dot_xdg_path state "dot/agent-rules-sync-manifest-v1.tsv"
-}
-
 # Expand the intentionally small target-file policy language without sourcing
 # configuration as shell. Symbolic provider targets can be added later if they
 # create real value; preserving the existing declarative files is simpler now.
@@ -95,6 +89,9 @@ _dot_agent_rules_emit_playbooks() {
   done <<<"$listing"
 }
 
+# Agent id -> present, missing (first miss), gone, or unsure.
+declare -gA _DOT_AGENT_RULES_STATE=()
+
 # Report whether there is something to keep: the file exists and the last
 # update selected it. A file the owner deleted must not come back while its
 # agent is absent. An unreadable manifest counts as a selection, so losing it
@@ -105,35 +102,58 @@ _dot_agent_rules_was_written() {
   [[ ! -r "$installed" ]] || grep -Fxq -- $'target-file\t'"$target" "$installed"
 }
 
-# Decide whether a target belongs in the manifest. A target whose agent is not
-# in the agent table is unconditional. An agent must be missing on two updates
-# in a row before its target goes: a package manager removes a program for a
-# moment while it replaces it. The first miss leaves a marker in the manifest,
-# as a comment the provider skips. A check only reports what an update would
-# still accept, so it never counts as a miss itself.
+# Emit a marker for every agent in the table that is absent, and set
+# _DOT_AGENT_RULES_STATE for the target decisions below. An agent is gone only
+# when two updates in a row miss it: a package manager removes a program for a
+# moment while it replaces it. An unsure run keeps the marker as it was, and a
+# check only reports what an update would still accept, so neither counts as a
+# miss. The provider skips the markers as comments; `_dot_agent_gone` reads them.
 #
-# Args: $1 = target, $2 = installed manifest, $3 = update or check
+# Args: $1 = installed manifest, $2 = update or check
+_dot_agent_rules_emit_agents() {
+  local installed="$1" mode="$2" row agent answer marker old
+  _DOT_AGENT_RULES_STATE=()
+
+  for row in "${_DOT_AGENT_ROWS[@]+"${_DOT_AGENT_ROWS[@]}"}"; do
+    agent=${row%%$'\t'*}
+    [[ -z "${_DOT_AGENT_RULES_STATE[$agent]+x}" ]] || continue
+    old=''
+    for marker in agent-missing agent-gone; do
+      if [[ -r "$installed" ]] && grep -Fxq -- "# $marker"$'\t'"$agent" "$installed"; then
+        old="$marker"
+      fi
+    done
+    answer=0
+    _dot_agent_presence "$agent" || answer=$?
+    case "$answer" in
+      0) marker='' ;;
+      1)
+        marker="${old:-agent-missing}"
+        [[ -z "$old" || "$mode" != update ]] || marker="agent-gone"
+        ;;
+      *) marker="$old" ;;
+    esac
+    [[ -z "$marker" ]] || printf '# %s\t%s\n' "$marker" "$agent"
+    case "$answer" in
+      0) _DOT_AGENT_RULES_STATE[$agent]=present ;;
+      1) _DOT_AGENT_RULES_STATE[$agent]="${marker#agent-}" ;;
+      *) _DOT_AGENT_RULES_STATE[$agent]=unsure ;;
+    esac
+  done
+}
+
+# Decide whether a target belongs in the manifest. A target whose agent is not
+# in the agent table is unconditional. Unless the agent is present or gone, the
+# target stays as the last update left it.
 _dot_agent_rules_target_wanted() {
-  local target="$1" installed="$2" mode="$3" agent marker
+  local target="$1" installed="$2" agent
   _dot_agent_for_target "$target" || return 0
   agent="$REPLY"
-  _dot_agent_presence "$agent"
-  case $? in
-    0) return 0 ;;
-    1) ;;
-    *)
-      _dot_agent_rules_was_written "$target" "$installed"
-      return
-      ;;
-  esac
+  [[ "${_DOT_AGENT_RULES_STATE[$agent]}" != present ]] || return 0
   _dot_agent_rules_was_written "$target" "$installed" || return 1
-  marker=$'# agent-missing\t'"$agent"
-  if [[ "$mode" == update && -r "$installed" ]] &&
-    grep -Fxq -- "$marker" "$installed"; then
-    _DOT_AGENT_RULES_DROPPED+=("$agent"$'\t'"$target")
-    return 1
-  fi
-  printf '%s\n' "$marker"
+  [[ "${_DOT_AGENT_RULES_STATE[$agent]}" == gone ]] || return 0
+  _DOT_AGENT_RULES_DROPPED+=("$agent"$'\t'"$target")
+  return 1
 }
 
 _dot_agent_rules_emit_targets() {
@@ -142,6 +162,7 @@ _dot_agent_rules_emit_targets() {
 
   _DOT_AGENT_RULES_DROPPED=()
   _dot_agent_load || return 1
+  _dot_agent_rules_emit_agents "$installed" "$mode" || return 1
   listing=$(_dot_agent_rules_target_confs) || return 1
   while IFS= read -r conf; do
     [[ -n "$conf" ]] || continue
@@ -153,7 +174,7 @@ _dot_agent_rules_emit_targets() {
       _dot_agent_rules_manifest_field_valid "$target" || return 1
       [[ -n "${seen[$target]+x}" ]] && continue
       seen[$target]=1
-      _dot_agent_rules_target_wanted "$target" "$installed" "$mode" || continue
+      _dot_agent_rules_target_wanted "$target" "$installed" || continue
       printf 'target-file\t%s\n' "$target"
     done <"$conf"
   done <<<"$listing"
@@ -253,11 +274,11 @@ _dot_agent_rules_check_installed() {
   REPLY='temporary-workspace-failed'
   work=$(mktemp -d 2>/dev/null || mktemp -d -t dot-agent-rules-check) || return 1
 
-  # A missing-agent marker is bookkeeping between updates, not policy.
+  # The markers for absent agents are bookkeeping between updates, not policy.
   if ! _dot_agent_rules_build_manifest "$work/expected.tsv" "$manifest" check; then
     REPLY='source-selection-failed'
-  elif ! sed '/^# agent-missing/d' "$work/expected.tsv" >"$work/expected.policy" ||
-    ! sed '/^# agent-missing/d' "$manifest" >"$work/installed.policy" ||
+  elif ! sed '/^# agent-/d' "$work/expected.tsv" >"$work/expected.policy" ||
+    ! sed '/^# agent-/d' "$manifest" >"$work/installed.policy" ||
     ! dot_config_files_equal "$work/expected.policy" "$work/installed.policy"; then
     REPLY='manifest-mismatch'
   else
