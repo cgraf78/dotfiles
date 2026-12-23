@@ -309,13 +309,16 @@ _wezterm_result=$(_tmpdir)/wezterm-hook-results
   }
   # shellcheck disable=SC2329
   curl() {
-    local arg output=''
+    local arg output='' payload=${_wezterm_payload:-artifact} have=''
     [[ $1 == --disable ]] || return 1
     while (($#)); do
       arg=$1
       shift
       case $arg in
-        https://*) printf 'curl:%s\n' "$arg" >>"$_wezterm_calls" ;;
+        https://*)
+          printf 'curl:%s\n' "$arg" >>"$_wezterm_calls"
+          [[ $arg != *.sig ]] || payload=signature
+          ;;
         -o)
           output=$1
           shift
@@ -323,7 +326,15 @@ _wezterm_result=$(_tmpdir)/wezterm-hook-results
       esac
     done
     [[ -n $output ]] || return 1
-    printf '%s' "${_wezterm_payload:-artifact}" >"$output"
+    # Continue the file like curl does, and stop early when asked to.
+    [[ ! -f $output ]] || have=$(<"$output")
+    printf 'have:%s\n' "$have" >>"$_wezterm_calls"
+    [[ -z ${_wezterm_curl_error:-} ]] || return "$_wezterm_curl_error"
+    if [[ -n ${_wezterm_cut:-} ]]; then
+      printf '%s' "${payload:0:_wezterm_cut}" >"$output"
+      return 28
+    fi
+    printf '%s' "${payload:${#have}}" >>"$output"
   }
   # shellcheck disable=SC2329
   sudo() {
@@ -342,7 +353,8 @@ _wezterm_result=$(_tmpdir)/wezterm-hook-results
     fi
   }
 
-  export CI='' DISPLAY=:99 TMPDIR="$_wezterm_temp"
+  export CI='' DISPLAY=:99 TMPDIR="$_wezterm_temp" XDG_CACHE_HOME="$_wezterm_temp/cache"
+  _wezterm_partial=$XDG_CACHE_HOME/shdeps-wezterm/$_wezterm_checksum
   if exists; then
     printf 'FAIL: wezterm accepts an installed version that differs from its pin\n'
   fi
@@ -385,13 +397,39 @@ _wezterm_result=$(_tmpdir)/wezterm-hook-results
   if _wezterm_payload=corrupt install || grep -q '^sudo:' "$_wezterm_calls"; then
     printf 'FAIL: wezterm lets corrupt archive bytes reach the package manager\n'
   fi
+  if [[ -e $_wezterm_partial ]]; then
+    printf 'FAIL: wezterm keeps a complete download with the wrong bytes\n'
+  fi
+
+  : >"$_wezterm_calls"
+  if _wezterm_cut=4 install || [[ $(<"$_wezterm_partial") != arti ]] || grep -q '^sudo:' "$_wezterm_calls"; then
+    printf 'FAIL: wezterm loses or installs an interrupted download\n'
+  fi
+  : >"$_wezterm_calls"
+  if ! install || ! grep -Fxq 'have:arti' "$_wezterm_calls" || [[ -e ${_wezterm_partial%/*} ]]; then
+    printf 'FAIL: wezterm does not continue an interrupted download and clean up\n'
+  fi
+  # The run was killed after the last byte: nothing is left to fetch.
+  mkdir -p "${_wezterm_partial%/*}"
+  printf artifact >"$_wezterm_partial"
+  : >"$_wezterm_calls"
+  if ! install || grep -q '^curl:' "$_wezterm_calls"; then
+    printf 'FAIL: wezterm fetches a complete download again\n'
+  fi
+  # A partial file the server cannot continue must not block later runs.
+  mkdir -p "${_wezterm_partial%/*}"
+  printf 'longer than the archive' >"$_wezterm_partial"
+  if _wezterm_curl_error=22 install || [[ -e $_wezterm_partial ]] || ! install; then
+    printf 'FAIL: wezterm stays blocked by a partial file the server refuses\n'
+  fi
+
   : >"$_wezterm_calls"
   if _wezterm_machine=aarch64 install || grep -q '^sudo:' "$_wezterm_calls"; then
     printf 'FAIL: wezterm substitutes an x86 package when the ARM pin is missing\n'
   fi
   : >"$_wezterm_calls"
-  if _wezterm_sudo_fail=1 install; then
-    printf 'FAIL: wezterm hides a package manager failure\n'
+  if _wezterm_sudo_fail=1 install || [[ $(<"$_wezterm_partial") != artifact ]]; then
+    printf 'FAIL: wezterm hides a package manager failure or drops its download\n'
   fi
   : >"$_wezterm_calls"
   if ! CI=1 install || ! _wezterm_target=wsl install ||
@@ -428,10 +466,10 @@ _wezterm_result=$(_tmpdir)/wezterm-hook-results
   _wezterm_mgr=pacman
   _wezterm_release='arch|'
   _wezterm_archive=wezterm-test-x86_64.pkg.tar.zst
-  for _wezterm_file in "$_wezterm_archive" "$_wezterm_archive.sig"; do
-    printf 'arch-x86_64 %s %s %s\n' \
-      "$_wezterm_pin" "$_wezterm_checksum" "$_wezterm_arch_mirror/$_wezterm_file" >>"$_wezterm_manifest"
-  done
+  # The cache is keyed by digest, so the two files need different bytes.
+  printf 'arch-x86_64 %s %s %s\n' \
+    "$_wezterm_pin" "$_wezterm_checksum" "$_wezterm_arch_mirror/$_wezterm_archive" \
+    "$_wezterm_pin" 1a2fc26dc7ea5a2a4748b7cb2b1ef193d96ab2c99f93092f69e63075b28d1278 "$_wezterm_arch_mirror/$_wezterm_archive.sig" >>"$_wezterm_manifest"
   : >"$_wezterm_calls"
   if _wezterm_older_openssl=1 install || _wezterm_old_shell_integration=1 install ||
     grep -Eq '^(curl|sudo):' "$_wezterm_calls"; then
@@ -463,7 +501,8 @@ _wezterm_result=$(_tmpdir)/wezterm-hook-results
         # shellcheck disable=SC2016
         printf '%s\n' 'exec "${0%/*}/wezterm-gui" "$@"'
       } >"$bin/wezterm"
-      printf '#!/bin/sh\necho gui\n' >"$bin/wezterm-gui"
+      # shellcheck disable=SC2016
+      printf '#!/bin/sh\n[ "$1" != --version ] || exit %s\necho gui\n' "${_wezterm_blocked_gui:-0}" >"$bin/wezterm-gui"
       chmod +x "$bin/wezterm" "$bin/wezterm-gui"
     }
     # shellcheck disable=SC2329
@@ -482,6 +521,18 @@ _wezterm_result=$(_tmpdir)/wezterm-hook-results
       if exists || ! install || ! exists || [[ $(readlink "$_wezterm_app") == "$_wezterm_before" ]] ||
         [[ $("$_wezterm_public" show-keys) != gui ]]; then
         printf 'FAIL: wezterm cannot safely replace a damaged macOS bundle\n'
+      fi
+      # A new pin whose app is blocked must leave the working one in place.
+      _wezterm_before=$(readlink "$_wezterm_app")
+      sed -i.bak "s/^macos $_wezterm_pin /macos 20260102-030405-0badcafe /" "$_wezterm_manifest"
+      _wezterm_pin=20260102-030405-0badcafe
+      : >"$_wezterm_calls"
+      if _wezterm_blocked_gui=137 install || [[ $(readlink "$_wezterm_app") != "$_wezterm_before" ]] ||
+        ! grep -q '^warn:.*kept the current WezTerm app' "$_wezterm_calls"; then
+        printf 'FAIL: wezterm switches to a macOS app that is not allowed to run\n'
+      fi
+      if ! install || ! exists || [[ $(readlink "$_wezterm_app") == "$_wezterm_before" ]]; then
+        printf 'FAIL: wezterm does not switch once the new macOS app may run\n'
       fi
     fi
   fi

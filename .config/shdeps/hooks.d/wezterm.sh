@@ -243,22 +243,42 @@ _wezterm_sha256() {
   fi
 }
 
+# Unfinished downloads, one per archive digest.
+_wezterm_downloads() {
+  printf '%s/shdeps-wezterm\n' "${XDG_CACHE_HOME:-$HOME/.cache}"
+}
+
 _wezterm_fetch() {
-  local url=$1 checksum=$2 destination=$3
-  # Curl only suppresses .curlrc when --disable is its first argument. Use
-  # the usual Shdeps timeouts without inheriting credentials or TLS settings.
-  curl --disable --connect-timeout 10 --speed-limit 1024 --speed-time 60 --retry 3 \
-    -fsSL --proto '=https' --proto-redir '=https' --no-netrc \
-    -H 'Authorization:' "$url" -o "$destination" || {
+  local url=$1 checksum=$2 destination=$3 downloads partial rc=0
+  downloads=$(_wezterm_downloads)
+  partial=$downloads/$checksum
+  mkdir -p "$downloads" || return 1
+  # The archive is about 100 MB. On a slow connection Shdeps kills this hook at
+  # its time limit, so continue what an earlier run got instead of starting over.
+  if [[ ! -f $partial || $(_wezterm_sha256 "$partial") != "$checksum" ]]; then
+    # Curl only suppresses .curlrc when --disable is its first argument. Use
+    # the usual Shdeps timeouts without inheriting credentials or TLS settings.
+    curl --disable --connect-timeout 10 --speed-limit 1024 --speed-time 60 --retry 3 \
+      -fsSL --proto '=https' --proto-redir '=https' --no-netrc --continue-at - \
+      -H 'Authorization:' "$url" -o "$partial" || rc=$?
+    if ((rc)); then
+      # The server refused to continue this file (22 also covers other HTTP
+      # errors), so it must not block the next run.
+      case $rc in 22 | 33 | 36) rm -f -- "$partial" ;; esac
       shdeps_warn "  warning: could not download pinned WezTerm archive: $url"
       return 1
-    }
+    fi
+  fi
   # Refuse any payload that does not match the reviewed snapshot, even if
   # the release URL and executable version appear unchanged.
-  if [[ $(_wezterm_sha256 "$destination") != "$checksum" ]]; then
+  if [[ $(_wezterm_sha256 "$partial") != "$checksum" ]]; then
+    rm -f -- "$partial"
     shdeps_warn "  warning: WezTerm archive checksum differs from its pin: $url"
     return 1
   fi
+  # The cached file stays until the install succeeds: a kill or failure before
+  # that must not cost the download, nor the other files of an RPM set.
+  ln -f -- "$partial" "$destination" 2>/dev/null || cp -- "$partial" "$destination"
 }
 
 # Keep the existing system app available when adopting the pin. Both the CLI
@@ -267,7 +287,10 @@ _wezterm_valid_app() {
   local app=$1 expected=$2
   [[ -x $app/Contents/MacOS/wezterm-gui && -x $app/Contents/MacOS/wezterm ]] &&
     codesign --verify --deep --strict "$app" &&
-    [[ $(_wezterm_version "$app/Contents/MacOS/wezterm") == "$expected" ]]
+    [[ $(_wezterm_version "$app/Contents/MacOS/wezterm") == "$expected" ]] &&
+    # Security software can allow the CLI and still block the app, which is
+    # another binary. Start it too: --version opens no window.
+    "$app/Contents/MacOS/wezterm-gui" --version >/dev/null 2>&1
 }
 
 _wezterm_macos() (
@@ -299,7 +322,10 @@ _wezterm_macos() (
     local bundles=("$staged"/WezTerm-macos-*/WezTerm.app)
     [[ ${#bundles[@]} -eq 1 && -d "${bundles[0]}" ]] || return 1
     bundle=${bundles[0]}
-    _wezterm_valid_app "$bundle" "$expected" || return 1
+    if ! _wezterm_valid_app "$bundle" "$expected"; then
+      shdeps_warn '  warning: kept the current WezTerm app: the new one is damaged or not allowed to run on this Mac'
+      return 1
+    fi
     # When the leaf is damaged, publish a separate validated generation so
     # the active link switches in one operation and never sees a partial app.
     if [[ -e $target ]]; then
@@ -407,4 +433,5 @@ _wezterm_stage() (
     shdeps_warn "  warning: WezTerm did not converge to build $expected"
     return 1
   fi
+  rm -rf -- "$(_wezterm_downloads)"
 )
