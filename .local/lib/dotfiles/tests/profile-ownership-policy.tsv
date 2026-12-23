@@ -90,6 +90,7 @@ dev	agent-tooling	.config/dot/merge-hooks.d/gstack/**
 dev	agent-tooling	.config/dot/merge-hooks.d/hive-memory/**
 dev	agent-tooling	.config/dot/merge-hooks.d/muse/**
 dev	agent-tooling	.config/dot/merge-hooks.d/opencode/**
+dev	agent-tooling	.config/dot/merge-hooks.d/pi/**
 dev	agent-tooling	.config/dot/merge-hooks.d/superpowers/**
 dev	agent-tooling	.config/ds/profile.conf
 dev	agent-tooling	.config/gstack-register/**
@@ -111,6 +112,7 @@ dev	agent-tooling	.local/lib/dotfiles/merge-hooks.d/lib/codex/**
 dev	agent-tooling	.local/lib/dotfiles/merge-hooks.d/lib/superpowers-muse-sync
 dev	agent-tooling	.local/lib/dotfiles/merge-hooks.d/muse.sh
 dev	agent-tooling	.local/lib/dotfiles/merge-hooks.d/opencode.sh
+dev	agent-tooling	.local/lib/dotfiles/merge-hooks.d/pi.sh
 dev	agent-tooling	.local/lib/dotfiles/merge-hooks.d/superpowers.sh
 dev	checkrun	.config/agent-rules/playbooks.d/checkrun/**
 dev	checkrun	.config/checkrun/**

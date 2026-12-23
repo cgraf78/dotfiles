@@ -3083,6 +3083,12 @@ class LeafStyleTest(unittest.TestCase):
         )
         self.assertEqual("", keys(shell))
 
+        # pi
+        window, agent, shell = open_task(b"p")
+        named_automatically(window)
+        wait_until(lambda: entered(agent, "pi"), "pi and Enter are typed into the agent pane")
+        self.assertEqual("", keys(shell))
+
         # "shell only" types nothing.
         window, left, right = open_task(b"s")
         named_automatically(window)

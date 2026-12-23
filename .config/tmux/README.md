@@ -131,7 +131,7 @@ tmux over SSH) contributes its name, in pane order; shells and short-lived
 commands such as `git`, `make`, or `less` never do, so tabs do not flicker
 while a side shell works. A window of plain shells falls back to the active
 pane's directory. The agents AgentGuard integrates (`claude`, `codex`,
-`gemini`, `grok`, `muse`, `opencode`) always count by name, because some,
+`gemini`, `grok`, `muse`, `opencode`, `pi`) always count by name, because some,
 such as muse, draw inline without mouse reporting. A versioned binary such
 as `muse-bin-1.4.3-R5018.1`, whose name changes on every upgrade, is shown as
 the bare agent name; names that merely start with one, such as `museum`, are not. Sandboxes, SSH transports, and interpreters (`bwrap`,
@@ -239,7 +239,7 @@ A pane is busy while its agent works on a request. AgentGuard's lifecycle hooks
 set the pane option `@term_busy` through tmux-tools' `term-pane-mark` when a
 prompt is submitted and clear it when the turn ends: on Stop or session end,
 and on an Interrupt or failed-request event for runtimes that report one
-(Codex, Muse, OpenCode, and Claude's StopFailure) while AgentGuard telemetry is
+(Codex, Muse, OpenCode, Pi, and Claude's StopFailure) while AgentGuard telemetry is
 enabled. Claude reports no event for an Esc interrupt. When Esc dismisses a
 prompt, its idle notification about 60 seconds later clears the busy mark; when
 Esc interrupts a running tool, no hook fires at all, so the pane stays busy
@@ -334,8 +334,8 @@ mode on the last command's prompt, and `[` and `]` in copy mode step to the
 previous or next prompt. Older releases ignore the marks.
 
 `prefix n` opens a window for a new task in the current pane's directory: a
-menu picks the agent in a fixed order (`c` claude, `x` codex, `m` muse, `s`
-shell only, `o` any other command line, such as `codex resume`), and the
+menu picks the agent in a fixed order (`c` claude, `x` codex, `m` muse, `p`
+pi, `s` shell only, `o` any other command line, such as `codex resume`), and the
 window is named automatically like any other. The agent starts in the left
 pane (60%) beside a shell; it is typed into that pane's shell, so quitting it
 leaves a shell rather than closing the pane. This replaces tmux's default
