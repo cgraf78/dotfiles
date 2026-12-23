@@ -20,8 +20,10 @@ concurrency:
 
 jobs:
   shell:
-    uses: cgraf78/actions/.github/workflows/shell-ci.yml@7f1d6c2c45efeafdbd7c965d1dd76779e2ccde5b
+    uses: cgraf78/actions/.github/workflows/shell-ci.yml@c311a7d2c282c84726771e77258807dbe3cd6390
     with:
+      # The pull request already ran macOS on the files that a merge pushes.
+      macos-on-main: when-changed
       # This repository owns only base and profile/control-plane tests. The
       # public capability repositories run their own focused suites, so this
       # job installs only the prerequisites for the base/control-plane client.
@@ -153,7 +155,7 @@ jobs:
           persist-credentials: false
 
       # GitHub resolves literal `uses:` refs before repository files are read.
-      - uses: cgraf78/actions/.github/actions/verify-consumer-sync@7f1d6c2c45efeafdbd7c965d1dd76779e2ccde5b
+      - uses: cgraf78/actions/.github/actions/verify-consumer-sync@c311a7d2c282c84726771e77258807dbe3cd6390
 
   installed-profiles:
     name: Installed profiles
@@ -200,7 +202,7 @@ jobs:
           persist-credentials: false
 
       - name: Install bootstrap prerequisites
-        uses: cgraf78/actions/.github/actions/shell-ci-prereqs@7f1d6c2c45efeafdbd7c965d1dd76779e2ccde5b
+        uses: cgraf78/actions/.github/actions/shell-ci-prereqs@c311a7d2c282c84726771e77258807dbe3cd6390
         with:
           matrix-name: ${{ matrix.name }}
           profiles: base,jq,python,zsh,lua,openssh-netcat-lsof,procps,cron,fd,ripgrep,hostname
@@ -233,7 +235,7 @@ jobs:
     # one-liner; `dot update` installs everything else through pkg, as on a
     # phone. See cold-bootstrap for why nothing else may be seeded.
     name: Cold Termux
-    uses: cgraf78/actions/.github/workflows/termux-ci.yml@7f1d6c2c45efeafdbd7c965d1dd76779e2ccde5b
+    uses: cgraf78/actions/.github/workflows/termux-ci.yml@c311a7d2c282c84726771e77258807dbe3cd6390
     with:
       command: |-
         set -euo pipefail
