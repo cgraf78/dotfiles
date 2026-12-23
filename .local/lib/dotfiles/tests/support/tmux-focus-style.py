@@ -61,6 +61,14 @@ def wait_until(predicate, description: str, timeout: float = 4.0) -> None:
     raise AssertionError(f"timed out waiting for {description}")
 
 
+def wait_for_line(path: pathlib.Path, description: str) -> None:
+    """Wait for the first whole line of ``path``, not only for the file.
+
+    A shell creates the file of a redirection before the command writes to it.
+    """
+    wait_until(lambda: path.exists() and path.read_text().endswith("\n"), description)
+
+
 def set_terminal_size(descriptor: int, rows: int, columns: int) -> None:
     """Set a terminal's size the way a terminal emulator does."""
     fcntl.ioctl(descriptor, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
@@ -2660,7 +2668,7 @@ class LeafStyleTest(unittest.TestCase):
         command_prefix = ["env", f"PATH={tools}:{self.environment['PATH']}", "bash"]
         command = shlex.join([*command_prefix, str(script), str(self.prompt), ""])
         own = self.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", command).stdout.strip()
-        wait_until(calls.exists, "foreground shell requests a busy reset")
+        wait_for_line(calls, "foreground shell requests a busy reset")
         self.assertRegex(calls.read_text(), r"^reset busy --owner [1-9][0-9]*\n$")
         before = calls.read_bytes()
         other_command = shlex.join([*command_prefix, str(script), str(self.prompt), self.active])
@@ -2896,7 +2904,7 @@ class LeafStyleTest(unittest.TestCase):
         self.tmux("set-option", "-g", "default-command", str(shell))
 
         self.press(client, b"g")
-        wait_until(shell_marker.exists, "prefix g runs the default shell in a popup")
+        wait_for_line(shell_marker, "prefix g runs the default shell in a popup")
         # pwd prints the physical path: macOS puts /tmp under /private.
         self.assertEqual(f"{work.resolve()} popup", shell_marker.read_text().strip())
 
@@ -2917,7 +2925,7 @@ class LeafStyleTest(unittest.TestCase):
         lazygit.chmod(0o755)
         self.tmux("set-environment", "-g", "PATH", f"{stub}:{bare_path}")
         self.press(client, b"G")
-        wait_until(git_marker.exists, "prefix G runs lazygit in a popup")
+        wait_for_line(git_marker, "prefix G runs lazygit in a popup")
         self.assertEqual(f"{work.resolve()} popup", git_marker.read_text().strip())
 
     def test_prefix_n_opens_a_task_window(self) -> None:
