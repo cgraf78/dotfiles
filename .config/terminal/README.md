@@ -57,7 +57,9 @@ For a font change, keep `font.family`, `font.weight`, and
 WezTerm identifiers; the PostScript name is used by the native macOS adapters.
 Change `macos_font_size` for terminal text size. The Nerd Font installation
 owner is `~/.config/shdeps/hooks.d/nerd-fonts.sh`; choosing another family also
-requires arranging installation on new machines. Native window-title fonts
+requires arranging installation on new machines. The hook skips Linux hosts
+without a desktop: over SSH, text is drawn with the fonts of the machine that
+runs the terminal. Native window-title fonts
 are application UI policy, separate from terminal text.
 
 For a portable key sequence, edit one `send_keys` entry: `key`, WezTerm-style
