@@ -967,7 +967,7 @@ if [[ -f $_tmux_hook ]]; then
     _tmux_status=$?
     _tmux_tries=$(grep -c . "$_tmux_downloads")
     # Shdeps drops a warning with any other character, or a longer one.
-    if [[ -n $_tmux_warning && ! $_tmux_warning =~ ^[A-Za-z0-9\ _.:,\(\)-]{1,256}$ ]]; then
+    if [[ ${#_tmux_warning} -gt 256 || $_tmux_warning == *[!A-Za-z0-9\ _.:,\(\)-]* ]]; then
       _fail "tmux: Shdeps can show the warning: $_tmux_warning"
     fi
   }
