@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# ssh-github-443-test — the SSH route to GitHub, with port 443 open and closed.
+
+# shellcheck disable=SC1091 # dotfiles test helper lives beside this suite.
+. "${BASH_SOURCE[0]%/*}/helpers.sh"
+
+command -v ssh >/dev/null || _test_skip_suite 'ssh is not installed'
+
+SOURCE_HOME=${DOT_TEST_SOURCE_HOME:-$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)}
+PROGRAM=$SOURCE_HOME/.local/lib/dotfiles/ssh-github-443
+GITHUB=$SOURCE_HOME/.config/dot/merge-hooks.d/ssh/config.d/00-github.ssh_config
+OVERLAY=$SOURCE_HOME/.config/dot/overlays.d/90-work.ssh
+TEST_TMPDIR=$(_tmpdir)
+fixture_home=$TEST_TMPDIR/home
+fixture_program=$fixture_home/.local/lib/dotfiles/ssh-github-443
+config=$TEST_TMPDIR/config
+mkdir -p "${fixture_program%/*}" "$TEST_TMPDIR/bin"
+
+# Make the check that the config runs succeed, fail, or not exist.
+port_443() {
+  rm -f "$fixture_program"
+  case $1 in
+    open) printf '#!/bin/sh\nexit 0\n' >"$fixture_program" ;;
+    closed) printf '#!/bin/sh\nexit 1\n' >"$fixture_program" ;;
+    unknown) return 0 ;;
+  esac
+  chmod +x "$fixture_program"
+}
+
+# Print the values that ssh uses for DESTINATION, "-" for an unset one.
+settings() {
+  local destination=$1 key value line output
+  shift
+  output=$(HOME=$fixture_home SHELL=/bin/sh ssh -G -F "$config" "$destination" 2>/dev/null)
+  line=""
+  for key; do
+    value=$(awk -v key="$key" '$1 == key { sub(/^[^ ]+ /, ""); print; exit }' <<<"$output")
+    line+=${line:+ | }${value:--}
+  done
+  printf '%s\n' "$line"
+}
+
+route() {
+  settings "$1" hostname port proxycommand
+}
+
+direct='github.com | 22 | -'
+# shellcheck disable=SC2088 # ssh hands this text to a shell.
+through_443='github.com | 22 | ~/.local/lib/dotfiles/ssh-github-443 connect'
+
+# The managed blocks reach ~/.ssh/config in either order.
+for order in github-first overlay-first; do
+  if [[ $order == github-first ]]; then
+    cat "$GITHUB" "$OVERLAY" >"$config"
+  else
+    cat "$OVERLAY" "$GITHUB" >"$config"
+  fi
+  port_443 open
+  _assert_eq "$order: GitHub goes through an open port 443" \
+    "$through_443" "$(route git@github.com)"
+  _assert_eq "$order: the overlay alias goes through an open port 443" \
+    "$through_443" "$(route git@github-dotfiles-work)"
+  _assert_eq "$order: the overlay alias keeps its key" dotfiles-work-deploy \
+    "$(basename "$(settings git@github-dotfiles-work identityfile)")"
+  _assert_eq "$order: another account on github.com is left alone" \
+    "$direct | -" "$(settings org-1@github.com hostname port proxycommand connecttimeout | sed 's/none$/-/')"
+  _assert_eq "$order: another host is left alone" \
+    'example.com | 22 | -' "$(route git@example.com)"
+  for state in closed unknown; do
+    port_443 "$state"
+    for destination in git@github.com git@github-dotfiles-work; do
+      _assert_eq "$order: $destination stays on port 22 when port 443 is $state" \
+        "$direct" "$(route "$destination")"
+      _assert_eq "$order: $destination has a time limit when port 443 is $state" \
+        '15 | 2' "$(settings "$destination" connecttimeout connectionattempts)"
+      _assert_eq "$order: $destination notices a dead connection when port 443 is $state" \
+        '15 | 4' "$(settings "$destination" serveraliveinterval serveralivecountmax)"
+    done
+  done
+done
+
+# Blocks that a user or a site wrote for github.com stay above and still apply.
+{
+  printf 'Host github.com\n  HostName github.com\n  User git\n  IdentityAgent /keep\n\n'
+  printf 'Host deploy\n  HostName github.com\n  User git\n\n'
+  cat "$GITHUB"
+  printf '\nMatch user git host github.com\n  ForwardAgent yes\n'
+} >"$config"
+port_443 open
+_assert_eq 'a hand-written github.com block still applies' \
+  "$through_443 | /keep" "$(settings git@github.com hostname port proxycommand identityagent)"
+_assert_eq 'a later rule for git@github.com still applies' \
+  yes "$(settings git@github.com forwardagent)"
+_assert_eq 'a hand-written alias goes through port 443 too' "$through_443" "$(route deploy)"
+
+# A host that needs its own proxy for GitHub keeps it when port 443 is closed.
+{
+  cat "$GITHUB"
+  printf '\nMatch host github*\n  ProxyCommand site-proxy %%h %%p\n'
+} >"$config"
+port_443 closed
+_assert_eq "a site's own proxy is used when port 443 is closed" \
+  'github.com | 22 | site-proxy %h %p' "$(route git@github.com)"
+
+if command -v python3 >/dev/null; then
+  cat "$GITHUB" "$OVERLAY" >"$config"
+  _assert_eq 'Eternal Terminal does not apply the GitHub blocks to other hosts' \
+    $'box\tbox\t'"$(id -un)"$'\t' "$(_ssh_et_routes "$config" box)"
+fi
+
+# The program itself, with ssh-keyscan and nc replaced.
+cat >"$TEST_TMPDIR/bin/ssh-keyscan" <<'SH'
+#!/bin/sh
+printf '%s\n' "$*" >"$FAKE_LOG"
+[ -z "$FAKE_KEY" ] || echo "$FAKE_KEY"
+echo noise >&2
+exit "$FAKE_STATUS"
+SH
+cat >"$TEST_TMPDIR/bin/nc" <<'SH'
+#!/bin/sh
+printf '%s\n' "$*" >"$FAKE_LOG"
+cat
+SH
+chmod +x "$TEST_TMPDIR/bin/ssh-keyscan" "$TEST_TMPDIR/bin/nc"
+program() {
+  FAKE_KEY=$1 FAKE_STATUS=$2 FAKE_LOG=$TEST_TMPDIR/log \
+    PATH=${PROGRAM_PATH:-$TEST_TMPDIR/bin:$PATH} "$PROGRAM" "$3" 2>&1
+}
+output=$(program 'host key' 0 check)
+_assert_exit 'check: succeeds when the server sends a key' 0 $?
+_assert_eq 'check: prints nothing' '' "$output"
+_assert_eq 'check: limits the scan' \
+  '-T 3 -t ed25519 -p 443 ssh.github.com' "$(cat "$TEST_TMPDIR/log")"
+program '' 1 check
+_assert_exit 'check: fails when the scan fails' 1 $?
+program '' 0 check
+_assert_exit 'check: fails when the scan finds nothing but reports success' 1 $?
+_assert_eq 'connect: passes data through' payload "$(printf payload | program '' 0 connect)"
+_assert_eq 'connect: uses port 443' 'ssh.github.com 443' "$(cat "$TEST_TMPDIR/log")"
+program '' 0 other >/dev/null
+_assert_exit 'an unknown request is refused' 2 $?
+# /bin/sh finds its built-in commands without PATH; nc is then missing.
+rm "$TEST_TMPDIR/bin/nc"
+PROGRAM_PATH=$TEST_TMPDIR/bin program 'host key' 0 check
+_assert_exit 'check: fails without nc' 1 $?
+
+_test_summary

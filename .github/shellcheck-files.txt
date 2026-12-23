@@ -85,6 +85,7 @@ program	.local/lib/dotfiles/pre-sync.d/10-overlay-ssh.sh
 program	.local/lib/dotfiles/shdeps-assets.sh
 program	.local/lib/dotfiles/shell-grok-rc.sh
 program	.local/lib/dotfiles/shell-loader.sh
+program	.local/lib/dotfiles/ssh-github-443
 program	.local/lib/dotfiles/tests/agent-rules-adapter-test
 program	.local/lib/dotfiles/tests/agent-rules-test
 program	.local/lib/dotfiles/tests/base-profile-boundary-test
@@ -130,6 +131,7 @@ program	.local/lib/dotfiles/tests/shdeps-assets-test
 program	.local/lib/dotfiles/tests/shdeps-hooks-test
 program	.local/lib/dotfiles/tests/shell-loader-test
 program	.local/lib/dotfiles/tests/ssh-et-config-test
+program	.local/lib/dotfiles/tests/ssh-github-443-test
 program	.local/lib/dotfiles/tests/sshn-test
 program	.local/lib/dotfiles/tests/stack-dot-runtime
 program	.local/lib/dotfiles/tests/tmux-continuum-test

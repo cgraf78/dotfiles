@@ -42,6 +42,7 @@ base	profile-docs	.local/share/doc/dotfiles/superpowers/**
 base	ssh	.config/dot/merge-hooks.d/ssh/**
 base	ssh	.local/lib/dotfiles/merge-hooks.d/ssh.sh
 base	ssh	.local/lib/dotfiles/merge-hooks.d/sshd.sh
+base	ssh	.local/lib/dotfiles/ssh-github-443
 base	shell-tools	.config/ds/README.md
 base	shell-tools	.config/ripgrep/README.md
 base	shell-tools	.config/ripgrep/config

@@ -40,7 +40,7 @@ prepare() {
         awk '/^[[:space:]]+HostName / { print $2; exit }')
       if [[ -n $target_host && -f $destination && ! -L $destination ]]; then
         proxy_cmd=$(awk -v host="$target_host" '
-          /^Host / { active=($2 == host) }
+          /^(Host|Match) / { active=($1 == "Host" && $2 == host) }
           active && /^[[:space:]]+ProxyCommand / {
             sub(/^[[:space:]]+/, "  ")
             print

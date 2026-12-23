@@ -1,0 +1,18 @@
+# vim: set ft=sshconfig:
+# Reach GitHub through its port 443 when that answers: some networks drop port
+# 22, all the time or now and then. Only the transport changes. The host stays
+# github.com, so its known host keys and every other setting for that name still
+# apply, and a block above that sets HostName cannot end up with half of this.
+#
+# An overlay's alias arrives here as github.com or under its own name, depending
+# on which block comes first.
+Match host github.com,github-dotfiles-* user git exec "~/.local/lib/dotfiles/ssh-github-443 check"
+  ProxyCommand ~/.local/lib/dotfiles/ssh-github-443 connect
+
+# Without a limit, a dropped connection takes minutes to fail. The keepalive
+# ends one that dies later: through a ProxyCommand nothing else would notice.
+Match host github.com,github-dotfiles-* user git
+  ConnectTimeout 15
+  ConnectionAttempts 2
+  ServerAliveInterval 15
+  ServerAliveCountMax 4
