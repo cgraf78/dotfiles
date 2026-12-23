@@ -98,6 +98,9 @@ _assert_contains "agent rules: native profile includes Grok" \
   '$HOME/.grok/rules/agent-rules.md' "$(cat "$NATIVE_TARGETS")"
 _assert_not_contains "agent rules: native profile omits unused Grok AGENTS.md" \
   '$HOME/.grok/AGENTS.md' "$(cat "$NATIVE_TARGETS")"
+# Pi reads AGENTS.md in its own directory and no other agent's global file.
+_assert_contains "agent rules: native profile includes Pi" \
+  '$HOME/.pi/agent/AGENTS.md' "$(cat "$NATIVE_TARGETS")"
 # A native path without a `target` row would be written on every host, whether
 # or not its agent is there; one without a signal could never be removed.
 AGENT_TABLE="$(cat "${NATIVE_TARGETS%/targets.d/*}/agents.d/50-native.txt")"
