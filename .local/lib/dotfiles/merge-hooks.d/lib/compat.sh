@@ -55,6 +55,34 @@ dot_config_files_equal() {
   [[ "$left_hash" == "$right_hash" ]]
 }
 
+# Install merged output TMP over DST, a file that its owner or a program also
+# writes. SNAPSHOT is the copy of DST the merge read, or empty when there was no
+# DST. Comparing with it rather than with the live file matters: an edit saved
+# during the merge makes the two differ, and the old content would go back over
+# it although the merge had nothing to change. The second look at DST leaves only
+# the moment of the rename, and the file is never absent. TMP is always consumed.
+_dot_commit_merged() {
+  local tmp=$1 dst=$2 snapshot=$3 untouched=0
+
+  if [[ -z $snapshot ]]; then
+    [[ -e $dst ]] || untouched=1
+  elif dot_config_files_equal "$tmp" "$snapshot"; then
+    rm -f "$tmp"
+    return 0
+  elif dot_config_files_equal "$dst" "$snapshot"; then
+    untouched=1
+  fi
+
+  if ((untouched)); then
+    dot_commit_tmp "$tmp" "$dst" && return 0
+    dot_hook_warn "    warning: cannot install ${dst/#"$HOME"/\~}"
+  else
+    dot_hook_warn "    warning: ${dst/#"$HOME"/\~} changed during the merge; left as it is until the next update"
+  fi
+  rm -f "$tmp"
+  return 1
+}
+
 # Set REPLY to the first home directory in `dscl -read ... NFSHomeDirectory`
 # output. dscl puts every value of an attribute on one line separated by
 # spaces, and macOS gives root two (`/var/root /private/var/root`), so the
