@@ -695,6 +695,90 @@ TMUX
   _assert_eq "tmux merge: skips reload when no server is running" \
     "$tmux_probe" "$(cat "$tmux_log")"
 
+  # Run the hook with a limit of one second for every call.
+  _run_tmux_merge_with_short_limit() {
+    # shellcheck source=/dev/null
+    . "$REAL_HOME/.local/lib/dotfiles/merge-hooks.d/tmux.sh"
+    eval "$(declare -f _dot_bound | sed '1s/_dot_bound/_tmux_real_bound/')"
+    # shellcheck disable=SC2329 # Called by the hook.
+    _dot_bound() {
+      shift
+      _tmux_real_bound 1 "$@"
+    }
+    merge
+  }
+  # A server that does not answer must not hold the update up. Args: $1 = case,
+  # $2 = DOT_TEST, which decides whether the hook probes first, $3 = tmux.
+  _assert_tmux_stuck_server_fails() {
+    local label="tmux merge: a server stuck at the $1" status=0 start=$SECONDS output
+    output=$(HOME="$tmux_home" PATH="${3%/*}:$PATH" DOT_TEST="$2" DOT_TEST_TMUX="$3" \
+      XDG_CACHE_HOME="$tmux_home/stuck-cache" TMUX_TMPDIR="$tmux_stuck_dir" \
+      _run_tmux_merge_with_short_limit 2>&1) || status=$?
+    if ((status != 0)); then
+      _pass "$label fails the hook"
+    else
+      _fail "$label fails the hook"
+    fi
+    _assert_contains "$label is reported" "did not finish within" "$output"
+    if ((SECONDS - start < 15)); then
+      _pass "$label is not waited for"
+    else
+      _fail "$label is not waited for"
+    fi
+  }
+  # A socket path has a short limit, so the directory cannot be below TEST_HOME.
+  tmux_stuck_dir=$(mktemp -d /tmp/dot-tmux.XXXXXX 2>/dev/null) || tmux_stuck_dir=$(_tmpdir)
+  CLEANUP_DIRS+=("$tmux_stuck_dir")
+  tmux_real=$(PATH="${DOT_TEST_SYSTEM_PATH:-$PATH}:$PATH" type -P tmux) || tmux_real=''
+  # A stopped server keeps the stdout that tmux passed to it. Only a real one
+  # shows whether the hook then waits for a pipe although the client is gone.
+  if [[ -n $tmux_real ]] &&
+    env -u TMUX -u TMUX_PANE TMUX_TMPDIR="$tmux_stuck_dir" \
+      "$tmux_real" -f /dev/null -L default new-session -d 'sleep 120' 2>/dev/null &&
+    tmux_stuck_pid=$(env -u TMUX -u TMUX_PANE TMUX_TMPDIR="$tmux_stuck_dir" \
+      "$tmux_real" -N -L default display-message -p '#{pid}') &&
+    [[ $tmux_stuck_pid =~ ^[0-9]+$ ]]; then
+    kill -STOP "$tmux_stuck_pid"
+    # Release the server even if the hook hangs, so that a failure ends too.
+    (
+      sleep 40
+      kill -KILL "$tmux_stuck_pid"
+    ) >/dev/null 2>&1 &
+    tmux_stuck_guard=$!
+    _assert_tmux_stuck_server_fails probe 0 "$tmux_real"
+    _assert_tmux_stuck_server_fails question 1 "$tmux_real"
+    kill "$tmux_stuck_guard" 2>/dev/null
+    wait "$tmux_stuck_guard" 2>/dev/null
+    kill -KILL "$tmux_stuck_pid"
+  else
+    echo "  SKIP: stopped tmux server (tmux unavailable)"
+  fi
+  rm -rf "$tmux_stuck_dir"
+
+  mkdir -p "$tmux_home/stuck-bin"
+  cat >"$tmux_home/stuck-bin/tmux" <<TMUX
+#!/usr/bin/env bash
+[[ " \$* " != *" source-file "* ]] || sleep 30
+exec "$tmux_bin/tmux" "\$@"
+TMUX
+  chmod +x "$tmux_home/stuck-bin/tmux"
+  printf '%s\n' '/tmp/tmux-test/default:1234:1700000000' >"$tmux_server"
+  DOT_TEST_TMUX_LOG="$tmux_log" DOT_TEST_TMUX_SERVER="$tmux_server" \
+    _assert_tmux_stuck_server_fails reload 1 "$tmux_home/stuck-bin/tmux"
+  printf '%s\n' '#!/bin/sh' 'exit 125' >"$tmux_home/failing-supervisor"
+  chmod +x "$tmux_home/failing-supervisor"
+  # Without a supervisor nothing was asked, which must not pass for "no server".
+  tmux_unasked_status=0
+  tmux_unasked_output=$(HOME="$tmux_home" PATH="$tmux_bin:$PATH" DOT_TEST_TMUX="$tmux_bin/tmux" \
+    DOT_TEST_TMUX_LOG="$tmux_log" DOT_TEST_TMUX_SERVER="$tmux_server" \
+    DOT_RUN_BOUNDED="$tmux_home/failing-supervisor" \
+    _run_tmux_merge_for_test 2>&1) || tmux_unasked_status=$?
+  _assert_exit "tmux merge: a failing supervisor fails the hook" 1 "$tmux_unasked_status"
+  _assert_contains "tmux merge: a failing supervisor is reported" \
+    "could not be asked" "$tmux_unasked_output"
+  rm -f "$tmux_server"
+  unset -f _assert_tmux_stuck_server_fails _run_tmux_merge_with_short_limit
+
   # Converged runs skip the reload: the stamp records the config plus
   # every conf.d include, and any change (content, mtime, include set,
   # corrupt stamp) reloads again.
