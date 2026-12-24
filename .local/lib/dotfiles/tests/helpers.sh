@@ -278,7 +278,11 @@ _test_load_dot_doctor_api() {
   DOT_SOURCE_ROOT=$dot_root
   DOT_EXTENSIONS_DIR=$extension_home/.local/lib/dotfiles
   DOT_DOCTOR_RESULT_FILE=${DOT_DOCTOR_RESULT_FILE:-$extension_home/.doctor-results.tsv}
-  export DOT_SOURCE_ROOT DOT_EXTENSIONS_DIR
+  # The doctor API runs every bounded command through this program. `dot test`
+  # exports it; without it, a suite run by hand would see each command fail
+  # with status 125.
+  DOT_RUN_BOUNDED=${DOT_RUN_BOUNDED:-$dot_root/lib/dot/public/run-bounded-v1}
+  export DOT_SOURCE_ROOT DOT_EXTENSIONS_DIR DOT_RUN_BOUNDED
   export DOT_DOCTOR_RESULT_FILE
   : >"$DOT_DOCTOR_RESULT_FILE"
 
