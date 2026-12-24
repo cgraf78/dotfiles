@@ -5,6 +5,30 @@ dot_hook_source merge-hooks.d/lib/compat.sh || return
 # Copy WezTerm config into the Windows home when running under WSL.
 # Keeps ~/.config/wezterm/wezterm.lua in dotfiles as the source of truth.
 
+# Keep only the newest few timestamped backups of one published file.
+# Every config change used to leave another .bak.<timestamp> behind
+# forever (124 had accumulated on one host). Only this hook's own
+# pattern for this exact destination is pruned; the timestamp suffix
+# sorts chronologically, and pruning runs even when the copy is a no-op
+# so an existing backlog drains without waiting for the next change.
+_wezterm_prune_backups() {
+  local dest="$1" keep=5 backup suffix
+  local -a backups=()
+  for backup in "$dest".bak.*; do
+    [[ -f $backup && ! -L $backup ]] || continue
+    suffix=${backup#"$dest".bak.}
+    [[ $suffix =~ ^[0-9]{14}$ ]] || continue
+    backups+=("$backup")
+  done
+  ((${#backups[@]} > keep)) || return 0
+  # Glob order is lexical, which is chronological for fixed-width
+  # timestamps; drop everything before the newest $keep.
+  local excess=$((${#backups[@]} - keep)) index
+  for ((index = 0; index < excess; index++)); do
+    rm -f -- "${backups[index]}" || return 1
+  done
+}
+
 _wezterm_copy() {
   local src="$1" dest="$2" tmp
 
@@ -12,6 +36,7 @@ _wezterm_copy() {
   # that directory instead of publishing the requested companion.
   [[ ! -e "$dest" || -f "$dest" ]] || return 1
   mkdir -p "$(dirname "$dest")" || return 1
+  _wezterm_prune_backups "$dest" || true # housekeeping never gates publishing
   if [[ ! -L "$dest" && -e "$dest" ]] && dot_config_files_equal "$src" "$dest"; then
     return 0
   fi
@@ -34,6 +59,7 @@ _wezterm_copy() {
     rm -f "$tmp"
     return 1
   }
+  _wezterm_prune_backups "$dest" || true
 }
 
 _wezterm_sync_lua_dir() (

@@ -1,5 +1,7 @@
 # shellcheck shell=bash
-# Install the reviewed WezTerm snapshot for this desktop target.
+# Install the reviewed WezTerm snapshot for this desktop target. The binary
+# pin lives here on every platform, including the Windows build deployed
+# from WSL; the merge hook owns only the Windows-side config copy.
 
 _wezterm_lock() {
   printf '%s\n' "${BASH_SOURCE[0]%/*}/wezterm-build.lock"
@@ -18,7 +20,9 @@ _wezterm_skip() {
   [[ -n "${CI:-}" ]] || case "$1" in
     macos) return 1 ;;
     linux) [[ -z "${DISPLAY:-}" && -z "${WAYLAND_DISPLAY:-}" ]] ;;
-    *) return 0 ;; # Includes Windows-native WezTerm under WSL.
+    # WSL deploys the pinned Windows build; only x86_64 has a pin target.
+    wsl) [[ $(uname -m) != x86_64 && $(uname -m) != amd64 ]] ;;
+    *) return 0 ;;
   esac
 }
 
@@ -31,6 +35,10 @@ _wezterm_target() {
   esac
   if [[ $os == macos ]]; then
     printf 'macos\n'
+    return
+  fi
+  if [[ $os == wsl ]]; then
+    printf 'windows-%s\n' "$arch"
     return
   fi
   release=$(_wezterm_os_release)
@@ -73,7 +81,7 @@ _wezterm_rpm_names() {
 
 _wezterm_packages() {
   local os=$1 manager=$2 target=$3 name url
-  if [[ $os == macos ]]; then
+  if [[ $os == macos || $os == wsl ]]; then
     [[ ${#urls[@]} -eq 1 && ${urls[0]} == *.zip ]]
     return
   fi
@@ -191,31 +199,46 @@ _wezterm_app_link() {
 }
 
 _wezterm_version() {
-  local result
+  local result name=${1##*/}
   result=$("$1" --version 2>/dev/null) || return 1
-  [[ $result == "${1##*/} "* ]] || return 1
+  # The Windows CLI is wezterm.exe but still reports "wezterm <version>".
+  [[ $result == "${name%.exe} "* ]] || return 1
   printf '%s\n' "${result#* }"
 }
 
 version() {
-  local os
+  local os root
   os=$(shdeps_platform) || return 1
   if [[ $os == macos ]]; then
     _wezterm_version "$(_wezterm_app)/Contents/MacOS/wezterm"
+  elif [[ $os == wsl ]]; then
+    root=$(_wezterm_windows_root read) || return 1
+    _wezterm_version "$root/current/wezterm.exe"
   else
     _wezterm_version /usr/bin/wezterm
   fi
 }
 
 exists() {
-  local os manager='' target expected='' urls=() digests=()
+  local os manager='' target expected='' urls=() digests=() root=''
   os=$(shdeps_platform) || return 1
   _wezterm_skip "$os" && return 0
+  if [[ $os == wsl ]]; then
+    # An unpaired account (root, a secondary user) does not own the Windows
+    # profile; skip quietly like a headless host instead of failing every
+    # update or racing the paired account's deployment.
+    root=$(_wezterm_windows_root) || {
+      (($? == 2)) && return 0
+      return 1
+    }
+  fi
   target=$(_wezterm_target "$os") || return 1
   _wezterm_pin "$target" || return 1
-  [[ $os == macos ]] || manager=$(shdeps_pkg_mgr) || return 1
+  [[ $os == linux ]] && { manager=$(shdeps_pkg_mgr) || return 1; }
   _wezterm_packages "$os" "$manager" "$target" || return 1
-  if [[ $os == macos ]]; then
+  if [[ $os == wsl ]]; then
+    _wezterm_windows_current "$root" "$expected" "${digests[0]}"
+  elif [[ $os == macos ]]; then
     local app bin_dir payload linked
     app=$(_wezterm_app)
     bin_dir=$(shdeps_bin_dir) || return 1
@@ -357,6 +380,345 @@ _wezterm_macos() (
   repair=''
 )
 
+# Windows build deployed from WSL. Layout under
+# %LOCALAPPDATA%\Programs\WezTerm (per-user, no admin):
+#
+#   <version>\        one unpacked pinned build, never modified in place
+#                     (a repair generation is <version>.repair.XXXXXXXX)
+#   current           NTFS junction to the active version directory
+#   current.version   marker: "<version> <sha256> <dirname>"
+#
+# Launch path is current\wezterm-gui.exe; the Start Menu shortcut points
+# there, so it survives version swaps. A junction is the pointer because
+# creating one needs no admin rights or Developer Mode, unlike an NTFS
+# symlink made from WSL, which Windows may not follow. PowerShell interop
+# creates and removes it: drvfs symlink creation does not reliably produce
+# a reparse point Windows follows. Junction replacement is
+# remove-then-create, so `current` is briefly absent during a swap;
+# already-running processes keep their resolved version directory, and
+# the previous version directory is kept for rollback until a later
+# successful swap prunes it.
+
+# Resolve the deployment root through the shared Windows helpers so the
+# account-pairing guard and %LOCALAPPDATA% discovery match the merge
+# hook. "read" skips the pairing guard for version reporting.
+# Return 2 only for the unpaired-account skip; every other failure
+# (helpers missing, interop broken, %LOCALAPPDATA% unresolvable) is 1,
+# so callers never report converged over a deployment that cannot run.
+_wezterm_windows_root() {
+  if ! declare -F dot_wsl_writable_local_appdata >/dev/null 2>&1; then
+    # shellcheck source=/dev/null
+    . "$HOME/.local/lib/dotfiles/windows.sh" || return 1
+  fi
+  declare -F dot_wsl_writable_local_appdata >/dev/null 2>&1 || return 1
+  if [[ ${1:-} == read ]]; then
+    dot_wsl_local_appdata || return 1
+  else
+    dot_wsl_is_paired_windows_account || return 2
+    dot_wsl_local_appdata || return 1
+  fi
+  printf '%s/Programs/WezTerm\n' "$REPLY"
+}
+
+# Print "<version> <digest> <dirname>" from the marker, or fail when it is
+# absent or malformed. The dirname is validated so a tampered marker can
+# never aim pruning or rollback outside the deployment root.
+_wezterm_windows_marker() {
+  local root=$1 version='' digest='' dirname='' extra=''
+  [[ -f $root/current.version && ! -L $root/current.version ]] || return 1
+  read -r version digest dirname extra <"$root/current.version" || return 1
+  [[ $version =~ ^[0-9]{8}-[0-9]{6}-[0-9a-f]{8}$ &&
+    $digest =~ ^[0-9a-f]{64}$ && -z $extra ]] || return 1
+  [[ $dirname == "$version" ||
+    $dirname =~ ^$version\.repair\.[a-zA-Z0-9]{8}$ ]] || return 1
+  printf '%s %s %s\n' "$version" "$digest" "$dirname"
+}
+
+_wezterm_windows_valid_dir() {
+  local dir=$1 expected=$2
+  [[ -f $dir/wezterm.exe && -f $dir/wezterm-gui.exe ]] &&
+    [[ $(_wezterm_version "$dir/wezterm.exe") == "$expected" ]] &&
+    # The GUI is a separate binary; --version opens no window but proves
+    # it loads. Its reported version is a placeholder, so only the exit
+    # status is meaningful here.
+    "$dir/wezterm-gui.exe" --version >/dev/null 2>&1
+}
+
+_wezterm_windows_current() {
+  local root=$1 expected=$2 digest=$3 marker dirname link_target
+  marker=$(_wezterm_windows_marker "$root") || return 1
+  [[ $marker == "$expected $digest "* ]] || return 1
+  dirname=${marker##* }
+  # When drvfs presents the junction as a symlink, tie it to the marker:
+  # a repointed `current` is not converged just because its exe reports
+  # the pinned version.
+  if [[ -L $root/current ]]; then
+    link_target=$(readlink "$root/current") || return 1
+    [[ ${link_target##*/} == "$dirname" ]] || return 1
+  fi
+  _wezterm_windows_valid_dir "$root/current" "$expected"
+}
+
+# Extract with Python's zipfile: unzip is not guaranteed on a WSL distro,
+# and every member is validated before anything is written, so a crafted
+# archive cannot escape the staging directory through absolute paths,
+# ".." components, drive prefixes, or symlink entries.
+_wezterm_windows_unzip() {
+  command -v python3 >/dev/null 2>&1 || {
+    shdeps_warn '  warning: python3 is required to unpack the Windows WezTerm build'
+    return 1
+  }
+  python3 - "$1" "$2" <<'PYTHON'
+import os
+import sys
+import zipfile
+
+archive, dest = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(archive) as bundle:
+    members = []
+    for info in bundle.infolist():
+        name = info.filename.replace("\\", "/")
+        parts = [part for part in name.split("/") if part not in ("", ".")]
+        if (
+            name.startswith("/")
+            or ".." in parts
+            or (parts and ":" in parts[0])
+            or (info.external_attr >> 16) & 0o170000 == 0o120000
+        ):
+            sys.exit("unsafe path in WezTerm archive: " + info.filename)
+        if parts:
+            members.append((info, parts))
+    for info, parts in members:
+        target = os.path.join(dest, *parts)
+        if info.is_dir():
+            os.makedirs(target, exist_ok=True)
+            continue
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with bundle.open(info) as source, open(target, "wb") as sink:
+            while True:
+                chunk = source.read(1024 * 1024)
+                if not chunk:
+                    break
+                sink.write(chunk)
+        # Staged executables are run for validation before publication;
+        # NTFS ignores the mode once the tree is copied over.
+        if parts[-1].lower().endswith(".exe"):
+            os.chmod(target, 0o755)
+PYTHON
+}
+
+_wezterm_ps_quote() {
+  local value=$1
+  printf "'%s'" "${value//\'/\'\'}"
+}
+
+# Run one PowerShell script through WSL interop. Only the System32
+# PowerShell is trusted, mirroring the System32 cmd.exe policy in
+# windows.sh: PATH inside WSL can carry stale or fake Windows shims.
+_wezterm_windows_powershell() {
+  local script=$1 powershell=''
+  if command -v wslpath >/dev/null 2>&1; then
+    powershell=$(wslpath 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' 2>/dev/null) || powershell=''
+  fi
+  [[ -n $powershell && -x $powershell ]] || return 1
+  "$powershell" -NoProfile -NonInteractive -ExecutionPolicy Bypass \
+    -Command "$script" </dev/null >/dev/null 2>&1
+}
+
+# Point `current` at a version directory. Directory.Delete on a junction
+# removes only the link; on a real non-empty directory it throws, which
+# preserves an unmanaged install instead of replacing it.
+_wezterm_windows_junction() {
+  local root=$1 dirname=$2 win_root win_target
+  win_root=$(wslpath -w "$root") || return 1
+  win_target=$(wslpath -w "$root/$dirname") || return 1
+  _wezterm_windows_powershell "
+    \$ErrorActionPreference = 'Stop'
+    \$link = $(_wezterm_ps_quote "$win_root\\current")
+    \$target = $(_wezterm_ps_quote "$win_target")
+    \$item = Get-Item -LiteralPath \$link -Force -ErrorAction SilentlyContinue
+    if (\$item) {
+      if (-not (\$item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+          (Get-ChildItem -LiteralPath \$link -Force)) {
+        throw ('refusing to replace non-empty directory ' + \$link)
+      }
+      [IO.Directory]::Delete(\$link)
+    }
+    New-Item -ItemType Junction -Path \$link -Target \$target | Out-Null
+  "
+}
+
+# Best-effort Start Menu shortcut to the stable launch path. Failure is a
+# warning, not an install failure: the deployment is usable by path, and
+# requiring the shortcut would make exists() reinstall forever on a host
+# where shortcut creation is blocked.
+_wezterm_windows_shortcut() {
+  local root=$1 appdata win_root win_link
+  _dot_windows_env_path APPDATA || return 1
+  appdata=$REPLY
+  win_root=$(wslpath -w "$root") || return 1
+  win_link=$(wslpath -w "$appdata/Microsoft/Windows/Start Menu/Programs/WezTerm.lnk") || return 1
+  mkdir -p "$appdata/Microsoft/Windows/Start Menu/Programs" || return 1
+  _wezterm_windows_powershell "
+    \$ErrorActionPreference = 'Stop'
+    \$shell = New-Object -ComObject WScript.Shell
+    \$shortcut = \$shell.CreateShortcut($(_wezterm_ps_quote "$win_link"))
+    \$shortcut.TargetPath = $(_wezterm_ps_quote "$win_root\\current\\wezterm-gui.exe")
+    \$shortcut.WorkingDirectory = $(_wezterm_ps_quote "$win_root\\current")
+    \$shortcut.Save()
+  "
+}
+
+# Remove version directories other than the active and previous ones.
+# Best-effort: a still-running old build can lock its executables, and a
+# leftover directory must not fail an otherwise converged install.
+_wezterm_windows_prune() {
+  local root=$1 keep_current=$2 keep_previous=$3 entry name
+  for entry in "$root"/*; do
+    [[ -d $entry && ! -L $entry ]] || continue
+    name=${entry##*/}
+    [[ $name =~ ^[0-9]{8}-[0-9]{6}-[0-9a-f]{8}(\.repair\.[a-zA-Z0-9]{8}|\.invalid\.[0-9]{14})?$ ]] || continue
+    [[ $name == "$keep_current" || $name == "$keep_previous" ]] && continue
+    rm -rf -- "$entry" 2>/dev/null ||
+      shdeps_warn "  warning: could not prune old WezTerm build $entry"
+  done
+}
+
+# Refuse to claim a deployment root we did not create: with no marker of
+# ours, adopt only an absent/empty directory or one holding nothing but
+# our own layout. Checked before downloading so an unmanaged install
+# costs no fetch.
+_wezterm_windows_adoptable() {
+  local root=$1 entry name
+  if [[ -e $root && ! -d $root ]]; then
+    shdeps_warn "  warning: preserving unmanaged WezTerm path at $root"
+    return 1
+  fi
+  _wezterm_windows_marker "$root" >/dev/null && return 0
+  [[ -d $root ]] || return 0
+  for entry in "$root"/* "$root"/.[!.]*; do
+    [[ -e $entry || -L $entry ]] || continue
+    name=${entry##*/}
+    case $name in
+      current | current.version | .stage.* | .current.version.*) ;;
+      *)
+        [[ $name =~ ^[0-9]{8}-[0-9]{6}-[0-9a-f]{8}(\.repair\.[a-zA-Z0-9]{8}|\.invalid\.[0-9]{14})?$ ]] || {
+          shdeps_warn "  warning: preserving unmanaged WezTerm install at $root"
+          return 1
+        }
+        ;;
+    esac
+  done
+  if [[ -d $root/current && ! -L $root/current ]] &&
+    [[ -n $(ls -A "$root/current" 2>/dev/null) ]]; then
+    shdeps_warn "  warning: preserving unmanaged WezTerm install at $root/current"
+    return 1
+  fi
+}
+
+_wezterm_windows() (
+  local archive=$1 expected=$2 digest=$3 root=$4
+  local marker='' previous='' dirname='' dest='' payload='' staged=''
+  local tmp='' marker_tmp='' entry publish=1 candidates=()
+
+  _wezterm_windows_adoptable "$root" || return 1
+  if _wezterm_windows_current "$root" "$expected" "$digest"; then
+    # Already converged; only the shortcut may need repair.
+    _wezterm_windows_shortcut "$root" ||
+      shdeps_warn "  warning: could not create the WezTerm Start Menu shortcut; launch $root/current/wezterm-gui.exe"
+    return 0
+  fi
+  marker=$(_wezterm_windows_marker "$root") || marker=''
+  if [[ -n $marker ]]; then
+    previous=${marker##* }
+  elif [[ -L $root/current ]]; then
+    # Marker lost mid-swap: the junction target is still the rollback.
+    previous=$(readlink "$root/current") || previous=''
+    previous=${previous##*/}
+    [[ $previous =~ ^[0-9]{8}-[0-9]{6}-[0-9a-f]{8}(\.repair\.[a-zA-Z0-9]{8})?$ ]] ||
+      previous=''
+  fi
+
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/wezterm-windows.XXXXXXXX") || return 1
+  trap 'rm -rf -- "$tmp"; [[ -z $staged ]] || rm -rf -- "$staged"; [[ -z $marker_tmp ]] || rm -f -- "$marker_tmp"' EXIT
+  mkdir -p "$tmp/extract" "$root" || return 1
+  if ! _wezterm_windows_unzip "$archive" "$tmp/extract"; then
+    shdeps_warn '  warning: kept the current WezTerm build: the pinned archive did not unpack safely'
+    return 1
+  fi
+  # The portable zip may nest the executables in one top-level folder;
+  # publish the directory that actually holds wezterm.exe.
+  while IFS= read -r entry; do
+    candidates+=("${entry%/*}")
+  done < <(find "$tmp/extract" -iname 'wezterm.exe' -type f)
+  if [[ ${#candidates[@]} -ne 1 ]]; then
+    shdeps_warn '  warning: kept the current WezTerm build: the pinned archive has no single wezterm.exe'
+    return 1
+  fi
+  payload=${candidates[0]}
+
+  dirname=$expected
+  dest=$root/$dirname
+  if [[ -e $dest ]]; then
+    if [[ -d $dest && ! -L $dest ]] &&
+      _wezterm_windows_valid_dir "$dest" "$expected" &&
+      [[ $(cat "$dest/.dotfiles-wezterm-version" 2>/dev/null) == "$expected $digest" ]]; then
+      publish=0 # A complete earlier deployment of this pin; reuse it.
+    elif [[ $previous == "$dirname" ]]; then
+      # The active directory is damaged; publish a repair generation so
+      # the junction switches in one operation and never sees a partial
+      # tree, mirroring the macOS bundle repair.
+      dirname=$(printf '%s.repair.%08x' "$expected" "$(($(date +%s) ^ $$))")
+      [[ ! -e $root/$dirname ]] || return 1
+    else
+      mv -- "$dest" "$dest.invalid.$(date +%Y%m%d%H%M%S)" || return 1
+    fi
+  fi
+  if ((publish)); then
+    # Stage on the target volume and validate there: a Windows binary
+    # launched from a Linux path goes through a UNC translation that a
+    # portable build may not survive, and the tree that gets published
+    # is the tree that was checked. Nothing here has touched the
+    # active build yet.
+    staged=$(mktemp -d "$root/.stage.XXXXXXXX") || return 1
+    cp -a "$payload/." "$staged/" || return 1
+    if ! _wezterm_windows_valid_dir "$staged" "$expected"; then
+      shdeps_warn '  warning: kept the current WezTerm build: the new one is damaged or not allowed to run on this host'
+      return 1
+    fi
+    printf '%s %s\n' "$expected" "$digest" >"$staged/.dotfiles-wezterm-version" || return 1
+    # Same-volume rename publishes the complete tree.
+    mv -- "$staged" "$root/$dirname" || return 1
+    staged=''
+  fi
+
+  if ! _wezterm_windows_junction "$root" "$dirname"; then
+    # Restore the previous pointer so a failed swap leaves the last
+    # known-good build launchable.
+    if [[ -n $previous && -d $root/$previous ]]; then
+      _wezterm_windows_junction "$root" "$previous" || true
+    fi
+    shdeps_warn "  warning: could not point $root/current at build $expected"
+    return 1
+  fi
+  # The marker publishes last, atomically: until it names the new build,
+  # exists() keeps reporting not-converged and the next run retries.
+  marker_tmp=$(mktemp "$root/.current.version.XXXXXXXX") || return 1
+  printf '%s %s %s\n' "$expected" "$digest" "$dirname" >"$marker_tmp" || return 1
+  mv -f -- "$marker_tmp" "$root/current.version" || return 1
+  marker_tmp=''
+
+  _wezterm_windows_shortcut "$root" ||
+    shdeps_warn "  warning: could not create the WezTerm Start Menu shortcut; launch $root/current/wezterm-gui.exe"
+  _wezterm_windows_prune "$root" "$dirname" "$previous"
+  # Staging directories from a killed run; the active swap is done, so
+  # anything left is stale.
+  for entry in "$root"/.stage.*; do
+    [[ -d $entry && ! -L $entry ]] || continue
+    rm -rf -- "$entry" 2>/dev/null || true
+  done
+)
+
 _wezterm_linux() {
   local manager=$1 target=$2 expected=$3 archive package dnf_action=install
   shift 3
@@ -382,11 +744,18 @@ _wezterm_linux() {
 }
 
 install() {
-  local os manager='' target expected='' urls=() digests=()
+  local os manager='' target expected='' urls=() digests=() root=''
   os=$(shdeps_platform) || return 1
   _wezterm_skip "$os" && return 0
+  if [[ $os == wsl ]]; then
+    root=$(_wezterm_windows_root) || {
+      (($? == 2)) && return 0
+      shdeps_warn '  warning: could not resolve the Windows WezTerm deployment root'
+      return 1
+    }
+  fi
   target=$(_wezterm_target "$os") || return 1
-  [[ $os == macos ]] || manager=$(shdeps_pkg_mgr) || return 1
+  [[ $os == linux ]] && { manager=$(shdeps_pkg_mgr) || return 1; }
   if ! _wezterm_pin "$target" || ! _wezterm_packages "$os" "$manager" "$target"; then
     shdeps_warn "  warning: no valid WezTerm build pin for $target"
     return 1
@@ -404,17 +773,31 @@ install() {
       return 1
     fi
   fi
+  if [[ $os == wsl ]]; then
+    _wezterm_windows_adoptable "$root" || return 1
+    command -v python3 >/dev/null 2>&1 || {
+      shdeps_warn '  warning: python3 is required to unpack the Windows WezTerm build'
+      return 1
+    }
+  fi
+  if [[ $os == wsl ]] &&
+    _wezterm_windows_current "$root" "$expected" "${digests[0]}"; then
+    # Already current: no download, only shortcut repair.
+    _wezterm_windows_shortcut "$root" ||
+      shdeps_warn "  warning: could not create the WezTerm Start Menu shortcut; launch $root/current/wezterm-gui.exe"
+    return 0
+  fi
   # Shdeps may restart the hook after prompting for sudo. Do that before
   # starting the staging subshell so the request exits the whole hook.
   if [[ $os == linux ]]; then
     shdeps_require_sudo || return 1
   fi
 
-  _wezterm_stage "$os" "$manager" "$target" "$expected"
+  _wezterm_stage "$os" "$manager" "$target" "$expected" "$root"
 }
 
 _wezterm_stage() (
-  local os=$1 manager=$2 target=$3 expected=$4 packages=() tmp index url
+  local os=$1 manager=$2 target=$3 expected=$4 root=${5:-} packages=() tmp index url
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/wezterm.XXXXXXXX") || return 1
   trap 'rm -rf -- "$tmp"' EXIT
   for index in "${!urls[@]}"; do
@@ -426,6 +809,9 @@ _wezterm_stage() (
   if [[ $os == macos ]]; then
     [[ ${#packages[@]} -eq 1 ]] || return 1
     _wezterm_macos "${packages[0]}" "$expected" "${digests[0]}" || return 1
+  elif [[ $os == wsl ]]; then
+    [[ ${#packages[@]} -eq 1 ]] || return 1
+    _wezterm_windows "${packages[0]}" "$expected" "${digests[0]}" "$root" || return 1
   else
     _wezterm_linux "$manager" "$target" "$expected" "${packages[@]}" || return 1
   fi

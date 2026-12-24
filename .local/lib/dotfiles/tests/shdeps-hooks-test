@@ -504,9 +504,9 @@ _wezterm_result=$(_tmpdir)/wezterm-hook-results
     printf 'FAIL: wezterm hides a package manager failure or drops its download\n'
   fi
   : >"$_wezterm_calls"
-  if ! CI=1 install || ! _wezterm_target=wsl install ||
+  if ! CI=1 install ||
     ! DISPLAY='' WAYLAND_DISPLAY='' install || [[ -s $_wezterm_calls ]]; then
-    printf 'FAIL: wezterm installs in CI, WSL, or headless Linux\n'
+    printf 'FAIL: wezterm installs in CI or headless Linux\n'
   fi
 
   _wezterm_mgr=dnf
@@ -551,6 +551,251 @@ _wezterm_result=$(_tmpdir)/wezterm-hook-results
     ! grep -Eq '^sudo:pacman -U --noconfirm [^ ]+\.pkg\.tar\.zst$' "$_wezterm_calls"; then
     printf 'FAIL: wezterm does not pass the pinned package to pacman with its signature staged\n'
   fi
+
+  # --- Windows build under WSL ---
+  _wezterm_target=wsl
+  _wezterm_machine=x86_64
+  _wezterm_win_root=$_wezterm_temp/windows/Programs/WezTerm
+  _wezterm_win_fixture=''
+  # The real root resolver pairs the account and asks Windows for
+  # %LOCALAPPDATA%; test overrides stand in for both.
+  if [[ $(HOME=$REAL_HOME DOT_TEST_WSL_PAIRED_ACCOUNT=1 \
+    DOT_TEST_WINDOWS_HOME=$_wezterm_temp/winhome _wezterm_windows_root) != \
+    "$_wezterm_temp/winhome/AppData/Local/Programs/WezTerm" ]]; then
+    printf 'FAIL: wezterm WSL root does not resolve under %%LOCALAPPDATA%%\n'
+  fi
+  if HOME=$REAL_HOME DOT_TEST_WSL_PAIRED_ACCOUNT=0 \
+    DOT_TEST_WINDOWS_HOME=$_wezterm_temp/winhome _wezterm_windows_root >/dev/null; then
+    printf 'FAIL: wezterm WSL root ignores the account-pairing guard\n'
+  fi
+  # shellcheck disable=SC2329
+  _wezterm_windows_root() {
+    [[ -z ${_wezterm_win_unpaired:-} ]] || return 2
+    printf '%s\n' "$_wezterm_win_root"
+  }
+  # The real junction/shortcut builders must hand PowerShell one intact
+  # script argument, with paths single-quoted against spaces.
+  # shellcheck disable=SC2329
+  wslpath() { printf 'C:\\Users\\Chris Graf\\%s\n' "${2##*/}"; }
+  # shellcheck disable=SC2329
+  _wezterm_windows_powershell() {
+    printf 'ps-argc:%s\n%s\n' "$#" "$1" >>"$_wezterm_calls"
+  }
+  # shellcheck disable=SC2329
+  _dot_windows_env_path() { REPLY=$_wezterm_temp/roaming; }
+  : >"$_wezterm_calls"
+  _wezterm_windows_junction "$_wezterm_win_root" 20261221-020340-d3ea91de
+  _wezterm_windows_shortcut "$_wezterm_win_root"
+  if [[ $(grep -c '^ps-argc:1$' "$_wezterm_calls") != 2 ]] ||
+    ! grep -Fq 'New-Item -ItemType Junction' "$_wezterm_calls" ||
+    ! grep -Fq "throw ('refusing to replace non-empty directory ' + \$link)" "$_wezterm_calls" ||
+    ! grep -Fq 'CreateShortcut' "$_wezterm_calls" ||
+    ! grep -Fq 'current\wezterm-gui.exe' "$_wezterm_calls"; then
+    printf 'FAIL: wezterm WSL PowerShell scripts do not render intact\n'
+  fi
+  # Junction and shortcut creation are Windows interop; simulate the
+  # junction with a symlink and record shortcut attempts.
+  # shellcheck disable=SC2329
+  _wezterm_windows_junction() {
+    printf 'junction:%s\n' "$2" >>"$_wezterm_calls"
+    [[ -z ${_wezterm_junction_fail:-} ]] || return 1
+    rm -f "$1/current"
+    ln -s "$2" "$1/current"
+  }
+  # shellcheck disable=SC2329
+  _wezterm_windows_shortcut() {
+    printf 'shortcut\n' >>"$_wezterm_calls"
+    [[ -z ${_wezterm_shortcut_fail:-} ]]
+  }
+  # shellcheck disable=SC2329
+  curl() {
+    local arg output=''
+    [[ $1 == --disable ]] || return 1
+    while (($#)); do
+      arg=$1
+      shift
+      case $arg in
+        https://*) printf 'curl:%s\n' "$arg" >>"$_wezterm_calls" ;;
+        -o)
+          output=$1
+          shift
+          ;;
+      esac
+    done
+    [[ -n $output ]] || return 1
+    if [[ -n ${_wezterm_win_corrupt:-} ]]; then
+      printf 'corrupt' >"$output"
+    else
+      cp "$_wezterm_win_fixture" "$output"
+    fi
+  }
+  _wezterm_win_zip() {
+    python3 - "$1" "$2" "${3:-}" <<'PYTHON'
+import sys
+import zipfile
+
+out, version, extra = sys.argv[1:4]
+cli = '#!/bin/sh\n[ "$1" = --version ] && echo "wezterm %s"\n' % version
+with zipfile.ZipFile(out, "w") as bundle:
+    bundle.writestr("WezTerm-windows-test/wezterm.exe", cli)
+    bundle.writestr("WezTerm-windows-test/wezterm-gui.exe", "#!/bin/sh\nexit 0\n")
+    if extra:
+        bundle.writestr(extra, "evil")
+PYTHON
+  }
+  _wezterm_win_pin() {
+    local version=$1 zip=$2 sum
+    sum=$(_wezterm_sha256 "$zip")
+    grep -v '^windows-x86_64 ' "$_wezterm_manifest" >"$_wezterm_manifest.tmp" || true
+    printf 'windows-x86_64 %s %s %s/WezTerm-windows-nightly.zip\n' \
+      "$version" "$sum" "$_wezterm_nightly" >>"$_wezterm_manifest.tmp"
+    mv "$_wezterm_manifest.tmp" "$_wezterm_manifest"
+    _wezterm_win_fixture=$zip
+  }
+
+  # The shipped lock's windows row must parse as one zip pin; a pin bump
+  # that duplicates or malforms it should fail here, not on a WSL host.
+  if ! (
+    _wezterm_lock() { printf '%s\n' "$REAL_HOME/.config/shdeps/hooks.d/wezterm-build.lock"; }
+    expected='' urls=() digests=()
+    _wezterm_pin windows-x86_64 && _wezterm_packages wsl '' windows-x86_64
+  ); then
+    printf 'FAIL: wezterm shipped lock has no valid windows pin\n'
+  fi
+
+  # No windows pin yet: fail clearly, download nothing.
+  : >"$_wezterm_calls"
+  if exists || install || grep -q '^curl:' "$_wezterm_calls" ||
+    ! grep -Fq 'warn:  warning: no valid WezTerm build pin for windows-x86_64' "$_wezterm_calls"; then
+    printf 'FAIL: wezterm WSL does not fail clearly without a windows pin\n'
+  fi
+  # An unpaired account skips quietly even without a pin.
+  if ! _wezterm_win_unpaired=1 exists || ! _wezterm_win_unpaired=1 install; then
+    printf 'FAIL: wezterm WSL does not skip an unpaired account\n'
+  fi
+  # ARM64 WSL has no pin target and skips.
+  if ! _wezterm_machine=aarch64 install; then
+    printf 'FAIL: wezterm WSL does not skip ARM64\n'
+  fi
+
+  _wezterm_win_v1=20261221-020340-d3ea91de
+  _wezterm_win_zip "$_wezterm_temp/win-v1.zip" "$_wezterm_win_v1"
+  _wezterm_win_pin "$_wezterm_win_v1" "$_wezterm_temp/win-v1.zip"
+  : >"$_wezterm_calls"
+  if exists || ! install || ! exists ||
+    [[ $(readlink "$_wezterm_win_root/current") != "$_wezterm_win_v1" ]] ||
+    [[ $(version) != "$_wezterm_win_v1" ]] ||
+    ! grep -Fxq 'shortcut' "$_wezterm_calls"; then
+    printf 'FAIL: wezterm WSL cannot deploy the pinned Windows build\n'
+  fi
+  # Already current: no re-download.
+  : >"$_wezterm_calls"
+  if ! install || grep -q '^curl:' "$_wezterm_calls"; then
+    printf 'FAIL: wezterm WSL re-downloads an already-current build\n'
+  fi
+  # Shortcut failure warns but does not fail the deployment.
+  : >"$_wezterm_calls"
+  if ! _wezterm_shortcut_fail=1 install ||
+    ! grep -Fq 'could not create the WezTerm Start Menu shortcut' "$_wezterm_calls"; then
+    printf 'FAIL: wezterm WSL treats shortcut failure as fatal or silent\n'
+  fi
+
+  # Upgrade keeps the previous version directory for rollback.
+  _wezterm_win_v2=20261222-030405-0badcafe
+  _wezterm_win_zip "$_wezterm_temp/win-v2.zip" "$_wezterm_win_v2"
+  _wezterm_win_pin "$_wezterm_win_v2" "$_wezterm_temp/win-v2.zip"
+  if exists || ! install || ! exists ||
+    [[ $(readlink "$_wezterm_win_root/current") != "$_wezterm_win_v2" ]] ||
+    [[ ! -d $_wezterm_win_root/$_wezterm_win_v1 ]]; then
+    printf 'FAIL: wezterm WSL upgrade does not keep the previous build\n'
+  fi
+  # A second upgrade prunes the oldest, keeping current + previous.
+  _wezterm_win_v3=20261223-040506-1234abcd
+  _wezterm_win_zip "$_wezterm_temp/win-v3.zip" "$_wezterm_win_v3"
+  _wezterm_win_pin "$_wezterm_win_v3" "$_wezterm_temp/win-v3.zip"
+  if ! install || ! exists ||
+    [[ -e $_wezterm_win_root/$_wezterm_win_v1 ]] ||
+    [[ ! -d $_wezterm_win_root/$_wezterm_win_v2 ]]; then
+    printf 'FAIL: wezterm WSL does not prune builds older than the previous\n'
+  fi
+
+  # Corrupt bytes never reach the deployment; current stays untouched.
+  _wezterm_win_v4=20261224-050607-5678efab
+  _wezterm_win_zip "$_wezterm_temp/win-v4.zip" "$_wezterm_win_v4"
+  _wezterm_win_pin "$_wezterm_win_v4" "$_wezterm_temp/win-v4.zip"
+  if _wezterm_win_corrupt=1 install ||
+    [[ $(readlink "$_wezterm_win_root/current") != "$_wezterm_win_v3" ]] ||
+    [[ -e $_wezterm_win_root/$_wezterm_win_v4 ]]; then
+    printf 'FAIL: wezterm WSL deploys corrupt archive bytes\n'
+  fi
+  # A traversal member rejects the whole archive before writing.
+  _wezterm_win_zip "$_wezterm_temp/win-evil.zip" "$_wezterm_win_v4" '../evil.txt'
+  _wezterm_win_pin "$_wezterm_win_v4" "$_wezterm_temp/win-evil.zip"
+  if install || [[ -e $_wezterm_win_root/evil.txt || -e $_wezterm_temp/evil.txt ]] ||
+    [[ $(readlink "$_wezterm_win_root/current") != "$_wezterm_win_v3" ]]; then
+    printf 'FAIL: wezterm WSL unpacks a path-traversal archive\n'
+  fi
+  # A failed junction swap leaves marker and pointer on the old build.
+  _wezterm_win_pin "$_wezterm_win_v4" "$_wezterm_temp/win-v4.zip"
+  if _wezterm_junction_fail=1 install ||
+    [[ $(readlink "$_wezterm_win_root/current") != "$_wezterm_win_v3" ]] ||
+    ! grep -q "^$_wezterm_win_v3 " "$_wezterm_win_root/current.version"; then
+    printf 'FAIL: wezterm WSL failed swap disturbs the current build\n'
+  fi
+  # The staged v4 directory is reused once the swap can succeed.
+  if ! install || ! exists ||
+    [[ $(readlink "$_wezterm_win_root/current") != "$_wezterm_win_v4" ]]; then
+    printf 'FAIL: wezterm WSL cannot finish an interrupted upgrade\n'
+  fi
+
+  # A damaged active build is repaired into a new generation.
+  printf '#!/bin/sh\nexit 1\n' >"$_wezterm_win_root/$_wezterm_win_v4/wezterm.exe"
+  chmod +x "$_wezterm_win_root/$_wezterm_win_v4/wezterm.exe"
+  if exists || ! install || ! exists ||
+    [[ $(readlink "$_wezterm_win_root/current") != "$_wezterm_win_v4".repair.* ]]; then
+    printf 'FAIL: wezterm WSL cannot repair a damaged active build\n'
+  fi
+
+  # An unmanaged install at the deployment root is preserved.
+  _wezterm_win_root=$_wezterm_temp/unmanaged/Programs/WezTerm
+  mkdir -p "$_wezterm_win_root"
+  printf 'mine\n' >"$_wezterm_win_root/keep.txt"
+  if install || [[ $(cat "$_wezterm_win_root/keep.txt") != mine ]] ||
+    [[ -e $_wezterm_win_root/current ]]; then
+    printf 'FAIL: wezterm WSL replaces an unmanaged Windows install\n'
+  fi
+  _wezterm_target=linux
+  # Restore the artifact curl stub the WSL section replaced, or the
+  # macOS section would download the Windows zip fixture.
+  # shellcheck disable=SC2329
+  curl() {
+    local arg output='' payload=${_wezterm_payload:-artifact} have=''
+    [[ $1 == --disable ]] || return 1
+    while (($#)); do
+      arg=$1
+      shift
+      case $arg in
+        https://*)
+          printf 'curl:%s\n' "$arg" >>"$_wezterm_calls"
+          [[ $arg != *.sig ]] || payload=signature
+          ;;
+        -o)
+          output=$1
+          shift
+          ;;
+      esac
+    done
+    [[ -n $output ]] || return 1
+    # Continue the file like curl does, and stop early when asked to.
+    [[ ! -f $output ]] || have=$(<"$output")
+    printf 'have:%s\n' "$have" >>"$_wezterm_calls"
+    [[ -z ${_wezterm_curl_error:-} ]] || return "$_wezterm_curl_error"
+    if [[ -n ${_wezterm_cut:-} ]]; then
+      printf '%s' "${payload:0:_wezterm_cut}" >"$output"
+      return 28
+    fi
+    printf '%s' "${payload:${#have}}" >>"$output"
+  }
 
   if [[ $(command uname -s) == Darwin ]]; then
     # Exercise real BSD link operations and actual CLI-to-sibling dispatch,

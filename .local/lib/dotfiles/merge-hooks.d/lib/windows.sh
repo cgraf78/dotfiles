@@ -170,3 +170,44 @@ dot_wsl_writable_windows_home() {
   dot_wsl_is_paired_windows_account || return 1
   dot_wsl_windows_home
 }
+
+# Resolve %LOCALAPPDATA% (the per-user, no-admin install root Windows apps
+# use, e.g. Programs\<app>) the same way dot_wsl_windows_home() resolves the
+# profile: ask Windows instead of deriving it from the Linux username, with
+# the profile-relative layout only as a fallback. Test overrides mirror
+# dot_wsl_windows_home()'s: DOT_TEST_WINDOWS_LOCALAPPDATA wins, then a test
+# or generic Windows-home override implies its AppData/Local child, and
+# tests without an explicit override never reach the real profile.
+dot_wsl_local_appdata() {
+  if [ -n "${DOT_TEST_WINDOWS_LOCALAPPDATA:-}" ]; then
+    REPLY="$DOT_TEST_WINDOWS_LOCALAPPDATA"
+    return 0
+  fi
+  if [ -n "${DOT_TEST_WINDOWS_HOME:-}" ]; then
+    REPLY="$DOT_TEST_WINDOWS_HOME/AppData/Local"
+    return 0
+  fi
+  if [ -n "${DOT_WINDOWS_HOME:-}" ]; then
+    REPLY="$DOT_WINDOWS_HOME/AppData/Local"
+    return 0
+  fi
+
+  if [ "${DOT_TEST:-0}" = 1 ]; then
+    return 1
+  fi
+
+  if _dot_windows_env_path LOCALAPPDATA; then
+    return 0
+  fi
+
+  dot_wsl_windows_home || return 1
+  REPLY="$REPLY/AppData/Local"
+}
+
+# Writing under %LOCALAPPDATA% races the paired account exactly like writing
+# into the Windows home does, so route those writes through the same
+# account-pairing guard instead of chaining the checks at each call site.
+dot_wsl_writable_local_appdata() {
+  dot_wsl_is_paired_windows_account || return 1
+  dot_wsl_local_appdata
+}
