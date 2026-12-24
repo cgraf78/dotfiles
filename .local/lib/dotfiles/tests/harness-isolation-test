@@ -20,10 +20,12 @@ for source_residue in "${SOURCE_RESIDUE_CANDIDATES[@]}"; do
   [[ -e "$SOURCE_HOME/$source_residue" ]] || SOURCE_ABSENT_RESIDUE+=("$source_residue")
 done
 
+# The helpers set DOT_TEST themselves, so ask first whether `dot test` runs this.
+under_runner=${DOT_TEST:-0}
 # shellcheck source=helpers.sh
 . "$SOURCE_HOME/.local/lib/dotfiles/tests/helpers.sh"
 
-if [[ "${DOT_TEST:-0}" = 1 ]]; then
+if [[ "$under_runner" = 1 ]]; then
   _assert_eq "harness runtime: runner isolates XDG cache" \
     "$TMPDIR/xdg-cache" "${XDG_CACHE_HOME:-}"
   _assert_eq "harness runtime: runner isolates XDG state" \
@@ -728,6 +730,28 @@ _assert_contains "doctor API loader: names the missing argument" \
   "requires an extension home" "$doctor_api_err"
 _assert_file_missing "doctor API loader: writes no result file under HOME" \
   "$HOME/.doctor-results.tsv"
+
+# Load the API with DOT_RUN_BOUNDED set to $1, or unset without an argument,
+# and run a command that exits 7 under its deadline.
+doctor_api_bounded() (
+  unset DOT_RUN_BOUNDED
+  (($# == 0)) || export DOT_RUN_BOUNDED=$1
+  # HOME is the empty fixture here, so name the home that has Dot.
+  export DOT_TEST_HOST_HOME=${DOT_TEST_HOST_HOME:-$SOURCE_HOME}
+  export DOT_DOCTOR_RESULT_FILE
+  DOT_DOCTOR_RESULT_FILE=$(_tmpfile)
+  _test_load_dot_doctor_api "$SOURCE_HOME" || exit 99
+  dot_doctor_run_bounded 10 sh -c 'exit 7'
+)
+doctor_api_rc=0
+doctor_api_bounded || doctor_api_rc=$?
+_assert_exit "doctor API loader: runs bounded commands outside dot test" 7 "$doctor_api_rc"
+doctor_api_runner=$(_tmpfile)
+printf '#!/bin/sh\nexit 42\n' >"$doctor_api_runner"
+chmod +x "$doctor_api_runner"
+doctor_api_rc=0
+doctor_api_bounded "$doctor_api_runner" || doctor_api_rc=$?
+_assert_exit "doctor API loader: keeps the runner that dot test chose" 42 "$doctor_api_rc"
 
 for source_residue in "${SOURCE_ABSENT_RESIDUE[@]}"; do
   _assert_file_missing "harness runtime: leaves no $source_residue in source HOME" \
