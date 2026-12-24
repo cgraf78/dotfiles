@@ -337,7 +337,7 @@ TOOL_COMMANDS
   # deployment itself counts as presence so config sync survives removal
   # of any older install.
   _tool_presence_commands=""
-  DOT_TEST_WINDOWS_HOME=/fixture/winhome
+  export DOT_TEST_WINDOWS_HOME=/fixture/winhome
   _tool_presence_paths="/fixture/winhome/AppData/Local/Programs/WezTerm/current/wezterm.exe"
   _assert_exit "tool presence: WSL accepts the deployed Windows WezTerm" 0 \
     "$(
@@ -394,12 +394,14 @@ TOOL_COMMANDS
     printf 'keep\n' >"$bak_dir/other.lua.bak.20260101000001"
     # A no-op copy still drains the backlog to the newest five.
     _wezterm_copy "$bak_dir/src.lua" "$bak_dir/.wezterm.lua" || exit 1
-    printf 'noop:%s\n' "$(ls "$bak_dir"/.wezterm.lua.bak.[0-9]* | wc -l)"
-    printf 'oldest-kept:%s\n' "$(ls "$bak_dir"/.wezterm.lua.bak.[0-9]* | head -1)"
+    bak_files=("$bak_dir"/.wezterm.lua.bak.[0-9]*)
+    printf 'noop:%s\n' "${#bak_files[@]}"
+    printf 'oldest-kept:%s\n' "${bak_files[0]}"
     # A changed copy takes a backup and stays at the cap.
     printf 'changed\n' >"$bak_dir/src.lua"
     _wezterm_copy "$bak_dir/src.lua" "$bak_dir/.wezterm.lua" || exit 1
-    printf 'changed:%s:%s\n' "$(ls "$bak_dir"/.wezterm.lua.bak.[0-9]* | wc -l)" \
+    bak_files=("$bak_dir"/.wezterm.lua.bak.[0-9]*)
+    printf 'changed:%s:%s\n' "${#bak_files[@]}" \
       "$(cat "$bak_dir/.wezterm.lua")"
     printf 'unrelated:%s:%s\n' \
       "$(cat "$bak_dir/.wezterm.lua.bak.not-a-timestamp")" \

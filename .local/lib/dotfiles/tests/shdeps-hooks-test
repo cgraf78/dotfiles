@@ -656,7 +656,9 @@ PYTHON
   # The shipped lock's windows row must parse as one zip pin; a pin bump
   # that duplicates or malforms it should fail here, not on a WSL host.
   if ! (
+    # shellcheck disable=SC2329 # Invoked by _wezterm_pin.
     _wezterm_lock() { printf '%s\n' "$REAL_HOME/.config/shdeps/hooks.d/wezterm-build.lock"; }
+    # shellcheck disable=SC2034 # _wezterm_pin fills these by name.
     expected='' urls=() digests=()
     _wezterm_pin windows-x86_64 && _wezterm_packages wsl '' windows-x86_64
   ); then
