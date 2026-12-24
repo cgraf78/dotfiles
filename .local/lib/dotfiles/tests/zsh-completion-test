@@ -430,6 +430,43 @@ _comp_shell >/dev/null
 _assert_file_exists "zsh completion dump: a file from the future does not block the dump" \
   "$comp_dump"
 
+# A link that a removed tool left behind. Its name also exists in a later
+# folder, where the working file must be found.
+_comp_file "$comp_root/other/_extra" extra
+ln -s "$comp_root/gone/_extra" "$comp_ours/_extra"
+rm -r "$comp_cache"
+comp_dangling=$'alpha=_alpha\nbeta=_beta\ngamma=_alpha\nlate=_late\nextra=_extra'
+_assert_eq "zsh completion dump: a dangling link is skipped without noise" \
+  "$comp_dangling" "$(_comp_shell "$comp_root/other")"
+_assert_eq "zsh completion dump: a dangling link does not block the dump" "1" \
+  "$(_comp_dumps | wc -l | tr -d ' ')"
+_assert_eq "zsh completion dump: a dangling link is skipped without a cache folder" \
+  "$comp_dangling" "$(COMP_CACHE_HOME="$comp_root/other/_extra" _comp_shell "$comp_root/other")"
+# shellcheck disable=SC2016 # inner zsh expands its own variables.
+_assert_eq "zsh completion dump: an unfinished start keeps the real audit" \
+  "during=replaced after=real" "$(
+    HOME="$comp_home" XDG_CACHE_HOME="$comp_root/cache-unfinished" zsh -fc '
+      fpath=("$1")
+      . "$2/.config/shell/interactive.d/54-tool-init.sh"
+      . "$2/.local/lib/dotfiles/zsh-completion-init.zsh"
+      # Both set `_i_wfiles`, but only the real one checks owners.
+      audit() { [[ "$functions[compaudit]" == *_i_owners* ]] && REPLY=real || REPLY=replaced; }
+      compinit() { audit; during="$REPLY"; return 1; }
+      _zsh_completion_init
+      compaudit >/dev/null
+      audit
+      print -r -- "during=$during after=$REPLY"
+    ' _ "$comp_stock" "$source_home" 2>&1
+  )"
+rm "$comp_root/other/_extra"
+_assert_contains "zsh completion dump: a dangling link alone completes nothing" \
+  "extra=none" "$(_comp_shell "$comp_root/other")"
+mkdir "$comp_root/gone"
+_comp_file "$comp_root/gone/_extra" extra
+_assert_contains "zsh completion dump: a repaired link completes in the next shell" \
+  "extra=_extra" "$(_comp_shell "$comp_root/other")"
+rm -r "$comp_root/gone" "$comp_ours/_extra"
+
 # Files that other users can change are skipped, but only until that is fixed.
 _comp_file "$comp_root/other/_extra" extra
 # Group write alone is allowed where a user has a group of their own.

@@ -25,7 +25,7 @@ _zsh_completion_fpath() {
 }
 
 # Set REPLY to one line that names every completion file on `fpath`. Listing
-# about 1300 names takes 1 ms. Modification times would cost less but change
+# about 1300 names takes 2 ms. Modification times would cost less but change
 # on every `dot update`, which links the same files again.
 _zsh_completion_signature() {
   emulate -L zsh
@@ -37,8 +37,9 @@ _zsh_completion_signature() {
 
   REPLY="# completion files: zsh $ZSH_VERSION"
   for dir in "$fpath[@]"; do
-    # The same pattern that `compinit` scans.
-    names=("$dir"/^([^_]*|*~|*.zwc)(N:t))
+    # The same pattern that `compinit` scans, without links whose file is gone:
+    # they are skipped below, and must count as new once the file is back.
+    names=("$dir"/^([^_]*|*~|*.zwc)(N-^@:t))
     REPLY+=" ${(q)dir}: ${(j: :)${(q)names[@]}}"
   done
 }
@@ -95,7 +96,7 @@ _zsh_completion_publish() {
 _zsh_completion_init() {
   emulate -L zsh
   local REPLY dump="" signature content build_dir=""
-  local -a insecure recent
+  local -a insecure dangling recent
 
   _zsh_completion_fpath
   autoload -Uz compinit compaudit
@@ -126,18 +127,38 @@ _zsh_completion_init() {
     print -u2 "zsh: skipped completions that other users can change; run compaudit for the list"
     fpath=("${(@)fpath:|insecure}")
   fi
-  # `-D` starts completion without writing a dump, for want of a place.
-  if [[ -z "$build_dir" ]]; then
-    compinit -i -D
-    return
+
+  # A removed tool can leave a link to its completion file behind. `compinit`
+  # would print an error for it, and ignore a working file of the same name in
+  # a later folder. It has no option for this, but it skips what its audit puts
+  # in `_i_wfiles`. The audit is done, so replace the one it runs.
+  dangling=(${^fpath}/_*(N-@))
+  if ((${#dangling})); then
+    compaudit() { _i_wfiles=("$insecure[@]" "$dangling[@]"); }
   fi
-  compinit -i -d "$build_dir/${dump:t}"
+
+  {
+    # `-D` starts completion without writing a dump, for want of a place.
+    if [[ -z "$build_dir" ]]; then
+      compinit -i -D
+      return
+    fi
+    compinit -i -d "$build_dir/${dump:t}"
+  } always {
+    # `compinit` brings the real audit back only when it finishes. Ctrl-C must
+    # not leave a shell whose audit accepts everything.
+    if ((${#dangling})); then
+      unfunction compaudit
+      autoload -Uz compaudit
+    fi
+  }
   typeset -g _comp_dumpfile="$dump"
 
   # The signature promises that every listed file was read. Keep no dump while
   # some were skipped, or may still have been half written; the next shell
-  # tries again. `^ms-0` leaves out dates in the future, which never age.
-  recent=(${^fpath}/_*(N-ms-60^ms-0))
+  # tries again. `^ms-0@` leaves out dates in the future, which never age, and
+  # the links that were skipped above.
+  recent=(${^fpath}/_*(N-ms-60^ms-0@))
   if ((${#insecure} == 0 && ${#recent} == 0)); then
     _zsh_completion_publish "$build_dir" "$dump" "$signature"
   else
