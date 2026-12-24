@@ -24,8 +24,8 @@ shift
 # only this long before the stop.
 report_limit=${WITH_PROCESS_DUMP_REPORT_SECONDS:-60}
 
-# Kernel stacks and another process's syscall need root on Linux, and so does
-# stopping a package manager that the command started through sudo.
+# Kernel stacks and another process's syscall need root on Linux, and so do
+# the open files and the stop of a package manager started through sudo.
 as_root=()
 if sudo -n true 2>/dev/null; then as_root=(sudo -n); fi
 
@@ -60,10 +60,12 @@ dump_linux() {
       "$(${as_root[@]+"${as_root[@]}"} cat "$task/syscall" 2>/dev/null)"
     ${as_root[@]+"${as_root[@]}"} cat "$task/stack" 2>/dev/null | sed 's/^/    /'
   done
-  for fd in "/proc/$pid/fd"/*; do
-    name=$(${as_root[@]+"${as_root[@]}"} readlink "$fd" 2>/dev/null) || continue
-    printf '  fd %s -> %s\n' "${fd##*/}" "$name"
-  done
+  # Only the owner of a process and root can list its descriptors, so a glob
+  # would silently find none for a package manager.
+  while IFS= read -r fd; do
+    name=$(${as_root[@]+"${as_root[@]}"} readlink "/proc/$pid/fd/$fd" 2>/dev/null) || continue
+    printf '  fd %s -> %s\n' "$fd" "$name"
+  done < <(${as_root[@]+"${as_root[@]}"} ls "/proc/$pid/fd" 2>/dev/null | sort -n)
 }
 
 dump() {
@@ -75,6 +77,12 @@ dump() {
   if [[ -r /proc/locks ]]; then
     printf '\n=== file locks (-> is a waiter) ===\n'
     cat /proc/locks
+  fi
+  # How much each connection received, and how long ago: a stalled download
+  # looks the same in the process table whether the server or the client hangs.
+  if command -v ss >/dev/null 2>&1; then
+    printf '\n=== TCP connections ===\n'
+    ${as_root[@]+"${as_root[@]}"} ss -tnpoi 2>/dev/null
   fi
   for pid in $(descendants "$1" "$2"); do
     printf '\n=== process %s: %s ===\n' "$pid" \
