@@ -550,13 +550,14 @@ class LeafStyleTest(unittest.TestCase):
             "-d",
             "-s",
             "focus",
-            "sleep 30",
+            "sleep",
+            "30",
         )
         self.server_pid = int(self.tmux("display-message", "-p", "#{pid}").stdout)
         record_server(self.socket, self.server_pid)
         self.active = self.tmux("display-message", "-p", "#{pane_id}").stdout.strip()
         self.inactive = self.tmux(
-            "split-window", "-d", "-P", "-F", "#{pane_id}", "sleep 30"
+            "split-window", "-d", "-P", "-F", "#{pane_id}", "sleep", "30"
         ).stdout.strip()
 
     def cleanup(self) -> None:
@@ -853,11 +854,16 @@ class LeafStyleTest(unittest.TestCase):
     def pending(self, pane: str) -> str:
         return self.tmux("show-options", "-pqv", "-t", pane, "@term_notify_pending").stdout.strip()
 
-    def program_command(self, name: str, script: str = "sleep 30; :") -> str:
-        """Return a command line whose foreground command reports as NAME.
+    def program_argv(self, name: str, script: str = "sleep 30; :") -> list[str]:
+        """Return the arguments of a program that reports as NAME.
 
         SCRIPT must keep bash itself in the foreground: the default's trailing
         no-op stops bash from exec-ing sleep in its place.
+
+        tmux runs separate arguments directly, but a single command string
+        through a shell. Until that shell gives way the pane is one at a shell
+        prompt, where a waiting, blocked or busy mark does not show. So a test
+        that marks a new pane starts it with separate arguments.
         """
         tools = self.root / "programs"
         tools.mkdir(exist_ok=True)
@@ -866,7 +872,11 @@ class LeafStyleTest(unittest.TestCase):
             bash = shutil.which("bash")
             self.assertIsNotNone(bash, "bash is required for fake programs")
             shutil.copy2(str(bash), program)
-        return shlex.join([str(program), "-c", script])
+        return [str(program), "-c", script]
+
+    def program_command(self, name: str, script: str = "sleep 30; :") -> str:
+        """Return program_argv as one command string, which tmux runs in a shell."""
+        return shlex.join(self.program_argv(name, script))
 
     def program_pane(self, name: str, *, window: bool = False) -> str:
         """Start a pane whose foreground command reports as NAME.
@@ -875,12 +885,12 @@ class LeafStyleTest(unittest.TestCase):
         copy's name on every platform, and the trailing no-op keeps bash from
         exec-ing sleep in its place.
         """
-        command = self.program_command(name)
+        command = self.program_argv(name)
         if window:
-            created = self.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", command)
+            created = self.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", *command)
         else:
             created = self.tmux(
-                "split-window", "-d", "-t", self.active, "-P", "-F", "#{pane_id}", command
+                "split-window", "-d", "-t", self.active, "-P", "-F", "#{pane_id}", *command
             )
         pane = created.stdout.strip()
         self.assertRegex(pane, r"^%[0-9]+$", "tmux returned no pane id")
@@ -1148,7 +1158,7 @@ class LeafStyleTest(unittest.TestCase):
         # An agent alone in a background window is that window's active pane,
         # which the focused-leaf predicate alone would treat as being looked at.
         background = self.tmux(
-            "new-window", "-d", "-P", "-F", "#{pane_id}", "sleep 30"
+            "new-window", "-d", "-P", "-F", "#{pane_id}", "sleep", "30"
         ).stdout.strip()
         self.tmux("set-option", "-p", "-t", background, "@term_notify_pending", "1")
         self.assertEqual("1", self.expand(client.tty, background, "@pane_pending"))
@@ -1466,7 +1476,7 @@ class LeafStyleTest(unittest.TestCase):
         # The inner layer publishes only from its mark, as term-pane-mark does.
         inner_tmux("set-option", "-g", "status-right", "")
         marked = inner_tmux(
-            "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "inner:", "sleep 30"
+            "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "inner:", "sleep", "30"
         ).stdout.strip()
         self.assertTrue(marked.startswith("%"), marked)
         frame = re.compile(rb"\x1b\]1337;SetUserVar=TERM_PANE_STATE=([A-Za-z0-9+/=]+)\x07")
@@ -1816,11 +1826,11 @@ class LeafStyleTest(unittest.TestCase):
         A PROGRAM other than sleep runs as a fake agent (see program_pane),
         so a waiting mark survives a visit.
         """
-        command = "sleep 30"
+        command = ["sleep", "30"]
         if program != "sleep":
-            command = self.program_command(program)
+            command = self.program_argv(program)
         pane = self.tmux(
-            "new-session", "-d", "-s", name, "-P", "-F", "#{pane_id}", command
+            "new-session", "-d", "-s", name, "-P", "-F", "#{pane_id}", *command
         ).stdout.strip()
         self.assertRegex(pane, r"^%[0-9]+$", "tmux returned no pane id")
         return pane
@@ -1865,7 +1875,7 @@ class LeafStyleTest(unittest.TestCase):
         build = self.new_session("build", "codex")
         work = self.new_session("work")
         work_waiting = self.tmux(
-            "split-window", "-d", "-t", work, "-P", "-F", "#{pane_id}", self.program_command("muse")
+            "split-window", "-d", "-t", work, "-P", "-F", "#{pane_id}", *self.program_argv("muse")
         ).stdout.strip()
         self.assertRegex(work_waiting, r"^%[0-9]+$", "tmux returned no pane id")
         self.tmux("set-option", "-p", "-t", here, "@term_notify_pending", "done")
@@ -1924,14 +1934,7 @@ class LeafStyleTest(unittest.TestCase):
         self.tmux("new-session", "-d", "-t", "a*", "-s", "a*b")
         self.tmux("set-option", "-p", "-t", bracket, "@term_notify_pending", "waiting")
         self.tmux("set-option", "-p", "-t", star, "@term_notify_pending", "waiting")
-        # The new sessions' panes are just-split fake agents, so wait until
-        # tmux has published their commands: a single-arg pane command runs
-        # via the shell first, and until the agent execs the list reads the
-        # pane as a shell and hides it.
-        wait_until(
-            lambda: sorted([bracket, star]) == sorted(self.attention_panes(client)),
-            "both glob-named sessions list their waiting panes",
-        )
+        self.assertEqual(sorted([bracket, star]), sorted(self.attention_panes(client)))
         # Both are reachable, in tmux's session order; tmux picks the most
         # recently active session of each group.
         groups = {star: ("a*", "a*b"), bracket: ("w[1]", "w[1]-peer")}
@@ -1978,7 +1981,7 @@ class LeafStyleTest(unittest.TestCase):
             "-P",
             "-F",
             "#{pane_id}",
-            self.program_command("codex"),
+            *self.program_argv("codex"),
         ).stdout.strip()
         self.assertRegex(target, r"^%[0-9]+$", "tmux returned no pane id")
         their_window = self.client_format(theirs, "#{window_id}")
@@ -2089,7 +2092,7 @@ class LeafStyleTest(unittest.TestCase):
         self.tmux("switch-client", "-c", client.tty, "-t", "=w[1]")
         wait_until(lambda: self.client_view(client)[0] == "w[1]", "client on w[1]")
         shared = self.tmux(
-            "new-window", "-d", "-t", "=w[1]-peer:", "-P", "-F", "#{pane_id}", "sleep 30"
+            "new-window", "-d", "-t", "=w[1]-peer:", "-P", "-F", "#{pane_id}", "sleep", "30"
         ).stdout.strip()
         self.assertRegex(shared, r"^%[0-9]+$", "tmux returned no pane id")
         self.assertEqual(
@@ -2157,7 +2160,7 @@ class LeafStyleTest(unittest.TestCase):
             "-P",
             "-F",
             "#{pane_id}",
-            self.program_command("codex"),
+            *self.program_argv("codex"),
         ).stdout.strip()
         self.assertRegex(red, r"^%[0-9]+$", "tmux returned no pane id")
         self.tmux("set-option", "-p", "-t", red, "@term_notify_pending", "blocked")
@@ -3942,7 +3945,7 @@ class LeafStyleTest(unittest.TestCase):
             "-P",
             "-F",
             "#{pane_id}",
-            self.program_command("codex"),
+            *self.program_argv("codex"),
         ).stdout.strip()
         self.assertRegex(own_waiting, r"^%[0-9]+$", "tmux returned no pane id")
         # Another session's current pane is done: a bystander for a jump to
@@ -3959,7 +3962,7 @@ class LeafStyleTest(unittest.TestCase):
             "-P",
             "-F",
             "#{pane_id}",
-            self.program_command("codex"),
+            *self.program_argv("codex"),
         ).stdout.strip()
         for pane in (other_done, other_waiting):
             self.assertRegex(pane, r"^%[0-9]+$", "tmux returned no pane id")
@@ -4161,18 +4164,13 @@ class LeafStyleTest(unittest.TestCase):
             "-P",
             "-F",
             "#{pane_id}",
-            self.program_command("codex"),
+            *self.program_argv("codex"),
         ).stdout.strip()
         self.assertRegex(waiting, r"^%[0-9]+$", "tmux returned no pane id")
         self.tmux("select-pane", "-t", done)
         self.tmux("set-option", "-p", "-t", done, "@term_notify_pending", "done")
         self.tmux("set-option", "-p", "-t", waiting, "@term_notify_pending", "waiting")
-        # The waiting pane is a just-split fake agent: wait until tmux has
-        # published its command, or the list reads it as a shell and hides it.
-        wait_until(
-            lambda: [waiting, done] == self.attention_panes(client),
-            "the waiting pane and the done pane are both listed",
-        )
+        self.assertEqual([waiting, done], self.attention_panes(client))
         self.press(client, b"a")
         wait_until(lambda: self.client_view(client) == ("focus", waiting), "prefix a lands")
         client.pump(0.2)
