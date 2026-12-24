@@ -4,46 +4,34 @@ dot_hook_source github-token.sh || return
 
 # Credential-file lifecycle is independent of development tools and gh
 # preferences. Only read local files: calling `gh auth token` can activate a
-# keyring even without a prompt, so missing files or YAML tooling simply skip
-# seeding. Shell startup never needs either gh or yq.
+# keyring even without a prompt, so an account whose token gh keeps in
+# a keyring is not seeded.
 #
 # Once the token file exists it is the source, and GitHub CLI's own copy
 # follows it; see github-token.sh.
 
-_gh_token_from_hosts() {
-  local yq_bin="$1" hosts="$HOME/.config/gh/hosts.yml" token
-  [[ -n "$yq_bin" && -f "$hosts" ]] || return 1
-
-  token=$(
-    "$yq_bin" eval \
-      '[(."github.com".oauth_token // ""), (.["github.com"].users[]?.oauth_token // "")] | map(select(. != "" and . != "null")) | .[0] // ""' \
-      "$hosts" 2>/dev/null
-  ) || return 1
-  [[ -n "$token" ]] || return 1
-  printf '%s\n' "$token"
-}
-
+# Create a missing token file from the token of gh's active account. The token of
+# another account is never taken in its place: git and shdeps would then act as
+# the wrong user.
 _gh_seed_token_file() {
-  local yq_bin="$1" dst="$HOME/.config/gh/github-pat" token=""
-  if [[ -f "$dst" ]]; then
-    chmod 600 "$dst" 2>/dev/null || true
+  # The reader sets all four; only the active token is needed here.
+  # shellcheck disable=SC2034
+  local text REPLY_active REPLY_user REPLY_accounts REPLY_text
+  if [[ -f "$_GITHUB_TOKEN_FILE" ]]; then
+    chmod 600 "$_GITHUB_TOKEN_FILE" 2>/dev/null || true
     return 0
   fi
 
-  token=$(_gh_token_from_hosts "$yq_bin" || true)
-  [[ -n "$token" ]] || return 0
-  _github_token_write "$token" || true
+  [[ -f "$_GITHUB_TOKEN_HOSTS" ]] || return 0
+  text=$(cat "$_GITHUB_TOKEN_HOSTS" 2>/dev/null) || return 0
+  _github_token_hosts "$text" || return 0
+  [[ -n "$REPLY_active" ]] || return 0
+  _github_token_write "$REPLY_active" || true
 }
 
 merge() {
   _dot_tool_present gh-token || return 0
-  local yq_bin=""
-  # Existing files need only permission repair. A missing optional parser
-  # leaves a missing token file untouched and never activates a keyring.
-  if [[ ! -f "$HOME/.config/gh/github-pat" ]]; then
-    yq_bin=$(_merge_hook_mikefarah_yq) || yq_bin=""
-  fi
-  _gh_seed_token_file "$yq_bin"
+  _gh_seed_token_file
   _gh_follow_token_file
 }
 

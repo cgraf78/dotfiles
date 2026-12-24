@@ -54,19 +54,19 @@ GitHub CLI's own `hosts.yml`. Add `--repo OWNER/NAME` for each private
 repository it must be able to read.
 
 The base `gh-token` merge hook preserves an existing token file and repairs its
-mode to `0600` during `dot update`. When the file is missing, it can seed it
-from GitHub CLI's local `hosts.yml` if Mike Farah's `yq` is available. Missing
-files, missing tokens, unavailable YAML tooling, or parse failures skip seeding
-quietly. Once the file exists, the hook copies its token into `hosts.yml` when
-that file changed, because `gh` cannot read `github-pat`. It never copies the
-other way: `gh auth login` stores a broad token that must not replace a
-deliberately narrow one. A token in `hosts.yml` that did not come from the file
-is kept and reported once. So is the file as a whole when `gh` knows several
-accounts, because nothing says whose token the file then holds. Base does not
-install `gh` or `yq` for this integration, and neither shell startup nor the
-seed hook invokes `gh auth token` or accesses a keyring. Interactive shells also
-repair the file's mode; non-interactive shells avoid spawning `chmod` on every
-command.
+mode to `0600` during `dot update`. When the file is missing, it seeds it with
+the token of the active account in GitHub CLI's local `hosts.yml`. A missing
+file, an active account without a token there (as with a keyring), or a layout
+it does not read skips seeding quietly. Once the file exists, the hook copies
+its token into `hosts.yml` when that file changed, because `gh` cannot read
+`github-pat`. It never copies the other way: `gh auth login` stores a broad
+token that must not replace a deliberately narrow one. A token in `hosts.yml`
+that did not come from the file is kept and reported once. So is the file as a
+whole when `gh` knows several accounts, because nothing says whose token the
+file then holds. Base does not install `gh` or `yq` for this integration, and
+neither shell startup nor the seed hook invokes `gh auth token` or accesses a
+keyring. Interactive shells also repair the file's mode; non-interactive shells
+avoid spawning `chmod` on every command.
 
 Accounts whose `github-transport` policy selects HTTPS also authenticate Git
 with this file, through the credential helper that hook registers; see
