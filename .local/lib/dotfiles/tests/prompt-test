@@ -2,7 +2,7 @@
 # prompt-test — shell prompt helpers.
 
 # shellcheck disable=SC1091 # dotfiles test helper lives under HOME.
-. "${BASH_SOURCE[0]%/*}/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 
 REAL_HOME="${DOT_TEST_SOURCE_HOME:-$HOME}"
 REAL_GIT=$(PATH=$DOT_TEST_SYSTEM_PATH command -v git)

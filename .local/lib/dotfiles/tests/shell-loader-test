@@ -2,7 +2,7 @@
 # shell-loader-test — `_shell_source_dir` loader behavior.
 
 # shellcheck disable=SC1091 # dotfiles test helper lives under the source home.
-. "${BASH_SOURCE[0]%/*}/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 
 REAL_HOME="${DOT_TEST_SOURCE_HOME:-$HOME}"
 LOADER="$REAL_HOME/.local/lib/dotfiles/shell-loader.sh"

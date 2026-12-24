@@ -2,7 +2,7 @@
 # ssh-github-443-test — the SSH route to GitHub, with port 443 open and closed.
 
 # shellcheck disable=SC1091 # dotfiles test helper lives beside this suite.
-. "${BASH_SOURCE[0]%/*}/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 
 command -v ssh >/dev/null || _test_skip_suite 'ssh is not installed'
 

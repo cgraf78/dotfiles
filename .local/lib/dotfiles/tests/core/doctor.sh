@@ -612,7 +612,7 @@ case ${1:-} in
         ;;
       crash) exit 139 ;;
       # Really hang, as one process, so a deadline that fails to fire shows.
-      hang) exec sleep 47 ;;
+      hang) exec sleep "$DOCTOR_HANG_SECONDS" ;;
       gone) exit 127 ;;
       incomplete-empty) exit 3 ;;
       *)
@@ -763,6 +763,8 @@ SH
   # without coreutils timeout; no descendant may outlive the result.
   for doctor_mode in resolved native; do
     doctor_started=$SECONDS
+    # The fraction tells this run's process from that of another one.
+    export DOCTOR_HANG_SECONDS="47.$$"
     if [[ $doctor_mode == resolved ]]; then
       result=$(HOME="$TEST_HOME" PATH="$doctor_bin:$PATH" DOCTOR_HEALTH_MODE=hang \
         _DR_SHDEPS_HEALTH_DEADLINE=1 _doctor_records _dr_check_tools)
@@ -780,7 +782,7 @@ SH
     _assert_eq "doctor health: the hung command does not outlive it ($doctor_mode)" "" \
       "$(
         # shellcheck disable=SC2009 # pgrep -x matches names, not full args.
-        ps -A -o args= 2>/dev/null | grep -x 'sleep 47' || true
+        ps -A -o args= 2>/dev/null | grep -x "sleep $DOCTOR_HANG_SECONDS" || true
       )"
   done
   # The public supervisor passes streams and status through, and a grandchild

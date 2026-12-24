@@ -6,7 +6,7 @@ set -o pipefail
 export NO_COLOR=1
 
 # shellcheck source=helpers.sh
-. "${BASH_SOURCE[0]%/*}/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 
 # The live VS Code IPC socket below is a real Unix socket.
 command -v python3 >/dev/null 2>&1 ||

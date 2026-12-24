@@ -5,7 +5,7 @@ set -o pipefail
 export NO_COLOR=1
 
 # shellcheck source=helpers.sh
-. "${BASH_SOURCE[0]%/*}/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 
 real_home="${DOT_TEST_HOST_HOME:-$HOME}"
 appearance_fixture="$HOME/.config/terminal/settings.json"

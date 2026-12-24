@@ -5,7 +5,7 @@
 # against a fixture whose OpenSSH result is known.
 
 # shellcheck disable=SC1091 # dotfiles test helper lives beside this suite.
-. "${BASH_SOURCE[0]%/*}/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 
 command -v ssh >/dev/null || _test_skip_suite 'ssh is not installed'
 command -v python3 >/dev/null || _test_skip_suite 'python3 is not installed'

@@ -4,7 +4,7 @@
 # shellcheck disable=SC2030,SC2031
 set -o pipefail
 # shellcheck source=helpers.sh disable=SC1091
-. "${BASH_SOURCE[0]%/*}/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 [[ $EUID != 0 ]] || _test_skip_suite 'Herdr activation is only supported for non-root accounts'
 
 source_home=${DOT_TEST_SOURCE_HOME:-$HOME}

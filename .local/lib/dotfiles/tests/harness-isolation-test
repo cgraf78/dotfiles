@@ -23,7 +23,7 @@ done
 # The helpers set DOT_TEST themselves, so ask first whether `dot test` runs this.
 under_runner=${DOT_TEST:-0}
 # shellcheck source=helpers.sh
-. "$SOURCE_HOME/.local/lib/dotfiles/tests/helpers.sh"
+. "$SOURCE_HOME/.local/lib/dotfiles/tests/helpers.sh" || exit 1
 
 if [[ "$under_runner" = 1 ]]; then
   _assert_eq "harness runtime: runner isolates XDG cache" \
@@ -635,6 +635,60 @@ chmod +x "$stale_shdeps/shdeps"
 stale_rc=0
 _test_prepare_shdeps_snapshot "$stale_home" >/dev/null 2>&1 || stale_rc=$?
 _assert_exit "shdeps snapshot: rejects a stale development binary" 1 "$stale_rc"
+
+echo ""
+echo "=== Start directory isolation ==="
+
+# A fixture that lost its path means the current directory. Start a suite in a
+# repository, with its temporary files below that repository too, and let it
+# make the usual changes without a path.
+lost_repo=$(_tmpdir) || exit 1
+: "${lost_repo:?}"
+git init -q "$lost_repo"
+git -C "$lost_repo" -c user.name=Fixture -c user.email=fixture@example.invalid \
+  -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -q --allow-empty -m sentinel
+mkdir "$lost_repo/tmp"
+lost_config=$(<"$lost_repo/.git/config")
+lost_refs=$(git -C "$lost_repo" for-each-ref)
+lost_log=$(
+  cd "$lost_repo" || exit 1
+  # shellcheck disable=SC2016 # the child shell expands its own arguments.
+  TMPDIR="$lost_repo/tmp" bash -c '
+    . "$1"
+    repo=""
+    for command in "config core.bare true" "worktree add ../lost" "branch lost"; do
+      (cd "$repo" && git $command) >/dev/null 2>&1 && echo "ran in the current directory: $command"
+      git -C "$repo" $command >/dev/null 2>&1 && echo "ran with an empty -C: $command"
+      (cd "$(_tmpdir)" && git $command) >/dev/null 2>&1 && echo "ran above a fixture: $command"
+      git -C .. $command >/dev/null 2>&1 && echo "ran above the start directory: $command"
+    done
+    echo finished
+  ' _ "$SOURCE_HOME/.local/lib/dotfiles/tests/helpers.sh" 2>&1
+)
+_assert_eq "start directory: Git finds no repository without a fixture path" "finished" "$lost_log"
+_assert_eq "start directory: the caller's repository keeps its settings" \
+  "$lost_config" "$(<"$lost_repo/.git/config")"
+_assert_eq "start directory: the caller's repository keeps its branches" \
+  "$lost_refs" "$(git -C "$lost_repo" for-each-ref)"
+
+# Without the helper, a suite would go on with no protection at all.
+unguarded=""
+for suite in "$SOURCE_HOME"/.local/lib/dotfiles/tests/*-test; do
+  # The suites of an overlay are links.
+  [[ ! -L $suite ]] || continue
+  loads=$(grep -m 1 -E '^(\.|source) .*helpers\.sh"' "$suite") || continue
+  [[ $loads == *' || exit 1' ]] || unguarded+=" ${suite##*/}"
+done
+_assert_eq "start directory: every suite stops when its helper does not load" "" "$unguarded"
+
+# shellcheck disable=SC2016 # the suite below expands its own parameters.
+printf '%s\n' '#!/usr/bin/env bash' '. "$1"' \
+  'printf "%s|%s|%s" "$(cat "${BASH_SOURCE[0]%/*}/neighbor")" "$2" "$(_env_clean git -C "" rev-parse --show-toplevel 2>/dev/null || echo none)"' \
+  >"$lost_repo/suite"
+echo neighbor >"$lost_repo/neighbor"
+_assert_eq "start directory: a suite started by a relative path finds its neighbors" \
+  "neighbor|two words|none" "$(cd "$lost_repo" && TMPDIR="$lost_repo/tmp" bash ./suite \
+    "$SOURCE_HOME/.local/lib/dotfiles/tests/helpers.sh" "two words" 2>&1)"
 
 echo ""
 echo "=== Mock HOME runtime isolation ==="

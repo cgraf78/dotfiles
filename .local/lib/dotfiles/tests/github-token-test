@@ -2,7 +2,7 @@
 # github-token-test — base GitHub credential loading and safe local seeding.
 # shellcheck disable=SC1091 # Shared suite helper resolves beside this file.
 # shellcheck disable=SC2030,SC2031 # Each case sets HOME for its own subshell only.
-. "${BASH_SOURCE[0]%/*}/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 SOURCE_HOME=${DOT_TEST_SOURCE_HOME:-${BASH_SOURCE[0]%/.local/lib/dotfiles/tests/*}}
 # A direct run must test the library beside this file, not the installed one.
 export DOT_TEST_SOURCE_HOME=$SOURCE_HOME
