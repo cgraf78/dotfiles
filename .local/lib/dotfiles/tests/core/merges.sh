@@ -396,7 +396,7 @@ TOOL_COMMANDS
     _wezterm_copy "$bak_dir/src.lua" "$bak_dir/.wezterm.lua" || exit 1
     bak_files=("$bak_dir"/.wezterm.lua.bak.[0-9]*)
     printf 'noop:%s\n' "${#bak_files[@]}"
-    printf 'oldest-kept:%s\n' "${bak_files[0]}"
+    printf 'oldest-kept:%s\n' "$(printf '%s\n' "${bak_files[@]}" | LC_ALL=C sort | head -1)"
     # A changed copy takes a backup and stays at the cap.
     printf 'changed\n' >"$bak_dir/src.lua"
     _wezterm_copy "$bak_dir/src.lua" "$bak_dir/.wezterm.lua" || exit 1
