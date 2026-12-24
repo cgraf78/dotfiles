@@ -7,3 +7,7 @@ if [[ ! -o interactive && ! -o login ]] &&
   [[ -f "$HOME/.config/shell/env-noninteractive.sh" ]]; then
   . "$HOME/.config/shell/env-noninteractive.sh"
 fi
+
+# Ubuntu's /etc/zsh/zshrc runs `compinit` before ~/.zshrc can add our completion
+# folders, unless this is set. 70-integrations.zsh starts completion instead.
+skip_global_compinit=1

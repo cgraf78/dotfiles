@@ -145,3 +145,22 @@ _zsh_completion_init() {
   fi
   return 0
 }
+
+# Start completion again after a system rc file ran `compinit` without this
+# helper. Forget what it found first: `compinit` keeps entries that exist, so
+# they would win over ours and end up in our dump. Commands that only the
+# system rc knows, such as from its own `compdef` calls, are kept.
+_zsh_completion_restart() {
+  emulate -L zsh
+  local name
+  local -A comps=("${(@kv)_comps}") services=("${(@kv)_services}")
+  unset _comps _services _patcomps _postpatcomps _compautos
+  _zsh_completion_init
+  ((${+_comps})) || return 0
+  for name in "${(@k)comps}"; do
+    ((! ${+_comps[$name]})) || continue
+    _comps[$name]="$comps[$name]"
+    # What `compdef alias=command` completes as.
+    ((! ${+services[$name]})) || _services[$name]="$services[$name]"
+  done
+}

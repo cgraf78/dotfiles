@@ -30,11 +30,12 @@ fi
 # Completion folders and the completion dump. With the helper loaded, this file
 # is being re-sourced or a system rc file has started completion through it:
 # do not rescan, and do not put back a folder that was skipped as insecure.
-# Newly installed completion files need a fresh shell.
+# Newly installed completion files need a fresh shell. A `compinit` that a
+# system rc ran without the helper did not know our folders, so start again.
 if ((! ${+functions[_zsh_completion_init]})); then
   . "${${(%):-%x}:a:h:h:h:h}/.local/lib/dotfiles/zsh-completion-init.zsh"
   if ((${+_comps})); then
-    _zsh_completion_fpath
+    _zsh_completion_restart
   else
     _zsh_completion_init
   fi

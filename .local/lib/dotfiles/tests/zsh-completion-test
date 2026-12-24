@@ -480,6 +480,42 @@ _assert_eq "zsh completion dump: a skipped folder stays off fpath" \
   "folders=0 beta=none" "$(_comp_early)"
 chmod o-w "$comp_ours"
 
+# A system rc that ran the stock `compinit` before our folders were on fpath:
+# it knows `beta` by another function, and from its own `compdef` calls
+# `rc-only` and `rc-alias`, which completes as `rc-only` does.
+mkdir -p "$comp_root/system"
+chmod go-w "$comp_root/system"
+_comp_file "$comp_root/system/_system" beta
+_comp_after_system() {
+  # shellcheck disable=SC2016 # inner zsh expands its own variables.
+  HOME="$comp_home" ZDOTDIR="$comp_root" XDG_CACHE_HOME="$comp_root/cache" zsh -fc '
+    fpath=("$1" "$3")
+    _UNAME=Linux
+    autoload -Uz compinit
+    compinit -i
+    compdef _alpha rc-only
+    compdef rc-alias=rc-only
+    before="${_comps[beta]-none}"
+    . "$2/.config/shell/interactive.d/54-tool-init.sh"
+    _tool_init() { :; }
+    _atuin_herdr_widget() { :; }
+    . "$2/.config/shell/interactive.d/70-integrations.zsh"
+    print -r -- "before=$before after=${_comps[beta]-none} rc=${_comps[rc-only]-none} alias=${_services[rc-alias]-none}"
+  ' _ "$comp_stock" "$source_home" "$comp_root/system" 2>&1
+}
+rm -r "$comp_cache"
+_assert_eq "zsh completion dump: ours win over an earlier system start" \
+  "before=_system after=_beta rc=_alpha alias=rc-only" "$(_comp_after_system)"
+_assert_eq "zsh completion dump: ours win from the dump too" \
+  "before=_system after=_beta rc=_alpha alias=rc-only" "$(_comp_after_system)"
+_assert_eq "zsh completion dump: the system's own entries stay out of the dump" "" \
+  "$(grep -rl "'rc-only'" "$comp_cache")"
+# shellcheck disable=SC2016 # inner zsh expands its own variables.
+_assert_eq "zsh completion dump: Ubuntu's early compinit is switched off" "1" "$(
+  HOME="$comp_home" zsh -fc '. "$1/.zshenv"; print -r -- "$skip_global_compinit"' \
+    _ "$source_home"
+)"
+
 # ~/.config can be a link to a folder that has no .local beside it.
 comp_linked="$comp_root/linked"
 mkdir -p "$comp_root/elsewhere/config/shell/interactive.d" "$comp_linked/.local/lib"
@@ -493,7 +529,8 @@ _assert_eq "zsh completion dump: a linked config folder finds the helper" "helpe
     _UNAME=Linux
     _tool_init() { :; }
     _atuin_herdr_widget() { :; }
-    typeset -gA _comps
+    compinit() { :; }
+    compaudit() { :; }
     . "$HOME/.config/shell/interactive.d/70-integrations.zsh"
     print -r -- "helper=${+functions[_zsh_completion_init]}"
   ' 2>&1
