@@ -333,6 +333,25 @@ TOOL_COMMANDS
       printf '%s' "$?"
     )"
 
+  # The pinned Windows build deploys under %LOCALAPPDATA%, off PATH; the
+  # deployment itself counts as presence so config sync survives removal
+  # of any older install.
+  _tool_presence_commands=""
+  export DOT_TEST_WINDOWS_HOME=/fixture/winhome
+  _tool_presence_paths="/fixture/winhome/AppData/Local/Programs/WezTerm/current/wezterm.exe"
+  _assert_exit "tool presence: WSL accepts the deployed Windows WezTerm" 0 \
+    "$(
+      _dot_tool_present wezterm
+      printf '%s' "$?"
+    )"
+  _tool_presence_paths=""
+  _assert_exit "tool presence: WSL without WezTerm is rejected" 1 \
+    "$(
+      _dot_tool_present wezterm
+      printf '%s' "$?"
+    )"
+  unset DOT_TEST_WINDOWS_HOME
+
   _tool_presence_platform=Linux
   _tool_presence_commands=""
   _tool_presence_paths="$HOME/.zshrc"
@@ -352,6 +371,50 @@ TOOL_COMMANDS
   eval "$tool_platform_impl"
   eval "$tool_command_impl"
   eval "$tool_path_impl"
+
+  echo "=== WezTerm Windows config backups ==="
+
+  wezterm_bak_result=$(
+    # shellcheck disable=SC2329 # Invoked by the hook under test.
+    dot_hook_source() { return 0; }
+    # shellcheck disable=SC2329 # Invoked by the hook under test.
+    dot_config_files_equal() { [[ $(cat "$1") == "$(cat "$2")" ]]; }
+    # shellcheck disable=SC2329 # Invoked by the hook under test.
+    dot_sibling_tmp_for() { REPLY=$(mktemp "$(dirname "$1")/.tmp.XXXXXXXX"); }
+    # shellcheck source=/dev/null
+    . "$REAL_HOME/.local/lib/dotfiles/merge-hooks.d/wezterm.sh"
+    bak_dir=$(_tmpdir)
+    printf 'current\n' >"$bak_dir/src.lua"
+    printf 'current\n' >"$bak_dir/.wezterm.lua"
+    for stamp in 20260101000001 20260101000002 20260101000003 20260101000004 \
+      20260101000005 20260101000006 20260101000007 20260101000008; do
+      printf 'old %s\n' "$stamp" >"$bak_dir/.wezterm.lua.bak.$stamp"
+    done
+    printf 'keep\n' >"$bak_dir/.wezterm.lua.bak.not-a-timestamp"
+    printf 'keep\n' >"$bak_dir/other.lua.bak.20260101000001"
+    # A no-op copy still drains the backlog to the newest five.
+    _wezterm_copy "$bak_dir/src.lua" "$bak_dir/.wezterm.lua" || exit 1
+    bak_files=("$bak_dir"/.wezterm.lua.bak.[0-9]*)
+    printf 'noop:%s\n' "${#bak_files[@]}"
+    printf 'oldest-kept:%s\n' "$(printf '%s\n' "${bak_files[@]}" | LC_ALL=C sort | head -1)"
+    # A changed copy takes a backup and stays at the cap.
+    printf 'changed\n' >"$bak_dir/src.lua"
+    _wezterm_copy "$bak_dir/src.lua" "$bak_dir/.wezterm.lua" || exit 1
+    bak_files=("$bak_dir"/.wezterm.lua.bak.[0-9]*)
+    printf 'changed:%s:%s\n' "${#bak_files[@]}" \
+      "$(cat "$bak_dir/.wezterm.lua")"
+    printf 'unrelated:%s:%s\n' \
+      "$(cat "$bak_dir/.wezterm.lua.bak.not-a-timestamp")" \
+      "$(cat "$bak_dir/other.lua.bak.20260101000001")"
+  )
+  _assert_contains "wezterm backups: no-op copy prunes to five" \
+    "noop:5" "$wezterm_bak_result"
+  _assert_contains "wezterm backups: newest five survive" \
+    ".wezterm.lua.bak.20260101000004" "$wezterm_bak_result"
+  _assert_contains "wezterm backups: changed copy stays at cap" \
+    "changed:5:changed" "$wezterm_bak_result"
+  _assert_contains "wezterm backups: unrelated files untouched" \
+    "unrelated:keep:keep" "$wezterm_bak_result"
 
   echo "=== Merge hook tool gates ==="
 

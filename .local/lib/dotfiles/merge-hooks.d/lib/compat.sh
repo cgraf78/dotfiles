@@ -219,8 +219,17 @@ _dot_tool_present() {
     wezterm)
       _dot_tool_any_command wezterm wezterm.exe && return 0
       platform=$(_dot_tool_platform)
-      [[ $platform == Darwin ]] || return 1
-      _dot_tool_any_path /Applications/WezTerm.app "$HOME/Applications/WezTerm.app"
+      if [[ $platform == Darwin ]]; then
+        _dot_tool_any_path /Applications/WezTerm.app "$HOME/Applications/WezTerm.app"
+      elif [[ $platform == WSL ]]; then
+        # The pinned Windows build deploys under %LOCALAPPDATA%, which
+        # is not on PATH; accept the deployment itself as presence so
+        # config sync keeps working once any older install is gone.
+        dot_wsl_local_appdata 2>/dev/null || return 1
+        _dot_tool_any_path "$REPLY/Programs/WezTerm/current/wezterm.exe"
+      else
+        return 1
+      fi
       ;;
     *) return 1 ;;
   esac
