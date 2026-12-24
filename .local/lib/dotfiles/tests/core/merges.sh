@@ -1535,6 +1535,25 @@ EOF
   echo ""
   echo "=== iTerm2 defaults-only path ==="
 
+  # Preferences that cannot be read must not pass for no preferences.
+  rm -f "$iterm2_fail_home/.config/dot/merge-hooks.d/iterm2/profiles.d/10-dotfiles-dyn-profile.json"
+  if _test_make_unreadable "$iterm2_fail_home/.config/dot/merge-hooks.d/iterm2/defaults.d/10-preferences.tsv"; then
+    iterm2_fail_status=0
+    (
+      unset -f merge 2>/dev/null
+      # shellcheck source=/dev/null
+      . "$REAL_HOME/.local/lib/dotfiles/merge-hooks.d/iterm2.sh"
+      HOME="$iterm2_fail_home" PATH="$iterm2_fail_bin:$PATH" \
+        DOT_TEST_DEFAULTS="$iterm2_fail_bin/defaults" \
+        DOT_TEST_DEFAULTS_LOG="$iterm2_fail_log" merge
+    ) >/dev/null 2>&1 || iterm2_fail_status=$?
+    _assert_exit "iterm2 defaults: unreadable preferences fail the hook" \
+      1 "$iterm2_fail_status"
+    chmod 600 "$iterm2_fail_home/.config/dot/merge-hooks.d/iterm2/defaults.d/10-preferences.tsv"
+  else
+    echo "  SKIP: unreadable iTerm2 preferences (this account reads every file)"
+  fi
+
   # With no profiles declared, a missing DynamicProfiles directory is not a
   # failure: there is nothing to install, and defaults still apply.
   rm -f "$iterm2_fail_home/.config/dot/merge-hooks.d/iterm2/profiles.d/10-dotfiles-dyn-profile.json"
@@ -2292,6 +2311,28 @@ Host alias
 Host mine
   User keepme
 EXISTING
+  # A source that cannot be read must not pass for one without hosts, or the
+  # merge would remove the hosts it owns.
+  cat >"$TEST_HOME/.config/dot/merge-hooks.d/ssh/config.d/20-hidden.ssh-config" <<'SSH'
+Host hidden
+  HostName hidden.example.com
+SSH
+  rm -f "$SSH_CONFIG"
+  _run_ssh_merge 2>/dev/null
+  ssh_content=$(cat "$SSH_CONFIG")
+  _assert_contains "ssh hook unreadable source: hosts are installed first" \
+    "Host hidden" "$ssh_content"
+  if _test_make_unreadable "$TEST_HOME/.config/dot/merge-hooks.d/ssh/config.d/20-hidden.ssh-config"; then
+    ssh_status=0
+    _run_ssh_merge 2>/dev/null || ssh_status=$?
+    _assert_exit "ssh hook unreadable source: fails the hook" 1 "$ssh_status"
+    _assert_file_content "ssh hook unreadable source: keeps its hosts" \
+      "$ssh_content" "$SSH_CONFIG"
+  else
+    echo "  SKIP: unreadable SSH source (this account reads every file)"
+  fi
+  rm -f "$TEST_HOME/.config/dot/merge-hooks.d/ssh/config.d/20-hidden.ssh-config"
+
   # Without any source the hook only prunes, which strips the same way.
   rm -f "$TEST_HOME/.config/dot/merge-hooks.d/ssh/config.d/10-primary.ssh-config"
   _assert_ssh_damaged_block_kept "lost end line with no source left" <<'EXISTING'
@@ -2470,6 +2511,18 @@ EOF
     ".cache/" "$ignore_content"
   _assert_contains "ignore hook: prefixed pattern merged" \
     "build-output/" "$ignore_content"
+
+  # A source that cannot be read must not pass for an empty one.
+  if _test_make_unreadable "$TEST_HOME/.config/dot/merge-hooks.d/ignore/ignore.d/80-work"; then
+    ignore_status=0
+    _run_ignore_merge 2>/dev/null || ignore_status=$?
+    _assert_exit "ignore hook: an unreadable source fails the hook" 1 "$ignore_status"
+    _assert_file_content "ignore hook: an unreadable source keeps its patterns" \
+      "$ignore_content" "$IGNORE_FILE"
+    chmod 600 "$TEST_HOME/.config/dot/merge-hooks.d/ignore/ignore.d/80-work"
+  else
+    echo "  SKIP: unreadable ignore source (this account reads every file)"
+  fi
 
   # Without its end line the last block would take the owner's own patterns
   # below it along.

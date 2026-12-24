@@ -123,6 +123,30 @@ EOF
   _assert_contains "has end marker" "dot-managed-cron end" "$result"
   _assert_contains "preserves comments" "comment line" "$result"
 
+  # A fragment that cannot be read must not pass for an empty one, or its jobs
+  # or the PATH line would leave the crontab. A readable fragment after it must
+  # not hide the failure.
+  printf '%s\n' '0 4 * * * later-job' \
+    >"$TEST_HOME/.config/dot/merge-hooks.d/cron/cron.d/20-later.cron"
+  _run_cron_merge 2>/dev/null
+  result=$(crontab -l 2>/dev/null)
+  for cron_layer in cron.d/10-base.cron path.d/10-defaults.txt; do
+    cron_layer_file="$TEST_HOME/.config/dot/merge-hooks.d/cron/$cron_layer"
+    if ! _test_make_unreadable "$cron_layer_file"; then
+      echo "  SKIP: unreadable $cron_layer (this account reads every file)"
+      continue
+    fi
+    cron_layer_rc=0
+    cron_layer_output=$(_run_cron_merge 2>&1) || cron_layer_rc=$?
+    chmod 644 "$cron_layer_file"
+    _assert_exit "unreadable $cron_layer: the merge fails" 1 "$cron_layer_rc"
+    _assert_contains "unreadable $cron_layer: the failure is reported" \
+      "cannot be read" "$cron_layer_output"
+    _assert_eq "unreadable $cron_layer: the crontab is unchanged" \
+      "$result" "$(crontab -l 2>/dev/null)"
+  done
+  rm -f "$TEST_HOME/.config/dot/merge-hooks.d/cron/cron.d/20-later.cron"
+
   # Without the shared env loader, cron keeps its default shell. Earlier
   # shards in the same TEST_HOME may have installed a shell tree, so remove
   # it explicitly rather than assume a clean fixture.

@@ -12,13 +12,16 @@ dot_hook_source merge-hooks.d/lib/compat.sh || return
 # win via SSH's first-match-wins semantics.
 
 _ssh_config_sources() {
-  local f
+  local f found
 
   # The family helper owns ordering and any .replace mutual-exclusion. SSH still
   # owns native validation: only fragments containing Host/Match blocks become
   # managed ssh_config text, so documentation or disabled files stay inert.
+  # A file grep cannot read (status 2) stays listed, so that the merge fails on
+  # it instead of removing the hosts it owns.
   while IFS= read -r f; do
-    grep -qE '^(Host|Match)[[:space:]]' "$f" || continue
+    grep -qE '^(Host|Match)[[:space:]]' "$f" && found=0 || found=$?
+    ((found != 1)) || continue
     printf '%s\n' "$f"
   done < <(dot_hook_family_files_matching \
     ssh/config.d \
@@ -110,7 +113,7 @@ merge() {
     local origin
     origin="$(realpath "$f")"
     local body
-    body=$(<"$f")
+    body=$(<"$f") || return 1
     body="${body%$'\n'}"
     [[ -n "$body" ]] || continue
     blocks+=("$(dot_managed_block_build "# dot-managed:ssh:$name" "$origin" "$body")")

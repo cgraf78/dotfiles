@@ -124,7 +124,7 @@ _iterm2_defaults() {
 
       value="${value//\\n/$'\n'}"
       _iterm2_write_default "$defaults_command" "$domain" "$key" "$type" "$value" || status=1
-    done <"$source"
+    done <"$source" || status=1
   done < <(dot_hook_family_files_matching iterm2/defaults.d '*.tsv' '*.replace/*.tsv')
   return "$status"
 }

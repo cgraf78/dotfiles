@@ -176,7 +176,7 @@ _dot_agent_rules_emit_targets() {
       seen[$target]=1
       _dot_agent_rules_target_wanted "$target" "$installed" || continue
       printf 'target-file\t%s\n' "$target"
-    done <"$conf"
+    done <"$conf" || return 1
   done <<<"$listing"
 }
 

@@ -301,6 +301,28 @@ set -e
 _assert_exit "agent rules adapter: preserves provider failure" 23 "$provider_status"
 unset DOT_TEST_AGENT_RULES_SYNC_STATUS
 
+# A target list that cannot be read must not pass for an empty one, or the
+# provider would remove the rules from every target it names. A readable list
+# after it must not hide the failure.
+printf '%s\n' '$HOME/.unlisted-agent/AGENTS.md' >"${target_root%/*}/90-extra.txt"
+cp "$manifest" "$work/before-unreadable.tsv"
+if _test_make_unreadable "$target_root/50-native.txt"; then
+  : >"$call_log"
+  if _run_merge "$mock_bin:$DOT_TEST_SYSTEM_PATH" >/dev/null 2>&1; then
+    _fail "agent rules adapter: an unreadable target list fails the hook"
+  else
+    _pass "agent rules adapter: an unreadable target list fails the hook"
+  fi
+  _assert_file_content "agent rules adapter: an unreadable target list preserves the manifest" \
+    "$(cat "$work/before-unreadable.tsv")" "$manifest"
+  _assert_file_content "agent rules adapter: an unreadable target list launches no provider" \
+    "" "$call_log"
+  chmod 644 "$target_root/50-native.txt"
+else
+  echo "  SKIP: unreadable target list (this account reads every file)"
+fi
+rm -f "${target_root%/*}/90-extra.txt"
+
 # A failed trust/discovery pass must neither replace the last good manifest nor
 # launch the provider with a partial policy view.
 last_good=$(_tmpfile)
