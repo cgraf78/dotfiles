@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+# gh-set-token -- replace this account's stored GitHub token.
+#
+# Usage: gh-set-token [--repo OWNER/NAME]...
+#
+# Asks for the new token without showing it, checks it with GitHub, then stores
+# it in ~/.config/gh/github-pat and signs GitHub CLI in with it, so that
+# `gh auth status` shows no failed login. Each --repo names a repository the
+# token must be able to read. Nothing changes unless every check passes.
+#
+# The token is never an argument, so it reaches neither the shell history nor
+# the process list.
+set -u
+# An inherited trace mode would print the token.
+set +x
+
+die() {
+  printf 'gh-set-token: %s Nothing was changed.\n' "$1" >&2
+  exit 1
+}
+
+repos=()
+while (($#)); do
+  case $1 in
+    -h | --help)
+      sed -n '2,/^set -u/{/^#/s/^# \{0,1\}//p;}' "$0"
+      exit 0
+      ;;
+    --repo)
+      [[ ${2-} =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$ && ${2#*/} != . && ${2#*/} != .. ]] ||
+        die '--repo needs OWNER/NAME.'
+      repos+=("$2")
+      shift 2
+      ;;
+    # Not repeated: someone may have pasted the token here.
+    *) die 'Unknown argument; the token is asked for, not passed.' ;;
+  esac
+done
+
+# shellcheck source=../lib/dotfiles/github-token.sh disable=SC1091
+. "${BASH_SOURCE[0]%/*}/../lib/dotfiles/github-token.sh" || die 'its library is missing; run dot update.'
+
+# A person at a terminal only: a script or a test that pipes a value in must not
+# be able to replace the live token.
+[[ -t 0 && -t 2 ]] || die 'run it in a terminal.'
+command -v curl >/dev/null 2>&1 || die 'curl is needed to check the token.'
+
+# Hide the input before asking: what is typed or pasted at once must not show.
+terminal=$(stty -g) || die 'This terminal cannot hide the input.'
+trap 'stty "$terminal"' EXIT
+trap 'exit 130' INT TERM HUP
+# Ctrl-Z and `fg` would bring the echo back.
+trap '' TSTP
+stty -echo || die 'This terminal cannot hide the input.'
+printf 'New GitHub token (input is hidden): ' >&2
+# An exported variable of that name would hand the token to every child.
+unset token
+IFS= read -r token || token=''
+stty "$terminal"
+printf '\n' >&2
+token=${token//[[:space:]]/}
+[[ -n $token ]] || die 'No token was entered.'
+_github_token_plausible "$token" || die 'That does not look like a GitHub token.'
+
+# The header goes through standard input, not the argument list. `--disable`
+# must come first: a ~/.curlrc with `verbose` or `trace` would record it.
+answer() {
+  printf 'Authorization: Bearer %s\n' "$token" |
+    curl --disable -sS -w '\n%{http_code}' --max-time 30 -H @- "https://api.github.com/$1"
+}
+login=''
+for what in user ${repos[@]+"${repos[@]/#/repos/}"}; do
+  reply=$(answer "$what")
+  code=${reply##*$'\n'}
+  [[ $code == 200 ]] || die "GitHub did not accept the token for \`$what\` (answer ${code:-none})."
+  [[ -n $login || ! $reply =~ \"login\":[[:space:]]*\"([A-Za-z0-9_-]+)\" ]] || login=${BASH_REMATCH[1]}
+done
+[[ -n $login ]] || die 'GitHub did not say which account the token belongs to.'
+
+_github_token_write "$token" || die 'Could not replace ~/.config/gh/github-pat (a link is not replaced).'
+echo 'Stored the token in ~/.config/gh/github-pat.'
+
+# gh as this account's other shells run it, without a token this terminal may
+# still have. gh would use that one, and refuses to log in next to it.
+own_gh() {
+  env -u GH_TOKEN -u GITHUB_TOKEN gh "$@" </dev/null
+}
+
+gh_status() {
+  own_gh auth status --hostname github.com 2>&1
+}
+
+# Whether gh uses the new token. That it is logged in is not enough: the old
+# token can still be valid. A launcher may hand gh the stored token, so ask for
+# the login that gh itself keeps, too. A gh without one, or from before accounts
+# (2.40), is fine when its status is.
+gh_has_token() {
+  local active own account
+  # The oldest gh have no `auth token`.
+  active=$(own_gh auth token --hostname github.com 2>/dev/null) ||
+    active=$(own_gh config get oauth_token --host github.com 2>/dev/null) || return 1
+  [[ $active == "$token" ]] || return 1
+  # Read every time: a login can spell the name differently.
+  if account=$(own_gh config get user --host github.com 2>/dev/null) && [[ -n $account ]] &&
+    own=$(own_gh auth token --hostname github.com --user "$account" 2>/dev/null); then
+    [[ $own == "$token" ]]
+  else
+    gh_status >/dev/null
+  fi
+}
+
+# Give gh the new token through its own login. hosts.yml comes first, because
+# later replacements reach it there. gh prefers a login in the system's
+# keychain, though: when an old one is still there, only a login without that
+# option replaces it. Sets `said` to why gh refused.
+sign_in() {
+  local protocol storage hosts
+  gh_has_token && return 0
+  protocol=$(own_gh config get git_protocol --host github.com 2>/dev/null) || protocol=''
+  for storage in --insecure-storage ''; do
+    said=$(env -u GH_TOKEN -u GITHUB_TOKEN gh auth login --hostname github.com \
+      ${storage:+"$storage"} --with-token <"$_GITHUB_TOKEN_FILE" 2>&1)
+    gh_has_token && break
+  done
+  # A login is no reason to change how Git reaches GitHub.
+  if [[ -n $protocol && $(own_gh config get git_protocol --host github.com 2>/dev/null) != "$protocol" ]]; then
+    own_gh config set --host github.com git_protocol "$protocol" >/dev/null 2>&1
+  fi
+  gh_has_token || return 1
+  hosts=$(cat "$_GITHUB_TOKEN_HOSTS" 2>/dev/null) || hosts=''
+  [[ $hosts == *"$token"* ]] ||
+    echo "gh keeps its copy in the system's keychain, in place of the old one there."
+}
+
+# A launcher without the real gh behind it answers 127, like a missing command.
+status=0 has_gh=1 said='' account=''
+own_gh --version >/dev/null 2>&1
+[[ $? != 127 ]] || has_gh=0
+_github_token_sync_hosts "$login" || status=1
+outcome=$REPLY
+if ((has_gh)); then
+  # gh reads its own file in every layout, and through a link.
+  account=$(own_gh config get user --host github.com 2>/dev/null) || account=''
+  if [[ -n $account && ${account,,} != "${login,,}" ]]; then
+    outcome=other status=1
+  elif [[ -n $account && $outcome != other ]]; then
+    status=0
+  fi
+fi
+if ((status)); then
+  case $outcome in
+    other) reason="it is logged in to another account than $login" ;;
+    unreadable) reason='its layout is not one this command reads' ;;
+    *) reason='it could not be written' ;;
+  esac
+  echo "gh-set-token: gh's own login in ~/.config/gh/hosts.yml was left alone: $reason." >&2
+elif ((has_gh)); then
+  if ! sign_in; then
+    said=${said//"$token"/<token>}
+    printf 'gh-set-token: the token is stored, but gh does not use it: %s\n' "${said:-gh gave no reason}" >&2
+    status=1
+  elif ! shown=$(gh_status); then
+    printf 'gh-set-token: gh has the token, but still shows a failed login, such as of another account:\n%s\n' \
+      "$(grep -v 'Token:' <<<"${shown//"$token"/<token>}")" >&2
+    status=1
+  fi
+fi
+echo 'Programs that were started with the old token keep it until they restart.'
+# Only the shell of this terminal can drop its variable. Its function of this
+# name does that after a success, and says so.
+left=''
+for name in GH_TOKEN GITHUB_TOKEN; do
+  [[ -z ${!name-} || ${!name} == "$token" ]] || left+=" $name"
+done
+if [[ -n $left && ($status != 0 || -z ${GH_SET_TOKEN_SHELL-}) ]]; then
+  echo "This terminal still has another token, which wins over the stored one. Run: unset$left"
+elif ((status == 0)); then
+  if ((has_gh)); then
+    echo 'gh is signed in with it. Nothing more is needed.'
+  else
+    echo 'gh is not installed here. Nothing more is needed.'
+  fi
+fi
+exit "$status"

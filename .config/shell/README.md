@@ -32,11 +32,13 @@ account's GitHub token. The file is local credential state and must never be
 committed. No shell exports the token, because every process would inherit it and
 show it in dumps of its environment. Programs read it when they run instead:
 
-- `gh` uses its own login, `hosts.yml` or a keyring. `set-github-token` and the
+- `gh` uses its own login, `hosts.yml` or a keyring. `gh-set-token` and the
   `gh-token` merge hook copy the file into an existing `hosts.yml` login; they
-  do not create one. On an account where `gh auth status` fails, run
-  `gh auth login --insecure-storage --with-token <~/.config/gh/github-pat` once.
-  Without that option `gh` may use a keyring, which later replacements miss.
+  do not create one. Where `gh` still does not use the new token after that,
+  `gh-set-token` signs it in through `gh auth login`: into `hosts.yml`, or into
+  the system's keychain when an old login there would win, and then says so. It
+  keeps the Git protocol that `gh` was set to, and leaves a login of another
+  account alone.
 - shdeps reads the file that `SHDEPS_GITHUB_TOKEN_FILE` names;
   `env.d/60-github.sh` sets that path. Without a token, scheduled `dot update`
   runs make anonymous GitHub API calls, which share one 60-per-hour quota per
@@ -48,10 +50,12 @@ A `GH_TOKEN` that you set yourself wins for `gh` and shdeps, not for the Git
 credential helper. `GH_TOKEN=$(gh auth token) command` hands the stored token to
 a program that knows only the variable.
 
-To replace the token, run `set-github-token` in a terminal. It asks for the new
+To replace the token, run `gh-set-token` in a terminal. It asks for the new
 one without showing it, checks it with GitHub, and stores it in this file and in
-GitHub CLI's own `hosts.yml`. Add `--repo OWNER/NAME` for each private
-repository it must be able to read.
+GitHub CLI's own login. Add `--repo OWNER/NAME` for each private repository it
+must be able to read. In an interactive shell it also drops a `GH_TOKEN` or
+`GITHUB_TOKEN` that the terminal still had. Nothing is left to do after a run
+that ends with "Nothing more is needed".
 
 The base `gh-token` merge hook preserves an existing token file and repairs its
 mode to `0600` during `dot update`. When the file is missing, it seeds it with
