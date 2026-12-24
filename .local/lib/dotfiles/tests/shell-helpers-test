@@ -3,7 +3,7 @@
 # line `rgv` previews and opens, and what `reloadsh` loads again in Bash.
 
 # shellcheck disable=SC1091 # dotfiles test helper lives under HOME.
-. "${BASH_SOURCE[0]%/*}/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 
 command -v rg >/dev/null 2>&1 || _test_skip_suite "rg is not installed"
 

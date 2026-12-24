@@ -2,7 +2,7 @@
 # Prove pin supersession against real Git histories without contacting GitHub.
 set -o pipefail
 # shellcheck source=helpers.sh
-. "${BASH_SOURCE[0]%/*}/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 _test_prefer_system_git || exit 1
 _test_hermetic_git core.hooksPath "$(_tmpdir)"
 # The proof runs inside the sweep library, which owns the batch helper every

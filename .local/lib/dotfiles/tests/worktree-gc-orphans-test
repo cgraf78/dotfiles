@@ -2,7 +2,7 @@
 # Exact orphan snapshot and mutation-preservation regression coverage.
 set -o pipefail
 # shellcheck source=helpers.sh
-. "${BASH_SOURCE[0]%/*}/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 _test_prefer_system_git || exit 1
 _test_hermetic_git core.hooksPath /dev/null
 if ! command -v python3 >/dev/null 2>&1; then

@@ -5,7 +5,7 @@ set -o pipefail
 export NO_COLOR=1
 
 # shellcheck source=helpers.sh disable=SC1091
-. "${BASH_SOURCE[0]%/*}/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 
 REAL_HOME=$HOME
 _test_prefer_system_git || exit 1
@@ -560,8 +560,7 @@ _wezterm_result=$(_tmpdir)/wezterm-hook-results
   # The real root resolver pairs the account and asks Windows for
   # %LOCALAPPDATA%; test overrides stand in for both.
   if [[ $(HOME=$REAL_HOME DOT_TEST_WSL_PAIRED_ACCOUNT=1 \
-    DOT_TEST_WINDOWS_HOME=$_wezterm_temp/winhome _wezterm_windows_root) != \
-    "$_wezterm_temp/winhome/AppData/Local/Programs/WezTerm" ]]; then
+    DOT_TEST_WINDOWS_HOME=$_wezterm_temp/winhome _wezterm_windows_root) != "$_wezterm_temp/winhome/AppData/Local/Programs/WezTerm" ]]; then
     printf 'FAIL: wezterm WSL root does not resolve under %%LOCALAPPDATA%%\n'
   fi
   if HOME=$REAL_HOME DOT_TEST_WSL_PAIRED_ACCOUNT=0 \

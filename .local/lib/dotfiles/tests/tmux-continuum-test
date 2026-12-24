@@ -10,7 +10,7 @@
 set -euo pipefail
 
 # shellcheck source=helpers.sh
-. "${BASH_SOURCE[0]%/*}/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 _test_prefer_system_git || exit 1
 
 tmux_config="$HOME/.config/tmux/conf.d/10-base.conf"

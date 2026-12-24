@@ -5,7 +5,7 @@
 # masked by a stale cache until the 7-day timer or a manual reloadsh.
 
 # shellcheck disable=SC1091 # dotfiles test helper lives under HOME.
-. "${BASH_SOURCE[0]%/*}/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 
 # shellcheck disable=SC1090 # function-under-test lives under HOME.
 . "$HOME/.config/shell/interactive.d/54-tool-init.sh"

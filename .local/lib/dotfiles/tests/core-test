@@ -26,7 +26,7 @@ REAL_HOME="$HOME"
 DEPENDENCY_HOME="${DOT_TEST_HOST_HOME:-$REAL_HOME}"
 
 # shellcheck source=helpers.sh
-. "${BASH_SOURCE[0]%/*}/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 _test_prefer_system_git || exit 1
 # shellcheck source=fixtures.sh
 . "$HOME/.local/lib/dotfiles/tests/fixtures.sh"

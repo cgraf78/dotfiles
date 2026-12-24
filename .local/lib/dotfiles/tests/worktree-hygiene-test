@@ -8,7 +8,7 @@ export NO_COLOR=1
 unset DOT_DOCTOR_GIT
 
 # shellcheck source=helpers.sh
-. "${BASH_SOURCE[0]%/*}/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 # shellcheck source=fixtures.sh
 . "${BASH_SOURCE[0]%/*}/fixtures.sh"
 _test_prefer_system_git || exit 1
