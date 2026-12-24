@@ -1747,7 +1747,7 @@ class LeafStyleTest(unittest.TestCase):
         self.tmux("set-option", "-pu", "-t", waiting, "@term_notify_pending")
         self.press(client, b"a")
         wait_until(
-            lambda: "Nothing else is waiting" in self.tmux("show-messages").stdout,
+            lambda: "Nothing else is waiting" in self.shown_messages(),
             "empty-queue message",
         )
         self.assertEqual(blocked, self.current_pane(client))
@@ -2457,9 +2457,6 @@ class LeafStyleTest(unittest.TestCase):
                     "output source observes this invocation before fixture flags change",
                 )
 
-        def messages() -> str:
-            return self.tmux("show-messages").stdout
-
         original_buffers = self.tmux("list-buffers", "-F", "#{buffer_name}").stdout
         expected = f"\x1b[200~% make test ({shell})\nFAIL: widget\x1b[201~"
         press_from(shell)
@@ -2478,15 +2475,18 @@ class LeafStyleTest(unittest.TestCase):
         (self.root / "old").touch()
         press_from(shell)
         wait_until(
-            lambda: "tmux-copy-last-output --print failed with status 64" in messages(),
+            lambda: "tmux-copy-last-output --print failed with status 64" in self.shown_messages(),
             "failure from an old output source is reported",
         )
         (self.root / "old").unlink()
         press_from(agent)
-        wait_until(lambda: "Press prefix A in a shell pane" in messages(), "agent-pane hint")
+        wait_until(
+            lambda: "Press prefix A in a shell pane" in self.shown_messages(),
+            "agent-pane hint",
+        )
         lone = self.tmux("new-window", "-P", "-F", "#{pane_id}", "sleep 30").stdout.strip()
         press_from(lone)
-        wait_until(lambda: "No agent in this window" in messages(), "no-agent hint")
+        wait_until(lambda: "No agent in this window" in self.shown_messages(), "no-agent hint")
 
         # An agent left in copy mode would take the paste as typed lines; the
         # binding leaves copy mode first. This press is also the sentinel: once
@@ -2500,7 +2500,7 @@ class LeafStyleTest(unittest.TestCase):
         )
         self.assertEqual(
             1,
-            len(re.findall(r"message: .*--print failed with status [0-9]", messages())),
+            len(re.findall(r"message: .*--print failed with status [0-9]", self.shown_messages())),
             "only the real failure is reported",
         )
 
@@ -2917,7 +2917,7 @@ class LeafStyleTest(unittest.TestCase):
         self.tmux("set-environment", "-g", "PATH", bare_path)
         self.press(client, b"G")
         wait_until(
-            lambda: "lazygit is not installed" in self.tmux("show-messages").stdout,
+            lambda: "lazygit is not installed" in self.shown_messages(),
             "prefix G reports a missing lazygit",
         )
         lazygit = stub / "lazygit"
@@ -3316,6 +3316,17 @@ class LeafStyleTest(unittest.TestCase):
         )
         self.assertEqual("", self.global_option("@oversized_client_detached"))
 
+    def shown_messages(self, client: Client | None = None) -> str:
+        """Return the log lines of the messages tmux really displayed.
+
+        show-messages also logs every command a key runs, before it runs. Such a
+        line holds the text of a message the binding may never show, so a search
+        of the whole log can end before the binding has decided.
+        """
+        target = ("-t", client.tty) if client else ()
+        log = self.tmux("show-messages", *target).stdout
+        return "\n".join(re.findall(r"(?m)^[\d:]+ \S+ message: .*$", log))
+
     # Right-click menus and the command palette. These cases read client
     # state through list-clients, which answers for each client exactly.
     def client_pane(self, client: Client) -> str:
@@ -3704,9 +3715,7 @@ class LeafStyleTest(unittest.TestCase):
         self.tmux("set-environment", "-g", "PATH", without_helper)
         client.send(b"\x1b ")
         wait_until(
-            lambda: (
-                "needs tmux-command-palette" in self.tmux("show-messages", "-t", client.tty).stdout
-            ),
+            lambda: "needs tmux-command-palette" in self.shown_messages(client),
             "Option-Space without the helper says what it needs",
         )
         helper = shutil.which("tmux-command-palette", path=base_path)
@@ -3753,7 +3762,7 @@ class LeafStyleTest(unittest.TestCase):
         self.assertNotIn("MouseDown3", entries, "mouse bindings are left out")
         if not types_for_client:
             wait_until(
-                lambda: "Press F12" in self.tmux("show-messages", "-t", client.tty).stdout,
+                lambda: "Press F12" in self.shown_messages(client),
                 "older tmux names the key to press",
             )
             client.send(b"\x1b[24~")
@@ -3913,9 +3922,7 @@ class LeafStyleTest(unittest.TestCase):
         self.tmux("set-environment", "-g", "PATH", without_helper)
         self.press(client, b"\x01")
         wait_until(
-            lambda: (
-                "needs tmux-agent-picker" in self.tmux("show-messages", "-t", client.tty).stdout
-            ),
+            lambda: "needs tmux-agent-picker" in self.shown_messages(client),
             "prefix C-a without the helper says what it needs",
         )
         self.tmux("set-environment", "-g", "PATH", base_path)
