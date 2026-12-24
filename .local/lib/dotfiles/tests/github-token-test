@@ -272,15 +272,15 @@ _follow 'the next replacement is copied too' newer-token
 _assert_file_missing 'following never invokes gh' "$CALLS"
 
 _reset_hosts login-token old-token
-_follow 'a first run that differs' login-token 'run set-github-token'
+_follow 'a first run that differs' login-token 'run gh-set-token'
 _follow 'the same difference is reported once' login-token
 _hosts second-login-token >"$HOSTS"
-_follow 'another login is reported again' second-login-token 'run set-github-token'
+_follow 'another login is reported again' second-login-token 'run gh-set-token'
 _assert_file_content 'a gh login never reaches the token file' old-token "$MERGE_PAT"
 _reset_hosts old-token old-token
 _run_merge
 _hosts login-token >"$HOSTS"
-_follow 'a later gh login is kept' login-token 'run set-github-token'
+_follow 'a later gh login is kept' login-token 'run gh-set-token'
 printf 'new-token\n' >"$MERGE_PAT"
 _follow 'both changed' login-token
 
@@ -330,7 +330,7 @@ _layout 'token with a comment' $'github.com:\n    oauth_token: old-token # mine'
 
 # With two accounts, a changed file does not say whose token it now holds.
 two_accounts=$'github.com:\n    users:\n        me:\n            oauth_token: old-token\n        you:\n            oauth_token: your-token\n    user: me\n    oauth_token: old-token'
-_layout 'two accounts' "$two_accounts" 'run set-github-token'
+_layout 'two accounts' "$two_accounts" 'run gh-set-token'
 
 # _rewrite NAME BEFORE AFTER: exact bytes of the file once the token is replaced.
 _rewrite() {
@@ -428,8 +428,8 @@ _assert_contains 'a linked hosts.yml is reported' 'cannot be read' "$(_run_merge
 _assert_eq 'a linked hosts.yml stays a link' "$MERGE_HOME/linked-hosts.yml" "$(readlink "$HOSTS")"
 rm -f "$HOSTS"
 
-echo '=== set-github-token ==='
-SET_TOKEN=$SOURCE_HOME/.local/bin/set-github-token
+echo '=== gh-set-token ==='
+SET_TOKEN=$SOURCE_HOME/.local/bin/gh-set-token
 SET_HOME=$FIXTURE/set-home
 SET_PAT=$SET_HOME/.config/gh/github-pat
 mkdir -p "$SET_HOME/.config/gh" "$FIXTURE/set-bin"
@@ -445,15 +445,145 @@ case $url in
 esac
 SH
 chmod +x "$FIXTURE/set-bin/curl"
+# GitHub CLI as of 2.108, as far as logins go, with a folder in place of the
+# system's keychain. Always first on PATH: the real one would use the network,
+# and on macOS the real keychain, whatever HOME is.
+cat >"$FIXTURE/set-bin/gh" <<'PY'
+#!/usr/bin/env python3
+import os, re, sys
+
+home = os.environ["HOME"]
+hosts, chain = home + "/.config/gh/hosts.yml", home + "/keychain/"
+args = sys.argv[1:]
+inherited = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+with open(home + "/gh.log", "a") as log:
+    log.write(" ".join(args) + "\n")
+valid = {"new-token", "your-token", os.environ.get("STILL_VALID")}
+locked = os.environ.get("KEYCHAIN_LOCKED")
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+text = read(hosts)
+section = re.search(r"^github.com:\n((?:[ ].*\n?)*)", text, re.M)
+section = section.group(1) if section else ""
+
+
+def field(pattern):
+    found = re.search(pattern, section, re.M)
+    return found.group(1) if found else ""
+
+
+state = {
+    "protocol": field(r"^ {4}git_protocol: (\S+)"),
+    "user": field(r"^ {4}user: (\S+)"),
+    "active": field(r"^ {4}oauth_token: (\S+)"),
+    "users": dict(re.findall(r"^ {8}(\S+):\n(?: {12}oauth_token: (\S+))?", section, re.M)),
+}
+
+
+def keychain(name):
+    # A keychain tells names apart by case; the file system of macOS does not.
+    known = os.listdir(chain) if os.path.isdir(chain) else []
+    return "" if locked or name not in known else read(chain + name)
+
+
+def save():
+    lines = ["github.com:"]
+    if state["protocol"]:
+        lines.append("    git_protocol: " + state["protocol"])
+    lines.append("    users:")
+    for name, token in state["users"].items():
+        lines += [f"        {name}:"] + ([f"            oauth_token: {token}"] if token else [])
+    lines.append("    user: " + state["user"])
+    if state["active"]:
+        lines.append("    oauth_token: " + state["active"])
+    with open(hosts, "w") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+given = inherited or (os.environ.get("LAUNCHER") and read(home + "/.config/gh/github-pat"))
+if args == ["--version"]:
+    print("gh version 2.108.0")
+elif args[:2] == ["auth", "token"] and os.environ.get("OLD_GH") == "2.4":
+    sys.exit('unknown command "token" for "gh auth"')
+elif args[:2] == ["auth", "token"]:
+    # With an account, gh looks past the environment.
+    if "--user" in args:
+        if os.environ.get("OLD_GH"):
+            sys.exit("unknown flag: --user")
+        name = args[-1]
+        token = keychain(name) or state["users"].get(name)
+    else:
+        token = given or state["active"] or keychain(state["user"]) or keychain("active")
+    print(token) if token else sys.exit("no oauth token found")
+elif args[:2] == ["auth", "status"]:
+    # The launcher of some machines hands gh the stored token.
+    entries = []
+    if given:
+        entries.append(("GH_TOKEN", given))
+    elif state["user"]:
+        entries.append((state["user"], state["active"] or keychain(state["user"]) or keychain("active")))
+    for name, token in state["users"].items():
+        if given or name != state["user"]:
+            entries.append((name, keychain(name) or token))
+    if not entries:
+        sys.exit("You are not logged into any GitHub hosts. To log in, run: gh auth login")
+    for name, token in entries:
+        print("  " + ("Logged in to" if token in valid else "X Failed to log in to"), "account", name)
+        print("  - Token: " + token[:4] + "****")
+    sys.exit(any(token not in valid for _, token in entries))
+elif args[:2] == ["auth", "login"]:
+    if inherited:
+        sys.exit("The value of the GH_TOKEN environment variable is being used for authentication.")
+    token, name = sys.stdin.read().strip(), "Fixture-User"
+    if "--with-token" not in args or token not in valid or os.environ.get("LOGIN_REFUSED"):
+        sys.exit("error validating token " + token + ": missing required scope")
+    if "--insecure-storage" in args and os.environ.get("OLD_GH"):
+        sys.exit("unknown flag: --insecure-storage")
+    state["users"].setdefault(name, "")
+    if "--insecure-storage" in args or locked:
+        state["users"][name] = token
+    else:
+        os.makedirs(chain, exist_ok=True)
+        with open(chain + name, "w") as f:
+            f.write(token)
+        state["users"][name] = ""
+    state["user"], state["active"] = name, ""
+    if not keychain(name):
+        state["active"] = state["users"][name]
+    if os.environ.get("LOGIN_PROTOCOL"):
+        state["protocol"] = os.environ["LOGIN_PROTOCOL"]
+    save()
+elif args[:3] == ["config", "get", "user"]:
+    print(state["user"]) if state["user"] else sys.exit('could not find key "user"')
+elif args[:3] == ["config", "get", "oauth_token"]:
+    token = given or state["active"] or keychain(state["user"]) or keychain("active")
+    print(token) if token else sys.exit('could not find key "oauth_token"')
+elif args[:2] == ["config", "get"]:
+    print(state["protocol"] or "ssh")
+elif args[:2] == ["config", "set"]:
+    state["protocol"] = args[-1]
+    save()
+else:
+    sys.exit("unexpected: " + " ".join(args))
+PY
+chmod +x "$FIXTURE/set-bin/gh"
 # _set_token INPUT ARG...: run it on a terminal of its own, with INPUT typed.
 # Sets SET_STATUS and SET_OUT. HOME is always the fixture: this command writes
 # the live token anywhere else.
 _set_token() {
   local input=$1
   shift
-  rm -f "$SET_HOME/curl.log"
-  SET_OUT=$(_env_clean HOME="$SET_HOME" PATH="$FIXTURE/set-bin:$DOT_TEST_SYSTEM_PATH" \
-    USER_ANSWER="${USER_ANSWER-}" REPO_ANSWER="${REPO_ANSWER-}" \
+  rm -f "$SET_HOME/curl.log" "$SET_HOME/gh.log"
+  SET_OUT=$(_env_clean HOME="$SET_HOME" PATH="${SET_PATH:-$FIXTURE/set-bin:$DOT_TEST_SYSTEM_PATH}" \
+    ${SET_VARS[@]+"${SET_VARS[@]}"} USER_ANSWER="${USER_ANSWER-}" REPO_ANSWER="${REPO_ANSWER-}" \
     USER_LOGIN="${USER_LOGIN-Fixture-User}" GH_TOKEN="${OLD_TOKEN-}" token=caller \
     python3 - "$input" "$BASH" "$SET_TOKEN" "$@" <<'PY' 2>&1
 import os, pty, sys
@@ -481,7 +611,22 @@ PY
   )
   SET_STATUS=$?
 }
+SET_VARS=()
+# What a person sees who runs `gh auth status` in the same terminal afterwards,
+# once SET_VARS holds no token of the terminal any more.
+_set_status_clean() {
+  local out
+  out=$(_env_clean HOME="$SET_HOME" PATH="$FIXTURE/set-bin:$DOT_TEST_SYSTEM_PATH" \
+    ${SET_VARS[@]+"${SET_VARS[@]}"} gh auth status 2>&1)
+  _assert_exit "$1: gh auth status succeeds afterwards" 0 "$?"
+  _assert_not_contains "$1: it shows no failed login" Failed "$out"
+  _assert_exit "$1: succeeds" 0 "$SET_STATUS"
+  _assert_contains "$1: says that this was all" 'Nothing more is needed.' "$SET_OUT"
+  _assert_not_contains "$1: names no second command" 'gh auth login' "$SET_OUT"
+  _assert_not_contains "$1: never shows the token" new-token "$SET_OUT$(<"$SET_HOME/gh.log")"
+}
 _set_reset() {
+  rm -rf "$SET_HOME/keychain"
   printf 'old-token\n' >"$SET_PAT"
   _hosts old-token >"$SET_HOME/.config/gh/hosts.yml"
   rm -rf "$SET_HOME/.local/state"
@@ -495,11 +640,11 @@ _set_unchanged() {
 if python3 -c 'import os, pty; os.waitstatus_to_exitcode' 2>/dev/null; then
   _set_reset
   _set_token new-token --repo fixture/private
-  _assert_exit 'set-github-token succeeds' 0 "$SET_STATUS"
-  _assert_file_content 'set-github-token stores the token' new-token "$SET_PAT"
-  _assert_eq 'set-github-token keeps the file private' 600 "$(_mode "$SET_PAT")"
-  _assert_eq 'set-github-token updates gh too' "$(_hosts new-token)" "$(<"$SET_HOME/.config/gh/hosts.yml")"
-  _assert_not_contains 'set-github-token never shows the token' new-token "$SET_OUT"
+  _assert_exit 'gh-set-token succeeds' 0 "$SET_STATUS"
+  _assert_file_content 'gh-set-token stores the token' new-token "$SET_PAT"
+  _assert_eq 'gh-set-token keeps the file private' 600 "$(_mode "$SET_PAT")"
+  _assert_eq 'gh-set-token updates gh too' "$(_hosts new-token)" "$(<"$SET_HOME/.config/gh/hosts.yml")"
+  _assert_not_contains 'gh-set-token never shows the token' new-token "$SET_OUT"
   _assert_not_contains 'the token is no argument' new-token "$(grep '^args:' "$SET_HOME/curl.log")"
   _assert_eq 'every check sends the typed token' 2 \
     "$(grep -c '^stdin:Authorization: Bearer new-token$' "$SET_HOME/curl.log")"
@@ -523,12 +668,191 @@ if python3 -c 'import os, pty; os.waitstatus_to_exitcode' 2>/dev/null; then
 
   _set_reset
   _set_token new-token
-  _assert_not_contains 'no login hint when gh has one' 'gh auth login' "$SET_OUT"
+  _assert_not_contains 'a gh login in hosts.yml needs no other' 'auth login' "$(<"$SET_HOME/gh.log")"
+  _set_status_clean 'a gh login in hosts.yml'
+
+  # With the launcher, gh gets the stored token and needs no login of its own.
+  _set_reset
   rm -f "$SET_HOME/.config/gh/hosts.yml"
+  SET_VARS=(LAUNCHER=1)
   _set_token new-token
-  _assert_exit 'without a gh login: succeeds' 0 "$SET_STATUS"
-  _assert_file_missing 'without a gh login: creates none' "$SET_HOME/.config/gh/hosts.yml"
-  _assert_contains 'without a gh login: says how to create one' 'gh auth login --insecure-storage --with-token' "$SET_OUT"
+  _set_status_clean 'no gh login, launcher'
+  _assert_file_missing 'no gh login, launcher: creates none' "$SET_HOME/.config/gh/hosts.yml"
+  SET_VARS=()
+  _set_token new-token
+  _set_status_clean 'no gh login'
+
+  # An account whose token is in the keychain has none in hosts.yml. The old one
+  # there wins over hosts.yml whenever this terminal can read it.
+  keychain_hosts=$'github.com:\n    git_protocol: ssh\n    users:\n        Fixture-User:\n    user: Fixture-User'
+  for launcher in '' 1; do
+    for locked in '' 1; do
+      for start in keychain both valid old-gh oldest-gh; do
+        name="an old keychain login (launcher '$launcher', locked '$locked', $start)"
+        _set_reset
+        mkdir -p "$SET_HOME/keychain"
+        printf 'old-token\n' | tee "$SET_HOME/keychain/active" >"$SET_HOME/keychain/Fixture-User"
+        printf '%s\n' "$keychain_hosts" >"$SET_HOME/.config/gh/hosts.yml"
+        [[ $start != both ]] ||
+          printf '    oauth_token: old-token\n' >>"$SET_HOME/.config/gh/hosts.yml"
+        # gh may write the protocol of its choice on a login.
+        SET_VARS=(LAUNCHER="$launcher" KEYCHAIN_LOCKED="$locked" LOGIN_PROTOCOL=https)
+        # Replaced before the old one was revoked: gh is not to keep that one.
+        [[ $start != valid ]] || SET_VARS+=(STILL_VALID=old-token)
+        [[ $start != old-gh ]] || SET_VARS+=(OLD_GH=2.30)
+        [[ $start != oldest-gh ]] || SET_VARS+=(OLD_GH=2.4)
+        _set_token new-token
+        [[ $start != valid ]] || unset "SET_VARS[3]"
+        _set_status_clean "$name"
+        _assert_contains "$name: keeps the Git protocol" 'git_protocol: ssh' "$(<"$SET_HOME/.config/gh/hosts.yml")"
+        # Again, from the state this left behind.
+        _set_token new-token
+        _set_status_clean "$name, again"
+      done
+    done
+  done
+  _set_reset
+  mkdir -p "$SET_HOME/keychain"
+  printf 'old-token\n' >"$SET_HOME/keychain/Fixture-User"
+  printf '%s\n' "$keychain_hosts" >"$SET_HOME/.config/gh/hosts.yml"
+  SET_VARS=()
+  _set_token new-token
+  _assert_contains 'a copy in the keychain is mentioned' "in the system's keychain" "$SET_OUT"
+  SET_VARS=(KEYCHAIN_LOCKED=1)
+  _set_reset
+  printf '%s\n' "$keychain_hosts" >"$SET_HOME/.config/gh/hosts.yml"
+  _set_token new-token
+  _assert_contains 'a login goes to hosts.yml where that works' '    oauth_token: new-token' \
+    "$(<"$SET_HOME/.config/gh/hosts.yml")"
+  _assert_not_contains 'no word of a keychain then' keychain "$SET_OUT"
+  SET_VARS=()
+
+  # A keychain login of another account stays the one in use.
+  _set_reset
+  printf '%s\n' "$keychain_hosts" >"$SET_HOME/.config/gh/hosts.yml"
+  USER_LOGIN=stranger _set_token new-token
+  _assert_exit 'a keychain login of another account: reports it' 1 "$SET_STATUS"
+  _assert_eq 'a keychain login of another account: is left alone' "$keychain_hosts" \
+    "$(<"$SET_HOME/.config/gh/hosts.yml")"
+
+  # A layout in which neither this command nor gh finds the account.
+  _set_reset
+  printf 'github.com: {oauth_token: old-token, user: Fixture-User}\n' >"$SET_HOME/.config/gh/hosts.yml"
+  _set_token new-token
+  _assert_exit 'an unusual hosts.yml: reports it' 1 "$SET_STATUS"
+  _assert_contains 'an unusual hosts.yml: says why' 'its layout is not one' "$SET_OUT"
+  _assert_not_contains 'an unusual hosts.yml: no login' 'auth login' "$(<"$SET_HOME/gh.log")"
+
+  # The oldest gh needs no login either when hosts.yml has the token.
+  _set_reset
+  SET_VARS=(OLD_GH=2.4)
+  _set_token new-token
+  _set_status_clean 'the oldest gh with a login in hosts.yml'
+  _assert_not_contains 'the oldest gh with a login in hosts.yml needs no other' 'auth login' "$(<"$SET_HOME/gh.log")"
+  SET_VARS=()
+
+  # gh uses the top of hosts.yml before the keychain, so both have to be new.
+  _set_reset
+  mkdir -p "$SET_HOME/keychain"
+  printf 'new-token\n' >"$SET_HOME/keychain/Fixture-User"
+  printf '%s\n    oauth_token: old-token\n' "$keychain_hosts" >"$SET_HOME/linked-hosts.yml"
+  ln -sf "$SET_HOME/linked-hosts.yml" "$SET_HOME/.config/gh/hosts.yml"
+  SET_VARS=(STILL_VALID=old-token)
+  _set_token new-token
+  SET_VARS=()
+  _set_status_clean 'an old token above a new one in the keychain'
+  _assert_not_contains 'an old token above a new one in the keychain is gone' old-token "$(<"$SET_HOME/linked-hosts.yml")"
+  rm -f "$SET_HOME/.config/gh/hosts.yml"
+
+  # GitHub may spell the account differently than an old login does.
+  _set_reset
+  mkdir -p "$SET_HOME/keychain"
+  printf 'old-token\n' >"$SET_HOME/keychain/fixture-user"
+  printf '%s\n' "${keychain_hosts//Fixture-User/fixture-user}" >"$SET_HOME/.config/gh/hosts.yml"
+  _set_token new-token
+  _assert_eq 'an account in another spelling: one login is enough' 1 "$(grep -c 'auth login' "$SET_HOME/gh.log")"
+  _assert_contains 'an account in another spelling: gh has the token' '    oauth_token: new-token' \
+    "$(<"$SET_HOME/.config/gh/hosts.yml")"
+  _assert_contains 'an account in another spelling: the old login is named' \
+    'X Failed to log in to account fixture-user' "$SET_OUT"
+
+  # A linked hosts.yml: gh writes through the link, for its own account only.
+  for owner in Fixture-User stranger; do
+    _set_reset
+    printf '%s\n    oauth_token: old-token\n' "$keychain_hosts" >"$SET_HOME/linked-hosts.yml"
+    ln -sf "$SET_HOME/linked-hosts.yml" "$SET_HOME/.config/gh/hosts.yml"
+    linked=$(<"$SET_HOME/linked-hosts.yml")
+    SET_VARS=(STILL_VALID=old-token)
+    USER_LOGIN=$owner _set_token new-token
+    SET_VARS=()
+    if [[ $owner == stranger ]]; then
+      _assert_exit 'a linked hosts.yml of another account: reports it' 1 "$SET_STATUS"
+      _assert_contains 'a linked hosts.yml of another account: says why' 'another account than stranger' "$SET_OUT"
+      _assert_eq 'a linked hosts.yml of another account: is left alone' "$linked" "$(<"$SET_HOME/linked-hosts.yml")"
+    else
+      _set_status_clean 'a linked hosts.yml'
+      _assert_contains 'a linked hosts.yml: gets the token' new-token "$(<"$SET_HOME/linked-hosts.yml")"
+    fi
+    _assert_eq 'a linked hosts.yml stays a link' "$SET_HOME/linked-hosts.yml" "$(readlink "$SET_HOME/.config/gh/hosts.yml")"
+    rm -f "$SET_HOME/.config/gh/hosts.yml"
+  done
+
+  # The failed login of another account is reported, but moves no token.
+  _set_reset
+  printf '%s\n' "${two_accounts//your-token/dead-token}" >"$SET_HOME/.config/gh/hosts.yml"
+  USER_LOGIN=me _set_token new-token
+  _assert_exit 'another account that fails: reports it' 1 "$SET_STATUS"
+  _assert_contains 'another account that fails: names it' 'X Failed to log in to account you' "$SET_OUT"
+  _assert_not_contains 'another account that fails: does not claim to be done' 'Nothing more is needed' "$SET_OUT"
+  _assert_not_contains 'another account that fails: shows no part of a token' 'Token:' "$SET_OUT"
+  _assert_not_contains 'another account that fails: no login' 'auth login' "$(<"$SET_HOME/gh.log")"
+  _assert_file_missing 'another account that fails: nothing in the keychain' "$SET_HOME/keychain"
+
+  # gh's reason for refusing the token is shown, without the token.
+  _set_reset
+  printf '%s\n' "$keychain_hosts" >"$SET_HOME/.config/gh/hosts.yml"
+  SET_VARS=(LOGIN_REFUSED=1)
+  _set_token new-token
+  SET_VARS=()
+  _assert_exit 'a refused login: fails' 1 "$SET_STATUS"
+  _assert_contains 'a refused login: says why' 'validating token <token>: missing required scope' "$SET_OUT"
+  _assert_not_contains 'a refused login: does not claim to be done' 'Nothing more is needed' "$SET_OUT"
+  _assert_not_contains 'a refused login: never shows the token' new-token "$SET_OUT"
+  _assert_file_content 'a refused login: the token is stored' new-token "$SET_PAT"
+
+  # Without gh, on a PATH of its own: the system's may hold a real gh.
+  mkdir -p "$FIXTURE/no-gh-bin"
+  for tool in bash cat chmod cut env grep mkdir mktemp mv rm sed shasum sha256sum stty python3; do
+    tool_path=$(PATH=$DOT_TEST_SYSTEM_PATH:$PATH command -v "$tool") && ln -s "$tool_path" "$FIXTURE/no-gh-bin/$tool"
+  done
+  cp "$FIXTURE/set-bin/curl" "$FIXTURE/no-gh-bin/curl"
+  mkdir -p "$FIXTURE/launcher-bin"
+  printf '#!/bin/sh\necho "gh launcher: gh is not installed" >&2\nexit 127\n' >"$FIXTURE/launcher-bin/gh"
+  chmod +x "$FIXTURE/launcher-bin/gh"
+  for hosts_state in present missing launcher; do
+    _set_reset
+    [[ $hosts_state != missing ]] || rm -f "$SET_HOME/.config/gh/hosts.yml"
+    no_gh_path=$FIXTURE/no-gh-bin
+    # The launcher of some machines is there without the real gh.
+    [[ $hosts_state != launcher ]] || no_gh_path=$FIXTURE/launcher-bin:$no_gh_path
+    SET_PATH=$no_gh_path _set_token new-token
+    _assert_exit "no gh, hosts.yml $hosts_state: succeeds" 0 "$SET_STATUS"
+    _assert_file_content "no gh, hosts.yml $hosts_state: stores the token" new-token "$SET_PAT"
+    _assert_contains "no gh, hosts.yml $hosts_state: says that this was all" \
+      'gh is not installed here. Nothing more is needed.' "$SET_OUT"
+    _assert_not_contains "no gh, hosts.yml $hosts_state: tries none" 'not found' "$SET_OUT"
+  done
+
+  # A token left in the terminal must not stop gh from logging in.
+  _set_reset
+  mkdir -p "$SET_HOME/keychain"
+  printf 'old-token\n' >"$SET_HOME/keychain/Fixture-User"
+  printf '%s\n' "$keychain_hosts" >"$SET_HOME/.config/gh/hosts.yml"
+  SET_VARS=(GITHUB_TOKEN=old-token GH_SET_TOKEN_SHELL=1)
+  OLD_TOKEN=old-token _set_token new-token
+  SET_VARS=()
+  _set_status_clean 'a token left in the terminal'
+  _assert_not_contains 'its shell drops it, so there is no hint' 'unset' "$SET_OUT"
 
   # Two accounts: only the one the token belongs to may change.
   _set_reset
@@ -597,6 +921,10 @@ PY
   _assert_not_contains 'the token is in no child environment' new-token "$(grep '^env:' "$SET_HOME/curl.log")"
   OLD_TOKEN=old-token USER_LOGIN=stranger _set_token new-token
   _assert_contains 'an exported token is pointed out, whatever happens to gh' 'unset GH_TOKEN' "$SET_OUT"
+  _set_reset
+  OLD_TOKEN=old-token _set_token new-token
+  _assert_contains 'an exported token is pointed out without the shell function' 'unset GH_TOKEN' "$SET_OUT"
+  _assert_not_contains 'then this was not all' 'Nothing more is needed' "$SET_OUT"
 
   _set_reset
   mv "$SET_PAT" "$SET_HOME/linked-pat"
@@ -633,7 +961,7 @@ PY
   _set_unchanged 'a token without the repository'
   _assert_contains 'the missing repository is named' fixture/private "$SET_OUT"
 else
-  echo '  SKIP: set-github-token on a terminal (python3 unavailable)'
+  echo '  SKIP: gh-set-token on a terminal (python3 unavailable)'
 fi
 _set_reset
 SET_OUT=$(printf 'new-token\n' | _env_clean HOME="$SET_HOME" \
@@ -641,5 +969,33 @@ SET_OUT=$(printf 'new-token\n' | _env_clean HOME="$SET_HOME" \
 SET_STATUS=$?
 _set_unchanged 'piped input'
 SET_OUT=$(_env_clean HOME="$SET_HOME" PATH="$DOT_TEST_SYSTEM_PATH" "$BASH" "$SET_TOKEN" --help 2>&1)
-_assert_contains 'help explains the command' 'Usage: set-github-token' "$SET_OUT"
+_assert_contains 'help explains the command' 'Usage: gh-set-token' "$SET_OUT"
+
+# The function around the command, in both interactive shells.
+mkdir -p "$FIXTURE/stub-bin"
+# shellcheck disable=SC2016 # The command that this writes expands them.
+printf '#!/bin/sh\necho "ran $* in ${GH_SET_TOKEN_SHELL-no} shell"\nexit "${STUB_STATUS:-0}"\n' \
+  >"$FIXTURE/stub-bin/gh-set-token"
+chmod +x "$FIXTURE/stub-bin/gh-set-token"
+_set_function() {
+  local shell=$1 status=$2
+  shift 2
+  # shellcheck disable=SC2016 # The child shell expands these.
+  _env_clean HOME="$SET_HOME" PATH="$FIXTURE/stub-bin:$DOT_TEST_SYSTEM_PATH" STUB_STATUS="$status" \
+    GH_TOKEN=old-token GITHUB_TOKEN=old-token "$(command -v "$shell")" -c '
+      . "$1"; shift
+      gh-set-token "$@"
+      echo "status $?, ${GH_TOKEN-unset} ${GITHUB_TOKEN-unset}"
+    ' _ "$SOURCE_HOME/.config/shell/interactive.d/58-gh-set-token.sh" "$@" 2>&1
+}
+for token_shell in bash zsh; do
+  command -v "$token_shell" >/dev/null 2>&1 || continue
+  _assert_eq "$token_shell drops the terminal's token after a success" \
+    $'ran --repo a/b in 1 shell\nDropped the GitHub token that this terminal still had.\nstatus 0, unset unset' \
+    "$(_set_function "$token_shell" 0 --repo a/b)"
+  _assert_eq "$token_shell keeps it after a failure" \
+    $'ran  in 1 shell\nstatus 1, old-token old-token' "$(_set_function "$token_shell" 1)"
+  _assert_eq "$token_shell keeps it when asked for help" \
+    $'ran --help in 1 shell\nstatus 0, old-token old-token' "$(_set_function "$token_shell" 0 --help)"
+done
 _test_summary

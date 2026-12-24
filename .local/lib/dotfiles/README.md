@@ -16,7 +16,7 @@ those interfaces execute.
   GitHub requests from `~/.config/gh/github-pat`.
 - `github-token.sh` owns the stored GitHub token: reading and replacing
   `~/.config/gh/github-pat`, and copying it into GitHub CLI's `hosts.yml`. The
-  `gh-token` merge hook and `set-github-token` use it.
+  `gh-token` merge hook and `gh-set-token` use it.
 - `ssh-github-443` tells SSH config whether GitHub answers on port 443, and
   connects to it there, for networks that drop port 22.
 - `shell-grok-rc.sh` detects and strips the Grok installer block in the thin

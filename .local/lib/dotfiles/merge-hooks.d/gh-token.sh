@@ -44,7 +44,7 @@ _gh_follow_token_file() {
   [[ $outcome == failed ]] || _github_token_news "$outcome" || return 0
   case $outcome in
     other)
-      dot_hook_warn "    warning: gh stores a different GitHub token than ~/.config/gh/github-pat, so it was left alone. That is fine for a separate gh login; to use one token for both, run set-github-token"
+      dot_hook_warn "    warning: gh stores a different GitHub token than ~/.config/gh/github-pat, so it was left alone. That is fine for a separate gh login; to use one token for both, run gh-set-token"
       ;;
     unreadable)
       dot_hook_warn "    warning: ~/.config/gh/hosts.yml cannot be read by this hook, so gh keeps the token it has"

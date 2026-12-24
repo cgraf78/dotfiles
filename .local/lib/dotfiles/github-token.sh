@@ -7,7 +7,7 @@
 # `gh auth login` stores a broad login token there, and that must not replace a
 # deliberately narrow one.
 #
-# The `gh-token` merge hook and `set-github-token` source this file. Nothing here
+# The `gh-token` merge hook and `gh-set-token` source this file. Nothing here
 # prints a token or puts one in an argument list. Sourcing it
 # only defines functions and two paths.
 
@@ -192,7 +192,10 @@ _github_token_sync_hosts() {
   current=$REPLY_active
   if [[ -z $current ]]; then
     REPLY=none
-    return 0
+    # Its token is elsewhere, as in a keychain, but the account is known.
+    [[ -n $login && -n $REPLY_user && ${REPLY_user,,} != "${login,,}" ]] || return 0
+    REPLY=other
+    return 1
   fi
   if [[ $current == "$token" ]]; then
     # Without a record the next replacement is reported instead of copied.
