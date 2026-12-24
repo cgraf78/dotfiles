@@ -241,7 +241,10 @@ _client_worker_run_v1() {
   output=$(PATH=${CLIENT_WORKER_PATH:-$DOT_TEST_SYSTEM_PATH} \
     "$BASH" "$client_worker_v1" "$mode" "$script" "$result" "$context" \
     2>&1) || rc=$?
-  if [[ -n $output ]]; then
+  if [[ -n ${CLIENT_WORKER_OUTPUT:-} ]]; then
+    # The caller expects a message and checks it.
+    printf '%s\n' "$output" >"$CLIENT_WORKER_OUTPUT"
+  elif [[ -n $output ]]; then
     printf '%s\n' "$output" >&2
     return 1
   fi
@@ -515,6 +518,44 @@ _assert_eq 'client pre-sync SSH policy does not inherit a conditional proxy' \
   1 "$(grep -c 'ProxyCommand conditional-proxy' "$fixture_home/.ssh/config")"
 _assert_contains 'client pre-sync SSH policy still publishes the alias there' \
   '# dot-managed:overlay-ssh:private' "$(<"$fixture_home/.ssh/config")"
+mv "$fixture_home/ssh-config.saved" "$fixture_home/.ssh/config"
+
+# An alias block without its end line would take the hosts below it along. The
+# extension keeps the file and still succeeds: a failure would stop the update
+# that could bring a fix.
+cp "$fixture_home/.ssh/config" "$fixture_home/ssh-config.saved"
+damaged_config='# dot-managed:overlay-ssh:private begin
+Host github-private
+  HostName github.com
+
+Host mine
+  User keepme'
+for pre_sync_stage in prepare reconcile blank crlf end; do
+  damaged_text=$damaged_config
+  damage=$pre_sync_stage
+  # The stripper of the prepare stage also finds a begin line with trailing
+  # blanks or a carriage return.
+  case $pre_sync_stage in
+    blank) damaged_text=${damaged_config/ begin/ begin } pre_sync_stage=prepare ;;
+    # The stripper of the reconcile stage needs an exact end line.
+    end)
+      damaged_text=${damaged_config/$'\n\n'/$'\n# dot-managed:overlay-ssh:private end \n'}
+      pre_sync_stage=reconcile
+      ;;
+    crlf) damaged_text=${damaged_config//$'\n'/$'\r\n'} pre_sync_stage=prepare ;;
+  esac
+  printf '%s\n' "$damaged_text" >"$fixture_home/.ssh/config"
+  if CLIENT_WORKER_OUTPUT=$fixture_home/pre-sync.out \
+    _client_worker_run pre-sync "$pre_sync" "$pre_sync_stage" "$private_record"; then
+    _pass "client pre-sync SSH policy accepts a damaged alias block ($damage)"
+  else
+    _fail "client pre-sync SSH policy accepts a damaged alias block ($damage)"
+  fi
+  _assert_contains "client pre-sync SSH policy reports a damaged alias block ($damage)" \
+    'without its end line' "$(<"$fixture_home/pre-sync.out")"
+  _assert_file_content "client pre-sync SSH policy keeps a damaged alias block ($damage)" \
+    "$damaged_text" "$fixture_home/.ssh/config"
+done
 mv "$fixture_home/ssh-config.saved" "$fixture_home/.ssh/config"
 
 rm -f "$fixture_home/.config/dot/overlays.d/10-private.ssh"

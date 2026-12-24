@@ -233,6 +233,7 @@ merge() {
   local transport dst=$HOME/.gitconfig
 
   transport=$(_github_transport_resolve) || return 1
+  _dot_managed_blocks_complete "$dst" "$_GITHUB_TRANSPORT_MARKER" || return 1
   case $transport in
     https)
       if ! _github_transport_has_token; then

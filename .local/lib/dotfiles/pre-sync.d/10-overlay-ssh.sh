@@ -2,6 +2,7 @@
 # Prepare client-owned SSH host aliases before dot may clone private overlays.
 # The standalone engine owns only this generic pre-sync lifecycle; all SSH
 # syntax, identity-file policy, and managed markers remain in dotfiles.
+dot_hook_source merge-hooks.d/lib/managed-block.sh || return
 
 prepare() {
   local stage=${DOT_PRE_SYNC_STAGE-}
@@ -18,6 +19,10 @@ prepare() {
   esac
 
   destination=$HOME/.ssh/config
+  # Failing here would stop the repository stage, and with it every later fix.
+  # Keep the old aliases; the ssh merge hook fails on the same damage.
+  _dot_managed_blocks_complete "$destination" '# dot-managed:overlay-ssh:' ||
+    return 0
 
   # Standalone Dot passes only selected, descriptor-valid, host/platform-
   # eligible records through its one-use worker context. Derive companions

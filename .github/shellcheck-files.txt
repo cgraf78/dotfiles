@@ -78,6 +78,7 @@ program	.local/lib/dotfiles/merge-hooks.d/lib/agent-presence.sh
 program	.local/lib/dotfiles/merge-hooks.d/lib/agent-rules-budget.sh
 program	.local/lib/dotfiles/merge-hooks.d/lib/compat.sh
 program	.local/lib/dotfiles/merge-hooks.d/lib/cron-list.sh
+program	.local/lib/dotfiles/merge-hooks.d/lib/managed-block.sh
 program	.local/lib/dotfiles/merge-hooks.d/lib/shdeps-assets.sh
 program	.local/lib/dotfiles/merge-hooks.d/lib/windows.sh
 program	.local/lib/dotfiles/merge-hooks.d/ssh.sh

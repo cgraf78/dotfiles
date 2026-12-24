@@ -39,5 +39,6 @@ merge() {
   done
   [[ ${#blocks[@]} -gt 0 ]] || return 0
 
+  _dot_managed_blocks_complete "$dst" "# dot-managed:ignore:" || return 1
   dot_managed_block_merge_family "$dst" "# dot-managed:ignore:" "${blocks[@]}"
 }
