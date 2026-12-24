@@ -378,7 +378,7 @@ TOOL_COMMANDS
     # shellcheck disable=SC2329 # Invoked by the hook under test.
     dot_hook_source() { return 0; }
     # shellcheck disable=SC2329 # Invoked by the hook under test.
-    dot_config_files_equal() { cmp -s "$1" "$2"; }
+    dot_config_files_equal() { [[ $(cat "$1") == "$(cat "$2")" ]]; }
     # shellcheck disable=SC2329 # Invoked by the hook under test.
     dot_sibling_tmp_for() { REPLY=$(mktemp "$(dirname "$1")/.tmp.XXXXXXXX"); }
     # shellcheck source=/dev/null
