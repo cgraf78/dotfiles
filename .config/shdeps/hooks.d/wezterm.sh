@@ -405,12 +405,19 @@ _wezterm_macos() (
 # Return 2 only for the unpaired-account skip; every other failure
 # (helpers missing, interop broken, %LOCALAPPDATA% unresolvable) is 1,
 # so callers never report converged over a deployment that cannot run.
-_wezterm_windows_root() {
+# The root resolver runs in a command-substitution subshell, so helpers
+# it sources do not survive into the caller; every entry point that
+# needs windows.sh sources it itself.
+_wezterm_windows_helpers() {
   if ! declare -F dot_wsl_writable_local_appdata >/dev/null 2>&1; then
     # shellcheck source=/dev/null
     . "$HOME/.local/lib/dotfiles/windows.sh" || return 1
   fi
-  declare -F dot_wsl_writable_local_appdata >/dev/null 2>&1 || return 1
+  declare -F dot_wsl_writable_local_appdata >/dev/null 2>&1
+}
+
+_wezterm_windows_root() {
+  _wezterm_windows_helpers || return 1
   if [[ ${1:-} == read ]]; then
     dot_wsl_local_appdata || return 1
   else
@@ -554,6 +561,7 @@ _wezterm_windows_junction() {
 # where shortcut creation is blocked.
 _wezterm_windows_shortcut() {
   local root=$1 appdata win_root win_link
+  _wezterm_windows_helpers || return 1
   _dot_windows_env_path APPDATA || return 1
   appdata=$REPLY
   win_root=$(wslpath -w "$root") || return 1
