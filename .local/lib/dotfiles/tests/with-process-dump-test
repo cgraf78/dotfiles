@@ -88,6 +88,28 @@ for pid in "$leader" "$stubborn"; do
   _assert_exit "process $pid of the stalled command is stopped" 0 $?
 done
 
+# A package manager runs as root, so its descriptors and connections must be
+# read as root. These stand-ins only note what the wrapper asks root for.
+mkdir "$FIXTURE/root"
+cat >"$FIXTURE/root/sudo" <<SH
+#!/bin/sh
+[ "\$1" = -n ] && shift
+echo "\$*" >>"$FIXTURE/as-root"
+exec "\$@"
+SH
+printf '#!/bin/sh\necho "ESTAB stand-in lastrcv:$*"\n' >"$FIXTURE/root/ss"
+chmod +x "$FIXTURE/root/sudo" "$FIXTURE/root/ss"
+PATH=$FIXTURE/root:$PATH _run_wrapper 3 "$FIXTURE/stall" "$FIXTURE"
+_assert_exit "a command stalled below root ends with the timeout status" 124 $?
+report=$(<"$FIXTURE/err")
+leader=$(<"$FIXTURE/leader")
+_assert_contains "the report shows the connections" 'ESTAB stand-in lastrcv:-tnpoi' "$report"
+_assert_contains "root reads the connections" 'ss -tnpoi' "$(<"$FIXTURE/as-root")"
+if [[ -d /proc/self/task ]]; then
+  _assert_contains "root lists the open files" "ls /proc/$leader/fd" "$(<"$FIXTURE/as-root")"
+  _assert_contains "the report still lists open files" "$FIXTURE/held-open" "$report"
+fi
+
 # Stopping a process can make it start another, and a probe can hang too.
 mkdir "$FIXTURE/slow"
 printf '#!/bin/sh\necho "$$" >>"%s"\nexec sleep 120\n' "$FIXTURE/probes" |
