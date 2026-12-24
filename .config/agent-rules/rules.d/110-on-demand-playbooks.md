@@ -4,7 +4,9 @@
 
 Agent-agnostic playbook paths resolve under `~/.config/agent-rules/playbooks.d/`.
 Read each matching playbook before the first affected action and skip unrelated
-ones. More specific repository-local instructions take precedence.
+ones. A compaction removes playbook text: read a matching playbook again, whole,
+before the next action it covers. More specific repository-local instructions
+take precedence.
 
 <!-- agent-rules-sync-playbook-index -->
 

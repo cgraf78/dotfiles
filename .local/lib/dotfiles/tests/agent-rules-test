@@ -73,6 +73,7 @@ GIT_RULES_TEXT=$(cat "$RULE_FAMILY/050-git-and-github.md")
 WORKFLOW_RULES_TEXT=$(cat "$RULE_FAMILY/070-engineering-workflow.md")
 TESTING_RULES_TEXT=$(cat "$RULE_FAMILY/080-testing.md")
 CODE_STYLE_RULES_TEXT=$(cat "$RULE_FAMILY/100-code-style.md")
+ON_DEMAND_RULES_TEXT=$(cat "$RULE_FAMILY/110-on-demand-playbooks.md")
 _assert_contains "agent rules: scope explains generated targets" \
   "This rule set is generated from source fragments" "$SCOPE_RULES_TEXT"
 _assert_contains "agent rules: scope directs edits to source fragments" \
@@ -122,6 +123,9 @@ _assert_not_contains "agent rules: detailed branch push procedure is on demand" 
   'git push <remote> <source>:refs/heads/<destination>' "$GIT_RULES_TEXT"
 _assert_not_contains "agent rules: C++ interface detail is on demand" \
   "Always update .h and .cpp" "$WORKFLOW_RULES_TEXT"
+_assert_contains "agent rules: playbooks are read again after a compaction" \
+  "A compaction removes playbook text: read a matching playbook again" \
+  "$ON_DEMAND_RULES_TEXT"
 _assert_contains "agent rules: asynchronous tests use condition-based waiting" \
   "poll the observable condition with a" "$TESTING_RULES_TEXT"
 _assert_contains "agent rules: global docstrings use language-native syntax" \
@@ -263,6 +267,11 @@ if [[ -f "$GITHUB_PLAYBOOK" ]]; then
   _assert_contains "agent rules: GitHub lifecycle playbook has a routed trigger" \
     "agent-rule-trigger: Pushing a branch to GitHub, creating, updating, landing, or cleaning up a GitHub pull request, or monitoring its checks" \
     "$GITHUB_PLAYBOOK_TEXT"
+  # Agents often see only the start of a playbook, so the duties that every
+  # pull request has stand before everything else.
+  _assert_eq "agent rules: GitHub lifecycle starts with the required actions" \
+    "## Required for every pull request" \
+    "$(grep -m1 '^## ' "$GITHUB_PLAYBOOK")"
   _assert_contains "agent rules: branch pushes name the destination" \
     'git push <remote> <source>:refs/heads/<destination>' \
     "$GITHUB_PLAYBOOK_TEXT"
@@ -274,13 +283,13 @@ if [[ -f "$GITHUB_PLAYBOOK" ]]; then
   _assert_contains "agent rules: pull request bodies use reviewable sections" \
     'Use `## Summary` and `## Testing`' "$GITHUB_PLAYBOOK_TEXT"
   _assert_contains "agent rules: pull request headings retain readable spacing" \
-    "blank line after each heading and between sections" "$GITHUB_PLAYBOOK_TEXT"
+    "blank line after each heading and between paragraphs" "$GITHUB_PLAYBOOK_TEXT"
   _assert_contains "agent rules: review sections reflect actual review" \
     'Add `## Review` only when' "$GITHUB_PLAYBOOK_TEXT"
   _assert_contains "agent rules: published rebases require lease-protected pushes" \
     "--force-with-lease" "$GITHUB_PLAYBOOK_TEXT"
   _assert_contains "agent rules: published rebases preserve the expected remote head" \
-    "expected old remote head" "$GITHUB_PLAYBOOK_TEXT"
+    "the remote head you recorded" "$GITHUB_PLAYBOOK_TEXT"
 fi
 
 _assert_file_exists "agent rules: worktree playbook exists" "$WORKTREE_PLAYBOOK"
