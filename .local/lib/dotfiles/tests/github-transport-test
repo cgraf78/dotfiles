@@ -166,6 +166,27 @@ _record c-both.conf version=1 "user=$ME" "host=$HOST" transport=https
 _merge_ok
 _assert_file_exists 'a lower-level conflict does not block a more specific record' "$GITCONFIG"
 
+# A managed block that lost its end line would take the owner's settings below
+# it along, both when HTTPS replaces the block and when SSH removes it.
+for damage in lost blank; do
+  for transport in https ssh; do
+    _reset_policy
+    _record user-me.conf version=1 "user=$ME" transport=https
+    _merge_ok
+    case $damage in
+      lost) damaged=$(grep -v ' end$' "$GITCONFIG") ;;
+      # An end line with a trailing blank is no end line for the stripper.
+      blank) damaged=$(sed 's/ end$/ end /' "$GITCONFIG") ;;
+    esac
+    damaged+=$'\n[user]\n\tname = Hand Written'
+    printf '%s\n' "$damaged" >"$GITCONFIG"
+    _record user-me.conf version=1 "user=$ME" "transport=$transport"
+    _assert_exit "a block without its end line fails ($transport, $damage)" 1 "$(_status_of _run_merge)"
+    _assert_file_content "a block without its end line leaves ~/.gitconfig untouched ($transport, $damage)" \
+      "$damaged" "$GITCONFIG"
+  done
+done
+
 # Host matching follows Dot's normalization: case-insensitive, one trailing dot.
 _reset_policy
 _record host-upper.conf version=1 "host=$(printf '%s' "$HOST" | tr '[:lower:]' '[:upper:]')." transport=https

@@ -3,6 +3,7 @@
 # or a thin adapter to the standalone hook API; no standalone private function
 # is imported.
 
+dot_hook_source merge-hooks.d/lib/managed-block.sh || return
 dot_hook_source merge-hooks.d/lib/windows.sh || return
 dot_hook_source merge-hooks.d/lib/agent-playbooks.sh || return
 dot_hook_source merge-hooks.d/lib/shdeps-assets.sh || return

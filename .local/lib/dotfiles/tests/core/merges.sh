@@ -2220,6 +2220,90 @@ EXISTING
     _fail "ssh hook: no blank-line accumulation (max $max_consecutive consecutive, expected ≤2)"
   fi
 
+  # A managed block that lost its end line swallows the owner's hosts below it
+  # when it is stripped, so the hook must leave the file alone and fail.
+  # Args: $1 = case label; stdin = damaged config
+  _assert_ssh_damaged_block_kept() {
+    local status=0 output before
+    cat >"$SSH_CONFIG"
+    before=$(cat "$SSH_CONFIG")
+    output=$(_run_ssh_merge 2>&1) || status=$?
+    _assert_exit "ssh hook damaged block: $1 fails the hook" 1 "$status"
+    _assert_contains "ssh hook damaged block: $1 is reported" \
+      "without its end line" "$output"
+    _assert_file_content "ssh hook damaged block: $1 keeps the file" \
+      "$before" "$SSH_CONFIG"
+  }
+  _assert_ssh_damaged_block_kept "lost end line" <<'EXISTING'
+# dot-managed:ssh:10-primary.ssh-config begin
+Host commented
+  HostName commented.example.com
+
+Host mine
+  User keepme
+EXISTING
+  _assert_ssh_damaged_block_kept "lost end line after a CRLF begin line" <<<$'# dot-managed:ssh:10-primary.ssh-config begin\r\nHost mine\r\n  User keepme\r'
+  for ssh_end_suffix in ' ' $'\r'; do
+    _assert_ssh_damaged_block_kept "end line with a trailing $(printf '%q' "$ssh_end_suffix")" <<EXISTING
+# dot-managed:ssh:10-primary.ssh-config begin
+Host commented
+# dot-managed:ssh:10-primary.ssh-config end$ssh_end_suffix
+Host mine
+  User keepme
+EXISTING
+  done
+  _assert_ssh_damaged_block_kept "indented end line" <<'EXISTING'
+# dot-managed:ssh:10-primary.ssh-config begin
+Host commented
+  # dot-managed:ssh:10-primary.ssh-config end
+Host mine
+  User keepme
+EXISTING
+  _assert_ssh_damaged_block_kept "lost end line before another block" <<'EXISTING'
+# dot-managed:ssh:05-old.ssh-config begin
+Host old
+  HostName old.example.com
+
+Host mine
+  User keepme
+
+# dot-managed:ssh:10-primary.ssh-config begin
+Host commented
+  HostName commented.example.com
+# dot-managed:ssh:10-primary.ssh-config end
+EXISTING
+  _assert_ssh_damaged_block_kept "lost end and next begin line" <<'EXISTING'
+# dot-managed:ssh:05-old.ssh-config begin
+Host old
+  HostName old.example.com
+
+Host mine
+  User keepme
+
+Host commented
+  HostName commented.example.com
+# dot-managed:ssh:10-primary.ssh-config end
+EXISTING
+  _assert_ssh_damaged_block_kept "lost end line of an overlay alias" <<'EXISTING'
+# dot-managed:overlay-ssh:private begin
+Host alias
+  HostName alias.example.com
+
+Host mine
+  User keepme
+EXISTING
+  # Without any source the hook only prunes, which strips the same way.
+  rm -f "$TEST_HOME/.config/dot/merge-hooks.d/ssh/config.d/10-primary.ssh-config"
+  _assert_ssh_damaged_block_kept "lost end line with no source left" <<'EXISTING'
+# dot-managed:ssh:10-primary.ssh-config begin
+Host commented
+  HostName commented.example.com
+
+Host mine
+  User keepme
+EXISTING
+  unset -f _assert_ssh_damaged_block_kept
+
   # Clean up
   rm -rf "$SSH_DIR"
   rm -rf "$TEST_HOME/.config/dot/merge-hooks.d/ssh/config.d"
@@ -2386,6 +2470,26 @@ EOF
     ".cache/" "$ignore_content"
   _assert_contains "ignore hook: prefixed pattern merged" \
     "build-output/" "$ignore_content"
+
+  # Without its end line the last block would take the owner's own patterns
+  # below it along.
+  # An end line with a trailing blank is no end line for the stripper.
+  for ignore_damage in lost blank; do
+    case $ignore_damage in
+      lost) ignore_damaged=$(grep -v 'dot-managed:ignore:80-work end' <<<"$ignore_content") ;;
+      blank) ignore_damaged=${ignore_content/80-work end/80-work end } ;;
+    esac
+    ignore_damaged+=$'\nkeepme/'
+    printf '%s\n' "$ignore_damaged" >"$IGNORE_FILE"
+    ignore_status=0
+    ignore_output=$(_run_ignore_merge 2>&1) || ignore_status=$?
+    _assert_exit "ignore hook: a block without its end line fails the hook ($ignore_damage)" \
+      1 "$ignore_status"
+    _assert_contains "ignore hook: a block without its end line is reported ($ignore_damage)" \
+      "without its end line" "$ignore_output"
+    _assert_file_content "ignore hook: a block without its end line keeps the file ($ignore_damage)" \
+      "$ignore_damaged" "$IGNORE_FILE"
+  done
   rm -f "$IGNORE_FILE"
   rm -rf "$TEST_HOME/.config/dot/merge-hooks.d/ignore/ignore.d"
 

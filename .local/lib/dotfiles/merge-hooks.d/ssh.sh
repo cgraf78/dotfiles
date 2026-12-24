@@ -84,6 +84,9 @@ _ssh_prune_managed_family() {
 merge() {
   _dot_tool_present ssh || return 0
   local dst="$HOME/.ssh/config"
+  # Check the overlay alias blocks in this file too: the pre-sync extension
+  # that writes them can only warn.
+  _dot_managed_blocks_complete "$dst" "# dot-managed:" || return 1
 
   local -a src_files=()
   local f
