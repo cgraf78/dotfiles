@@ -527,6 +527,15 @@ _assert_file_content() {
   fi
 }
 
+# Take every permission from file $1. Fails, with the file readable again, where
+# that does not stop this account from reading it: root ignores the mode.
+_test_make_unreadable() {
+  chmod 000 "$1" || return 1
+  [[ -r "$1" ]] || return 0
+  chmod 600 "$1"
+  return 1
+}
+
 _test_files_equal() {
   local left_hash right_hash
 

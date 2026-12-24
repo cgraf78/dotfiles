@@ -40,7 +40,7 @@ _cron_path() {
       [[ -d "$dir" ]] || continue
       [[ ":$result:" == *":$dir:"* ]] && continue
       result="${result:+$result:}$dir"
-    done <"$source"
+    done <"$source" || return 1
   done < <(dot_hook_family_files_matching \
     cron/path.d \
     '*.txt' '*.replace/*.txt' \
@@ -229,12 +229,13 @@ _CRON_MARKER="# dot-managed-cron"
 # Render the managed block for both installation and doctor comparison.
 # Each applicable fragment retains its position and gets a short editing
 # pointer, rather than listing unrelated sources in a single long header.
+# Fails when a fragment cannot be read, so its jobs are never taken as removed.
 _cron_render_block() {
   local source fragment stanzas="" cron_path body shell_env
 
   for source in "${_cron_sources[@]}"; do
     _cron_parsed=""
-    _cron_parse_file "$source"
+    _cron_parse_file "$source" || return 1
     fragment=${_cron_parsed#"${_cron_parsed%%[![:space:]]*}"}
     fragment=${fragment%"${fragment##*[![:space:]]}"}
     [[ -n $fragment ]] || continue
@@ -244,7 +245,7 @@ _cron_render_block() {
   REPLY=
   [[ -n $stanzas ]] || return 0
 
-  cron_path=$(_cron_path)
+  cron_path=$(_cron_path) || return 1
   shell_env=$(_cron_shell_env "$cron_path")
   body=$shell_env
   [[ -z $cron_path ]] || body="${body:+$body$'\n'}PATH=$cron_path"
@@ -268,7 +269,10 @@ merge() {
   dot_hook_log "  cron"
 
   local managed_block
-  _cron_render_block
+  _cron_render_block || {
+    dot_hook_warn "  warning: a cron fragment cannot be read; crontab left unchanged"
+    return 1
+  }
   managed_block=$REPLY
 
   # Everything below rewrites the whole crontab from this listing, so a

@@ -32,7 +32,7 @@ merge() {
     local origin
     origin="$(realpath "$f")"
     local body
-    body=$(<"$f")
+    body=$(<"$f") || return 1
     body="${body%$'\n'}"
     [[ -n "$body" ]] || continue
     blocks+=("$(dot_managed_block_build "# dot-managed:ignore:$name" "$origin" "$body")")

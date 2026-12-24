@@ -15,7 +15,8 @@ dot_doctor_source merge-hooks.d/lib/cron-list.sh || return
 # on the first line, then `none` when there is no tracked source at all (the
 # hook then leaves the crontab alone) or `block`, followed by the managed
 # block it would install (nothing when no tracked entry applies here). Fails
-# when the hook runtime or the hook cannot load. Runs the real hook renderer
+# when the hook runtime or the hook cannot load, or when a fragment cannot be
+# read. Runs the real hook renderer
 # in a subshell; its warnings (for example an over-long PATH) belong to
 # `dot update`, so stderr is dropped here.
 _dr_cron_expected_block() {
@@ -32,7 +33,7 @@ _dr_cron_expected_block() {
       printf '%s\nnone\n' "$_CRON_MARKER"
       exit 0
     fi
-    _cron_render_block
+    _cron_render_block || exit 1
     printf '%s\nblock\n%s' "$_CRON_MARKER" "$REPLY"
   ) 2>/dev/null
 }
@@ -187,7 +188,7 @@ _dr_check_cron() {
   crontab_out=$REPLY
 
   if [[ -z $marker || -z $mode ]]; then
-    _dr_skip "managed cron block unchecked" "the cron merge hook could not load"
+    _dr_skip "managed cron block unchecked" "the cron merge hook could not load or read its fragments"
   elif ((listed != 2)) && ! _cron_block_valid "$marker" "$crontab_out"; then
     _dr_hint_row warn "managed cron block is malformed" \
       "ambiguous markers leave the crontab unchanged" "inspect and repair its markers manually"
