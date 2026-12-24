@@ -4,6 +4,34 @@
 # syntax, identity-file policy, and managed markers remain in dotfiles.
 dot_hook_source merge-hooks.d/lib/managed-block.sh || return
 
+# Succeed when FILE already holds every BLOCK as it is, no host of the user below
+# an alias and, for the reconcile stage, no other alias block. A merge moves its
+# blocks to the end of the file. The ssh merge hook does the same with its own,
+# so without this check the two would swap places, and rewrite the file, on every
+# update. SSH takes the first match, so a host the user adds at the end must
+# still move above the aliases to override one.
+_overlay_ssh_current() {
+  local file=$1 stage=$2 text block count
+  shift 2
+
+  [[ -f $file ]] || return 1
+  text=$'\n'$(<"$file")$'\n'
+  for block in "$@"; do
+    [[ $text == *$'\n'"$block"$'\n'* ]] || return 1
+  done
+  count=$(awk '
+    index($0, "# dot-managed:") == 1 && / begin$/ {
+      managed = 1
+      if (index($0, "# dot-managed:overlay-ssh:") == 1) aliases++
+      next
+    }
+    managed { if (index($0, "# dot-managed:") == 1 && / end$/) managed = 0; next }
+    aliases && /[^ \t\r]/ { below = 1; exit }
+    END { if (below) exit 1; print aliases + 0 }
+  ' "$file") || return 1
+  [[ $stage == prepare ]] || ((count == $#))
+}
+
 prepare() {
   local stage=${DOT_PRE_SYNC_STAGE-}
   local destination entry name path url descriptor optional sync extra
@@ -62,6 +90,7 @@ prepare() {
   done
 
   [[ ${#blocks[@]} -gt 0 || -f $destination ]] || return 0
+  _overlay_ssh_current "$destination" "$stage" "${blocks[@]}" && return 0
   if [[ $stage == prepare ]]; then
     # Phase one does not yet know the final profile, so it may refresh only the
     # supplied blocks and must preserve other members of the managed family.

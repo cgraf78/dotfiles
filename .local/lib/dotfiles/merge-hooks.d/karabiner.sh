@@ -45,7 +45,7 @@ merge() {
 
   local dst_dir="$HOME/.config/karabiner"
   local dst="$dst_dir/karabiner.json"
-  local src="" tmp=""
+  local src="" tmp="" snapshot status=0
 
   local -a _karabiner_sources
   _karabiner_profile_sources
@@ -74,7 +74,9 @@ merge() {
   # another profile in Karabiner.
   dot_sibling_tmp_for "$dst" || return 1
   tmp="$REPLY"
-  if ! jq -n --indent 4 --slurpfile s "$src" --slurpfile d "$dst" '
+  if ! snapshot=$(mktemp "${TMPDIR:-/tmp}/karabiner.XXXXXX") ||
+    ! cat "$dst" >"$snapshot" ||
+    ! jq -n --indent 4 --slurpfile s "$src" --slurpfile d "$snapshot" '
     ($s[0].profiles | map({(.name): .}) | add) as $src_map |
     ($s[0].profiles | map(.name)) as $src_names |
     $d[0] | .profiles = (
@@ -88,14 +90,11 @@ merge() {
     )
   ' >"$tmp"; then
     dot_hook_warn "    warning: Karabiner merge failed"
-    rm -f "$src" "$tmp"
+    rm -f "$src" "$tmp" ${snapshot:+"$snapshot"}
     return 1
   fi
-  rm -f "$src"
   # Karabiner reloads its configuration whenever the file is replaced.
-  if dot_config_files_equal "$tmp" "$dst"; then
-    rm -f "$tmp"
-    return 0
-  fi
-  dot_commit_tmp "$tmp" "$dst"
+  _dot_commit_merged "$tmp" "$dst" "$snapshot" || status=1
+  rm -f "$src" "$snapshot"
+  return "$status"
 }

@@ -499,6 +499,44 @@ _assert_contains 'client pre-sync SSH policy publishes managed alias' \
 _assert_contains 'client pre-sync SSH policy preserves inherited proxy command' \
   'ProxyCommand ssh proxy.example -W %h:%p' "$ssh_config"
 
+# The ssh merge hook appends its own blocks after the alias. The extension must
+# not move the alias behind them again, or both rewrite the file on every update.
+printf '\n%s\n' '# dot-managed:ssh:10-hosts begin' 'Host later' \
+  '# dot-managed:ssh:10-hosts end' >>"$fixture_home/.ssh/config"
+ssh_config=$(<"$fixture_home/.ssh/config")
+ssh_config_inode=$(ls -i "$fixture_home/.ssh/config")
+for pre_sync_stage in prepare reconcile; do
+  if _client_worker_run pre-sync "$pre_sync" "$pre_sync_stage" "$private_record"; then
+    _pass "client pre-sync SSH policy accepts a current alias ($pre_sync_stage)"
+  else
+    _fail "client pre-sync SSH policy accepts a current alias ($pre_sync_stage)"
+  fi
+  _assert_file_content "client pre-sync SSH policy keeps the order of current blocks ($pre_sync_stage)" \
+    "$ssh_config" "$fixture_home/.ssh/config"
+  # A replaced file has another inode number.
+  _assert_eq "client pre-sync SSH policy does not rewrite a current file ($pre_sync_stage)" \
+    "$ssh_config_inode" "$(ls -i "$fixture_home/.ssh/config")"
+done
+# SSH takes the first match, so a host the user adds at the end moves above the
+# alias it may override.
+printf '\nHost github-private\n  User mine\n' >>"$fixture_home/.ssh/config"
+if _client_worker_run pre-sync "$pre_sync" prepare "$private_record"; then
+  _pass 'client pre-sync SSH policy accepts a host added below the alias'
+else
+  _fail 'client pre-sync SSH policy accepts a host added below the alias'
+fi
+_assert_eq 'client pre-sync SSH policy keeps the hosts of the user above the alias' \
+  '  User mine' "$(grep -A1 -m1 '^Host github-private' "$fixture_home/.ssh/config" | tail -1)"
+# A changed alias is still replaced, and only once.
+printf '  Port 443\n' >>"$fixture_home/.config/dot/overlays.d/10-private.ssh"
+if _client_worker_run pre-sync "$pre_sync" prepare "$private_record"; then
+  _pass 'client pre-sync SSH policy updates a changed alias'
+else
+  _fail 'client pre-sync SSH policy updates a changed alias'
+fi
+_assert_eq 'client pre-sync SSH policy publishes the changed alias once' \
+  '1 1' "$(grep -c 'Port 443' "$fixture_home/.ssh/config") $(grep -c 'overlay-ssh:private begin' "$fixture_home/.ssh/config")"
+
 # A managed `Match` block can follow the hand-written `Host github.com`. Its
 # conditional proxy must not be copied into the alias, where it has no condition.
 cp "$fixture_home/.ssh/config" "$fixture_home/ssh-config.saved"

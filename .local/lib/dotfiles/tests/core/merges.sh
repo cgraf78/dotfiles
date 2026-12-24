@@ -1308,10 +1308,42 @@ EOF
     printf '%s\n' '{"profiles": [{"name": "Source Only", "selected": true}, {"name": "Source New", "selected": true}]}' \
       >"$karabiner_home/.config/dot/merge-hooks.d/karabiner/profiles.d/10-profiles.json"
     HOME="$karabiner_home" PATH="$karabiner_bin:$PATH" _run_karabiner_merge_for_test
-    unset -f _run_karabiner_merge_for_test merge 2>/dev/null
     _assert_eq "karabiner merge: only a new profile brings its selection" \
       '[{"name":"Local Only","selected":true},{"name":"Source Only"},{"name":"Source New","selected":true}]' \
       "$(jq -c .profiles "$karabiner_home/.config/karabiner/karabiner.json")"
+
+    # An edit saved while the merge runs survives, whether or not the merge had
+    # something to change. A `jq` that saves one first stands in for that.
+    karabiner_real_jq=$(command -v jq)
+    cat >"$karabiner_bin/jq" <<EOF
+#!/usr/bin/env bash
+if [[ " \$* " == *" --slurpfile "* ]]; then
+  printf '%s\n' '{"profiles": [{"name": "Saved Meanwhile"}]}' >"$karabiner_home/.config/karabiner/karabiner.json"
+fi
+exec "$karabiner_real_jq" "\$@"
+EOF
+    chmod +x "$karabiner_bin/jq"
+    karabiner_converged=$(cat "$karabiner_home/.config/karabiner/karabiner.json")
+    for karabiner_race in converged changed; do
+      karabiner_expected_status=0
+      printf '%s\n' "$karabiner_converged" >"$karabiner_home/.config/karabiner/karabiner.json"
+      if [[ $karabiner_race == changed ]]; then
+        karabiner_expected_status=1
+        printf '%s\n' '{"profiles": [{"name": "Local Only"}]}' \
+          >"$karabiner_home/.config/karabiner/karabiner.json"
+      fi
+      karabiner_race_status=0
+      HOME="$karabiner_home" PATH="$karabiner_bin:$PATH" \
+        _run_karabiner_merge_for_test >/dev/null 2>&1 || karabiner_race_status=$?
+      _assert_exit "karabiner merge: edit during a merge ($karabiner_race) reports a lost race only" \
+        "$karabiner_expected_status" "$karabiner_race_status"
+      _assert_file_content "karabiner merge: edit during a merge ($karabiner_race) survives" \
+        '{"profiles": [{"name": "Saved Meanwhile"}]}' \
+        "$karabiner_home/.config/karabiner/karabiner.json"
+      _assert_eq "karabiner merge: edit during a merge ($karabiner_race) leaves no temporary file" \
+        "karabiner.json" "$(ls -A "$karabiner_home/.config/karabiner")"
+    done
+    unset -f _run_karabiner_merge_for_test merge 2>/dev/null
   else
     echo "  SKIP: Karabiner merge hook assertions (jq unavailable)"
   fi
@@ -2439,6 +2471,41 @@ SH
   ssh_content=$(cat "$SSH_CONFIG")
   _assert_contains "ssh hook: ssh acceptance installs managed host" \
     "Host mockhost" "$ssh_content"
+
+  # An edit saved while the merge runs survives: the next update merges it.
+  # The validation step stands in for the moment between read and install.
+  cat >"$ssh_mock_bin/ssh" <<'SH'
+#!/usr/bin/env bash
+printf '\nHost saved-meanwhile\n  User keepme\n' >>"$DOT_TEST_SSH_CONFIG"
+SH
+  ssh_before=$(cat "$SSH_CONFIG")
+  for ssh_race in converged changed created; do
+    printf '%s\n' "$ssh_before" >"$SSH_CONFIG"
+    ssh_race_expected=1
+    case $ssh_race in
+      # Nothing to change, so nothing to report either.
+      converged) ssh_race_expected=0 ;;
+      changed) printf 'Host manual-only\n' >"$SSH_CONFIG" ;;
+      created) rm -f "$SSH_CONFIG" ;;
+    esac
+    ssh_expected=$(
+      [[ ! -f $SSH_CONFIG ]] || cat "$SSH_CONFIG"
+      printf '\nHost saved-meanwhile\n  User keepme\n'
+    )
+    ssh_valid_status=0
+    DOT_TEST_SSH_CONFIG=$SSH_CONFIG PATH="$ssh_mock_bin:$PATH" \
+      _run_ssh_merge >/dev/null 2>&1 || ssh_valid_status=$?
+    _assert_exit "ssh hook: edit during a merge ($ssh_race) reports a lost race only" \
+      "$ssh_race_expected" "$ssh_valid_status"
+    _assert_file_content "ssh hook: edit during a merge ($ssh_race) survives" \
+      "$ssh_expected" "$SSH_CONFIG"
+    _assert_eq "ssh hook: edit during a merge ($ssh_race) leaves no staging file" \
+      "" "$(compgen -G "$SSH_DIR/*.tmp.*")"
+  done
+  cat >"$ssh_mock_bin/ssh" <<'SH'
+#!/usr/bin/env bash
+exit 0
+SH
 
   # Install failure keeps the existing destination untouched, reports the
   # failure, and leaves no staging file behind. A symlinked destination

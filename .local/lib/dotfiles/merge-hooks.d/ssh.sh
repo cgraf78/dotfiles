@@ -123,32 +123,28 @@ merge() {
   # Render into a staging file beside the destination so the merged output is
   # validated before it can replace a working config. A validation failure
   # keeps the existing file untouched and fails the hook.
-  local staging
+  local staging snapshot=''
   dot_sibling_tmp_for "$dst" || return 1
   staging="$REPLY"
   if [[ -f "$dst" ]]; then
-    cat "$dst" >"$staging" || {
+    if ! snapshot=$(mktemp "${TMPDIR:-/tmp}/ssh-config.XXXXXX") ||
+      ! cat "$dst" >"$snapshot" || ! cat "$snapshot" >"$staging"; then
       dot_hook_warn "    warning: SSH merge failed: cannot stage $dst"
-      rm -f "$staging"
+      rm -f "$staging" ${snapshot:+"$snapshot"}
       return 1
-    }
+    fi
   fi
+  local status=0
   if ! dot_managed_block_merge_family "$staging" "# dot-managed:ssh:" "${blocks[@]}"; then
     dot_hook_warn "    warning: SSH merge failed — keeping existing config"
     rm -f "$staging"
-    return 1
-  fi
-  if ! _ssh_validate_config "$staging"; then
+    status=1
+  elif ! _ssh_validate_config "$staging"; then
     rm -f "$staging"
-    return 1
+    status=1
+  else
+    _dot_commit_merged "$staging" "$dst" "$snapshot" || status=1
   fi
-  if [[ -f "$dst" ]] && dot_config_files_equal "$staging" "$dst"; then
-    rm -f "$staging"
-    return 0
-  fi
-  if ! dot_commit_tmp "$staging" "$dst"; then
-    dot_hook_warn "    warning: SSH merge failed: cannot install $dst"
-    rm -f "$staging"
-    return 1
-  fi
+  [[ -z $snapshot ]] || rm -f "$snapshot"
+  return "$status"
 }
