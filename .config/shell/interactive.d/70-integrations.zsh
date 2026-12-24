@@ -27,25 +27,16 @@ fi
 
 # ── Tool integrations (after history, before plugins) ─────────────────────
 
-# Extra completion definitions (must precede compinit).
-[[ -d "$HOME/.local/share/zsh-users/zsh-completions/src" ]] &&
-  fpath=("$HOME/.local/share/zsh-users/zsh-completions/src" $fpath)
-[[ -d "$HOME/.local/share/zsh/site-functions" ]] &&
-  fpath=("$HOME/.local/share/zsh/site-functions" $fpath)
-# Must be on fpath before the guarded compinit below.
-[[ -d "$HOME/.grok/completions/zsh" ]] &&
-  fpath=("$HOME/.grok/completions/zsh" $fpath)
-
-# Zsh completion: rebuild dump daily, use cache otherwise. Once compinit has
-# populated `_comps`, re-sourcing this file should not rescan completions; newly
-# installed completion files need a fresh shell or a manual compinit.
-if ((! ${+_comps})); then
-  autoload -Uz compinit
-  local _zcd=(~/.zcompdump(N.mh+24))
-  if ((${#_zcd})); then
-    compinit
+# Completion folders and the completion dump. With the helper loaded, this file
+# is being re-sourced or a system rc file has started completion through it:
+# do not rescan, and do not put back a folder that was skipped as insecure.
+# Newly installed completion files need a fresh shell.
+if ((! ${+functions[_zsh_completion_init]})); then
+  . "${${(%):-%x}:a:h:h:h:h}/.local/lib/dotfiles/zsh-completion-init.zsh"
+  if ((${+_comps})); then
+    _zsh_completion_fpath
   else
-    compinit -C
+    _zsh_completion_init
   fi
 fi
 

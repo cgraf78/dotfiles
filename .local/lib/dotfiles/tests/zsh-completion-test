@@ -280,9 +280,227 @@ result=$(
 _assert_contains "zsh prompt: async cancel keeps stderr visible" \
   "stderr-visible" "$result"
 
-echo "=== optional grok integration ==="
+echo "=== zsh completion dump ==="
 
 source_home=${DOT_TEST_SOURCE_HOME:-$HOME}
+# The real compinit on a folder with a few files: a rebuild takes milliseconds.
+comp_root="$TEST_TMPDIR/completion dump"
+comp_stock="$comp_root/stock"
+comp_home="$comp_root/home"
+comp_ours="$comp_home/.local/share/zsh/site-functions"
+comp_cache="$comp_root/cache/shell"
+mkdir -p "$comp_stock" "$comp_ours" "$comp_root/other"
+# shellcheck disable=SC2016 # inner zsh expands its own variables.
+zsh -fc '
+  for name in compinit compaudit compdump compinstall; do
+    for dir in $fpath; do
+      [[ ! -f "$dir/$name" ]] || { ln -s "$dir/$name" "$1/$name"; break; }
+    done
+  done
+' _ "$comp_stock"
+# A folder that others can change is skipped, whatever this test's umask is.
+chmod -R go-w "$comp_root"
+
+# _comp_file FILE COMMAND... — write a completion file, old enough to be
+# finished: no dump is kept while a file was changed in the last minute.
+_comp_file() {
+  local file="$1"
+  shift
+  printf '#compdef %s\n' "$*" >"$file"
+  chmod go-w "$file"
+  touch -t 202401010000 "$file"
+}
+_comp_file "$comp_ours/_alpha" alpha
+
+# _comp_shell [EXTRA_FOLDER] — start completion in a new shell and print what
+# it knows, as `name=function` lines.
+_comp_shell() {
+  # shellcheck disable=SC2016 # inner zsh expands its own variables.
+  HOME="$comp_home" XDG_CACHE_HOME="${COMP_CACHE_HOME:-$comp_root/cache}" zsh -fc '
+    fpath=("$1" ${3:+"$3"})
+    . "$2/.config/shell/interactive.d/54-tool-init.sh"
+    . "$2/.local/lib/dotfiles/zsh-completion-init.zsh"
+    _zsh_completion_init
+    for name in alpha beta gamma late extra; do
+      print -r -- "$name=${_comps[$name]-none}"
+    done
+  ' _ "$comp_stock" "$source_home" "${1:-}" 2>&1
+}
+# The dump files, without their compiled copies.
+_comp_dumps() {
+  find "$comp_cache" -name 'zcompdump-*' -type f ! -name '*.zwc'
+}
+_comp_inode() {
+  # shellcheck disable=SC2012 # one known path; ls is the portable inode query.
+  ls -i "$1" | awk '{ print $1 }'
+}
+
+_assert_contains "zsh completion dump: our folder is known in the first shell" \
+  "alpha=_alpha" "$(_comp_shell)"
+comp_dump=$(_comp_dumps)
+_assert_file_exists "zsh completion dump: a compiled copy is kept" "$comp_dump.zwc"
+_assert_eq "zsh completion dump: a finished build leaves nothing behind" "" \
+  "$(find "$comp_cache" -name '*.build.*')"
+
+comp_inode=$(_comp_inode "$comp_dump")
+_assert_contains "zsh completion dump: the next shell knows the same" \
+  "alpha=_alpha" "$(_comp_shell)"
+_assert_eq "zsh completion dump: unchanged files do not rebuild" \
+  "$comp_inode" "$(_comp_inode "$comp_dump")"
+
+# Break the text of the dump only: a shell that still completes used the copy.
+sed "s/'_alpha'/'_text'/" "$comp_dump" >"$comp_root/text"
+cat "$comp_root/text" >"$comp_dump"
+touch -r "$comp_dump.zwc" "$comp_dump"
+_assert_contains "zsh completion dump: the compiled copy is what loads" \
+  "alpha=_alpha" "$(_comp_shell)"
+
+_comp_file "$comp_ours/_beta" beta
+_assert_contains "zsh completion dump: a new file completes in the next shell" \
+  "beta=_beta" "$(_comp_shell)"
+
+# The same number of files, which is all that stock compinit compares.
+rm "$comp_ours/_beta"
+_comp_file "$comp_ours/_gamma" gamma
+comp_swapped=$(_comp_shell)
+_assert_contains "zsh completion dump: a swapped file completes" \
+  "gamma=_gamma" "$comp_swapped"
+_assert_contains "zsh completion dump: a swapped file's old command is gone" \
+  "beta=none" "$comp_swapped"
+rm "$comp_ours/_gamma"
+_assert_contains "zsh completion dump: a removed file is forgotten" \
+  "gamma=none" "$(_comp_shell)"
+
+# Login shells can have one folder more; both kinds keep their own dump.
+_comp_file "$comp_root/other/_beta" beta
+comp_inode=$(_comp_inode "$comp_dump")
+_assert_contains "zsh completion dump: another fpath gets its own dump" \
+  "beta=_beta" "$(_comp_shell "$comp_root/other")"
+_comp_shell >/dev/null
+_assert_eq "zsh completion dump: another fpath does not rebuild the first" \
+  "$comp_inode" "$(_comp_inode "$comp_dump")"
+
+# A changed first line keeps the file name; the daily rebuild picks it up.
+_comp_file "$comp_ours/_alpha" alpha gamma
+touch -t 202401010000 "$comp_dump" "$comp_dump.zwc"
+_assert_contains "zsh completion dump: a dump of yesterday is rebuilt" \
+  "gamma=_alpha" "$(_comp_shell)"
+
+printf '#files: 1\tversion: 5.9\n_comps=(alpha _cut' >"$comp_dump"
+rm -f "$comp_dump.zwc"
+_assert_eq "zsh completion dump: half a dump is rebuilt, without noise" \
+  $'alpha=_alpha\nbeta=none\ngamma=_alpha\nlate=none\nextra=none' "$(_comp_shell)"
+
+# What a killed rebuild, or an fpath that no shell has any more, leaves.
+mkdir "$comp_cache/zcompdump-1.build.abc"
+: >"$comp_cache/zcompdump-1"
+touch -t 202401010000 "$comp_cache/zcompdump-1.build.abc" "$comp_cache/zcompdump-1"
+_comp_file "$comp_ours/_beta" beta
+_comp_shell >/dev/null
+_assert_eq "zsh completion dump: old dumps and builds are removed" "" \
+  "$(find "$comp_cache" -name 'zcompdump-1' -o -name 'zcompdump-1.build.*')"
+
+# Several shells that start at once, as when tmux restores its panes.
+rm -r "$comp_cache"
+comp_pids=()
+for comp_n in 1 2 3 4 5 6; do
+  _comp_shell >"$comp_root/parallel-$comp_n" &
+  comp_pids+=("$!")
+done
+wait "${comp_pids[@]}"
+_assert_eq "zsh completion dump: shells that start together all complete" "6" \
+  "$(cat "$comp_root"/parallel-* | grep -c '^beta=_beta$')"
+_assert_eq "zsh completion dump: shells that start together leave no build" "" \
+  "$(find "$comp_cache" -name '*.build.*')"
+_assert_contains "zsh completion dump: the dump they leave works" \
+  "beta=_beta" "$(_comp_shell)"
+
+# A tool that is still writing its completion file when a shell starts.
+: >"$comp_ours/_late"
+_comp_shell >/dev/null
+_comp_file "$comp_ours/_late" late
+_assert_contains "zsh completion dump: a file that was half written is read again" \
+  "late=_late" "$(_comp_shell)"
+
+# A date in the future, from an archive or a wrong clock, must not make every
+# shell rebuild until then.
+touch -t 209901010000 "$comp_ours/_late"
+rm -r "$comp_cache"
+_comp_shell >/dev/null
+_assert_file_exists "zsh completion dump: a file from the future does not block the dump" \
+  "$comp_dump"
+
+# Files that other users can change are skipped, but only until that is fixed.
+_comp_file "$comp_root/other/_extra" extra
+# Group write alone is allowed where a user has a group of their own.
+chmod o+w "$comp_root/other"
+comp_skipped=$(_comp_shell "$comp_root/other")
+_assert_contains "zsh completion dump: an insecure folder is skipped" \
+  "extra=none" "$comp_skipped"
+_assert_contains "zsh completion dump: an insecure folder is named as the reason" \
+  "run compaudit" "$comp_skipped"
+_assert_contains "zsh completion dump: an insecure folder keeps the others" \
+  "beta=_beta" "$comp_skipped"
+_assert_contains "zsh completion dump: the next shell skips it too" \
+  "extra=none" "$(_comp_shell "$comp_root/other")"
+chmod o-w "$comp_root/other"
+_assert_contains "zsh completion dump: a repaired folder completes at once" \
+  "extra=_extra" "$(_comp_shell "$comp_root/other")"
+
+: >"$comp_root/file"
+_assert_eq "zsh completion dump: works without a cache folder, without noise" \
+  $'alpha=_alpha\nbeta=_beta\ngamma=_alpha\nlate=_late\nextra=none' \
+  "$(COMP_CACHE_HOME="$comp_root/file" _comp_shell)"
+_assert_file_missing "zsh completion dump: no dump in the home folder" \
+  "$comp_home/.zcompdump"
+
+# A system rc that starts completion first goes through the same helper. The
+# interactive layer must then neither scan again nor list a folder twice.
+_comp_early() {
+  # shellcheck disable=SC2016 # inner zsh expands its own variables.
+  HOME="$comp_home" XDG_CACHE_HOME="$comp_root/cache" zsh -fc '
+    fpath=("$1")
+    _UNAME=Linux
+    . "$2/.config/shell/interactive.d/54-tool-init.sh"
+    . "$2/.local/lib/dotfiles/zsh-completion-init.zsh"
+    _zsh_completion_init
+    _tool_init() { :; }
+    _atuin_herdr_widget() { :; }
+    compinit() { print again; }
+    . "$2/.config/shell/interactive.d/70-integrations.zsh"
+    folders=(${(M)fpath:#*/site-functions})
+    print -r -- "folders=${#folders} beta=${_comps[beta]-none}"
+  ' _ "$comp_stock" "$source_home" 2>/dev/null
+}
+_assert_eq "zsh completion dump: an earlier start is not repeated" \
+  "folders=1 beta=_beta" "$(_comp_early)"
+chmod o+w "$comp_ours"
+rm -r "$comp_cache"
+_assert_eq "zsh completion dump: a skipped folder stays off fpath" \
+  "folders=0 beta=none" "$(_comp_early)"
+chmod o-w "$comp_ours"
+
+# ~/.config can be a link to a folder that has no .local beside it.
+comp_linked="$comp_root/linked"
+mkdir -p "$comp_root/elsewhere/config/shell/interactive.d" "$comp_linked/.local/lib"
+cp "$source_home/.config/shell/interactive.d/70-integrations.zsh" \
+  "$comp_root/elsewhere/config/shell/interactive.d/"
+ln -s "$comp_root/elsewhere/config" "$comp_linked/.config"
+ln -s "$source_home/.local/lib/dotfiles" "$comp_linked/.local/lib/dotfiles"
+# shellcheck disable=SC2016 # inner zsh expands its own variables.
+_assert_eq "zsh completion dump: a linked config folder finds the helper" "helper=1" "$(
+  HOME="$comp_linked" zsh -fc '
+    _UNAME=Linux
+    _tool_init() { :; }
+    _atuin_herdr_widget() { :; }
+    typeset -gA _comps
+    . "$HOME/.config/shell/interactive.d/70-integrations.zsh"
+    print -r -- "helper=${+functions[_zsh_completion_init]}"
+  ' 2>&1
+)"
+
+echo "=== optional grok integration ==="
+
 grok_home="$TEST_TMPDIR/grok-home"
 mkdir -p "$grok_home/.grok/bin" "$grok_home/.grok/completions/zsh" \
   "$grok_home/.grok/completions/bash" "$grok_home/.local/bin"
