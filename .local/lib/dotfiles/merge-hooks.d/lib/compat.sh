@@ -32,6 +32,23 @@ _dot_tool_any_path() {
   return 1
 }
 
+# Run a command for at most SECONDS: a dead socket, a stopped server or a stalled
+# fetch must not hold up `dot update`, which gives a hook no deadline of its own.
+# Returns 124 at the deadline and 125 without a supervisor.
+_dot_bound() {
+  local seconds=$1
+  shift
+  if [[ ${DOT_RUN_BOUNDED:-} == /* && -x $DOT_RUN_BOUNDED ]]; then
+    "$DOT_RUN_BOUNDED" "$seconds" "$@"
+  elif command -v timeout >/dev/null 2>&1; then
+    timeout "$seconds" "$@"
+  elif command -v gtimeout >/dev/null 2>&1; then
+    gtimeout "$seconds" "$@"
+  else
+    return 125
+  fi
+}
+
 # Compare configuration payloads byte-exact. `cmp` answers in under a
 # millisecond; the git hash-object fallback keeps minimal systems without
 # cmp or diffutils on the exact same verdicts. Exit status is normalized

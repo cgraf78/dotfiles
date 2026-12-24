@@ -47,11 +47,37 @@ _tmux_hook_inputs_older() {
   return 0
 }
 
+# Ask the tmux server something for at most SECONDS and set REPLY to its answer,
+# errors included.
+# The answer goes through a file: tmux hands the client's stdout to the server,
+# so a stopped server would hold a pipe open, and whoever reads it would wait on
+# after the client is gone. Returns tmux's own status, or one above 1 after a
+# warning when tmux could not be asked: 1 is how tmux says that there is no
+# server, so nothing else may look like it.
+_tmux_hook_ask() {
+  local seconds=$1 answer status=0
+  shift
+  REPLY=
+  if answer=$(mktemp "${TMPDIR:-/tmp}/tmux-hook.XXXXXX"); then
+    _dot_bound "$seconds" "$@" >"$answer" 2>&1 || status=$?
+    REPLY=$(<"$answer")
+    rm -f "$answer"
+  else
+    status=125
+  fi
+  case $status in
+    124) dot_hook_warn "    warning: tmux did not finish within $seconds seconds; its config may be old or only partly reloaded" ;;
+    125) dot_hook_warn "    warning: tmux could not be asked; its config was not reloaded" ;;
+  esac
+  return "$status"
+}
+
 merge() {
   _dot_tool_present tmux || return 0
   local config="$HOME/.config/tmux/tmux.conf"
   local conf_dir="$HOME/.config/tmux/conf.d" stamp fp fresh stored tmp
   local server_format='#{socket_path}:#{pid}:#{start_time}' server loaded_server
+  local status=0
 
   [[ -r "$config" ]] || return 0
   # Ask for a server before applying the account guard, so the guard warns
@@ -62,16 +88,20 @@ merge() {
   # directory. With an explicit socket name it honors TMUX_TMPDIR and the uid
   # instead of inheriting the socket in TMUX. Test mode skips this probe
   # because the account guard must supply the test double first.
-  if [[ "${DOT_TEST:-0}" != "1" ]] &&
-    ! command tmux -N -L default has-session >/dev/null 2>&1; then
-    return 0
+  if [[ "${DOT_TEST:-0}" != "1" ]]; then
+    _tmux_hook_ask 10 tmux -N -L default has-session || status=$?
+    # No server is the normal case; one that cannot be asked is a failure.
+    ((status <= 1)) || return 1
+    ((status == 0)) || return 0
   fi
   _dot_account_scoped_command \
     "tmux merge" tmux "${DOT_TEST_TMUX:-}" || return 0
   local -a tmux_default=("$REPLY" -N -L default)
-  server=$(
-    "${tmux_default[@]}" has-session \; display-message -p "$server_format" 2>/dev/null
-  ) || return 0
+  _tmux_hook_ask 10 "${tmux_default[@]}" has-session \; \
+    display-message -p "$server_format" || status=$?
+  ((status <= 1)) || return 1
+  ((status == 0)) || return 0
+  server=$REPLY
 
   stamp=$(_tmux_hook_stamp_file)
   fp=$(_tmux_hook_fingerprint "$config" "$conf_dir") 2>/dev/null || fp=
@@ -83,13 +113,17 @@ merge() {
   fi
 
   dot_hook_log "  tmux"
-  "${tmux_default[@]}" source-file "$config" || return $?
+  # Longer than a question: the config may run commands and wait for them.
+  _tmux_hook_ask 60 "${tmux_default[@]}" source-file "$config" || status=$?
+  [[ -z $REPLY ]] || printf '%s\n' "$REPLY"
+  ((status == 0)) || return "$status"
   # A config edit or server restart racing the reload invalidates the proof.
   # Leave the previous stamp in place so the next update tries again.
   fresh=$(_tmux_hook_fingerprint "$config" "$conf_dir") 2>/dev/null || return 0
   [[ $fresh == "$fp" ]] || return 0
-  loaded_server=$("${tmux_default[@]}" display-message -p "$server_format" 2>/dev/null) ||
+  _tmux_hook_ask 10 "${tmux_default[@]}" display-message -p "$server_format" ||
     return 0
+  loaded_server=$REPLY
   [[ -n $server && $loaded_server == "$server" ]] || return 0
   mkdir -p "${stamp%/*}" 2>/dev/null || return 0
   if tmp=$(mktemp "${stamp}.tmp.XXXXXX" 2>/dev/null) &&

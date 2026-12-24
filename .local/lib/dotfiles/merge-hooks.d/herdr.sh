@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+dot_hook_source merge-hooks.d/lib/compat.sh || return
 dot_hook_source herdr.sh || return
 
 # Herdr's shell keybindings run a login shell that can reset PATH. Bind
@@ -144,21 +145,6 @@ _herdr_add_default() {
 
 _HERDR_ID_PLUGIN=pane-identity
 
-# A dead local socket or stalled Git fetch must not hold up Dot updates.
-_herdr_bound() {
-  local seconds=$1
-  shift
-  if [[ ${DOT_RUN_BOUNDED:-} == /* && -x $DOT_RUN_BOUNDED ]]; then
-    "$DOT_RUN_BOUNDED" "$seconds" "$@"
-  elif command -v timeout >/dev/null 2>&1; then
-    timeout "$seconds" "$@"
-  elif command -v gtimeout >/dev/null 2>&1; then
-    gtimeout "$seconds" "$@"
-  else
-    return 125
-  fi
-}
-
 # Use Herdr's registry and installer instead of editing plugin checkouts.
 # Query offline so a stale or inherited live session cannot decide registry
 # ownership. Status 2 preserves a deliberate opt-out; 3 is a first install
@@ -205,7 +191,7 @@ _herdr_identity_plugin() (
   while IFS= read -r var; do
     [[ $var == GIT_* ]] && clean_git+=(-u "$var")
   done <<<"$git_vars"
-  _herdr_bound 45 "${clean_git[@]}" GIT_TERMINAL_PROMPT=0 "${offline[@]}" \
+  _dot_bound 45 "${clean_git[@]}" GIT_TERMINAL_PROMPT=0 "${offline[@]}" \
     plugin install "$repo" --ref "$ref" --yes >/dev/null 2>&1 || return 1
   inventory=$("${offline[@]}" plugin list --plugin "$_HERDR_ID_PLUGIN" --json 2>/dev/null) || return 1
   jq -e --arg pin "$ref" '
@@ -222,7 +208,7 @@ _herdr_reload_sessions() (
   local config_home=$1 refresh=$2 sessions names name response reload
   local -a cli=(env -u HERDR_SESSION -u HERDR_CONFIG_PATH -u HERDR_SOCKET_PATH -u HERDR_CLIENT_SOCKET_PATH
     "XDG_CONFIG_HOME=$config_home" "$HERDR_BINARY")
-  if ! sessions=$(_herdr_bound 5 "${cli[@]}" session list --json 2>/dev/null) ||
+  if ! sessions=$(_dot_bound 5 "${cli[@]}" session list --json 2>/dev/null) ||
     ! names=$(jq -r '.sessions[] | select(.running == true) | .name' <<<"$sessions" 2>/dev/null); then
     dot_hook_warn '  Herdr: could not list sessions for config reload'
     return 0
@@ -231,7 +217,7 @@ _herdr_reload_sessions() (
   while IFS= read -r name; do
     [[ $name =~ ^[A-Za-z0-9._-]+$ && $name != . && $name != .. ]] || continue
     reload=failed
-    if response=$(_herdr_bound 5 "${cli[@]}" --session "$name" server reload-config 2>/dev/null); then
+    if response=$(_dot_bound 5 "${cli[@]}" --session "$name" server reload-config 2>/dev/null); then
       reload=$(jq -r '.result.status // "failed"' <<<"$response" 2>/dev/null)
     fi
     case $reload in
@@ -243,7 +229,7 @@ _herdr_reload_sessions() (
         ;;
     esac
     if ((refresh)) &&
-      ! _herdr_bound 5 "${cli[@]}" --session "$name" plugin action invoke "$_HERDR_ID_PLUGIN.refresh" >/dev/null 2>&1; then
+      ! _dot_bound 5 "${cli[@]}" --session "$name" plugin action invoke "$_HERDR_ID_PLUGIN.refresh" >/dev/null 2>&1; then
       dot_hook_warn "  Herdr: could not refresh pane IDs for $name"
     fi
   done <<<"$names"
