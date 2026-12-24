@@ -35,6 +35,8 @@ _github_token_plausible() {
 # content survives every failure.
 _github_token_publish() {
   local dst=$1 tmp
+  # mv would put the file into a directory of that name, and every run another.
+  [[ ! -d $dst ]] || return 1
   mkdir -p "${dst%/*}" || return 1
   # mktemp creates the file with mode 600 whatever the umask is.
   tmp=$(mktemp "${dst%/*}/.${dst##*/}.XXXXXX") || return 1
@@ -120,6 +122,8 @@ _github_token_hosts() {
     elif ((section)) && [[ $line =~ $entry ]]; then
       indent=${BASH_REMATCH[1]} key=${BASH_REMATCH[2]} value=${BASH_REMATCH[3]%$'\r'}
       [[ -n $child ]] || child=$indent
+      # An unquoted null is YAML for no value, not a token of that name.
+      case $value in null | Null | NULL | '~') value='' ;; esac
       _github_token_unquote "$key" && key=$REPLY
       _github_token_unquote "$value" && value=$REPLY
       if [[ $indent == "$child" ]]; then
