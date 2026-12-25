@@ -149,10 +149,10 @@ interfaces.
 - `sysup`: cross-platform system upgrade and post-upgrade health checks. Treat
   package and service mutations as operational work requiring appropriate
   authorization.
-- `ds`: project and named-session launcher for tmux and Herdr TUI. tmux
-  remains the Dotfiles default. Choose `ds --mux herdr` explicitly when the
-  task calls for Herdr. See `~/.local/share/doc/dotfiles/herdr.md` for the
-  supported transports.
+- `ds`: project and named-session launcher for tmux and Herdr TUI. The
+  machine that holds the session chooses (`DOTFILES_MUX` there, tmux if not
+  set); `--mux` overrides it. See `~/.local/share/doc/dotfiles/herdr.md` for
+  the supported transports.
 - `herdr`: optional multiplexer at runtime, installed by normal Dot updates
   on supported user hosts. Inspect named TUI sessions with `herdr session list`
   and use native `herdr --session NAME pane` or `agent` commands against an
