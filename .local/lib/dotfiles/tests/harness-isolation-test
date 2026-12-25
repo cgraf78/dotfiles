@@ -94,6 +94,11 @@ _assert_eq "clean start: listed variables and an overlay's own stay, the mark do
 printf '. "%s" || exit 1\nenv\n' "$SOURCE_HOME/.local/lib/dotfiles/tests/clean-env.sh" >"$clean_probe.plain"
 _assert_eq "clean start: a caller cannot name more variables" "" \
   "$(UNLISTED=$planted _clean_env_more=UNLISTED "$BASH" "$clean_probe.plain" | grep -F "$planted" | cut -d= -f1)"
+# A caller can offer a few chosen programs only.
+clean_tools=$(_tmpdir)
+ln -s "$(type -P env)" "$clean_tools/env"
+_assert_eq "clean start: no program but env is needed" "PATH=$clean_tools" \
+  "$(PATH=$clean_tools "$BASH" "$clean_probe.plain" 2>&1 | grep -E '^PATH=|not found')"
 printf '. "%s" || exit 1\nprintf "%%s\\n" "$-"\n' "$SOURCE_HOME/.local/lib/dotfiles/tests/clean-env.sh" >"$clean_probe.options"
 _assert_eq "clean start: a suite keeps the options of its shell" "e u x" \
   "$("$BASH" -eux "$clean_probe.options" 2>/dev/null | tail -n 1 | sed 's/[^eux]//g; s/./& /g; s/ $//')"
