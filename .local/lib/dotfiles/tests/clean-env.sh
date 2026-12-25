@@ -63,7 +63,7 @@ _clean_env_names+=(${_clean_env_more[@]+"${_clean_env_more[@]}"})
 
 # Collects `NAME=value` arguments for `env -i` in _clean_env.
 _clean_env_collect() {
-  local exported name preload
+  local exported name preload preloads=${LD_PRELOAD:-}
 
   exported=$'\n'$(compgen -e)$'\n' || return
   _clean_env=("TEST_ENV_CLEAN_PID=$$")
@@ -78,7 +78,9 @@ _clean_env_collect() {
     _clean_env[${#_clean_env[@]}]="$name=${!name}"
   done
   # Termux starts programs through this library. Keep it, but no other preload.
-  for preload in $(printf '%s' "${LD_PRELOAD:-}" | tr ':' ' '); do
+  # Bash splits the list itself, because the PATH of a caller can be a directory
+  # with a few chosen programs.
+  for preload in ${preloads//:/ }; do
     case "$preload" in
       /*/libtermux-exec*.so)
         _clean_env[${#_clean_env[@]}]="LD_PRELOAD=$preload"
