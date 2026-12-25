@@ -74,7 +74,7 @@ clean_seen=$(
     "UNLISTED=$planted" "odd.token=$planted" "TEST_ENV_CLEAN_PID=1" LC_ALL=C \
     DOT_OWNED_SESSION_BOUNDARY_V1=kept DOT_OWNED_SESSION_CONTROL_FDS_V1=kept \
     DOT_OWNED_SESSION_LEASE_FDS_V1=kept \
-    FAKE_OVERLAY_SWITCH=kept bash "$clean_probe" one "two  three" 2>&1
+    FAKE_OVERLAY_SWITCH=kept _clean_env_more=GH_TOKEN bash "$clean_probe" one "two  three" 2>&1
 ) || clean_seen="probe failed: $clean_seen"
 # Names only: outside this test the values could be real.
 _assert_eq "clean start: a suite sees no credential of its caller" "" \
@@ -90,6 +90,13 @@ clean_facts=""
 _assert_eq "clean start: listed variables and an overlay's own stay, the mark does not" \
   " listed overlay owner" "$clean_facts"
 
+# Without an overlay, the caller cannot extend the list.
+printf '. "%s" || exit 1\nenv\n' "$SOURCE_HOME/.local/lib/dotfiles/tests/clean-env.sh" >"$clean_probe.plain"
+_assert_eq "clean start: a caller cannot name more variables" "" \
+  "$(UNLISTED=$planted _clean_env_more=UNLISTED "$BASH" "$clean_probe.plain" | grep -F "$planted" | cut -d= -f1)"
+printf '. "%s" || exit 1\nprintf "%%s\\n" "$-"\n' "$SOURCE_HOME/.local/lib/dotfiles/tests/clean-env.sh" >"$clean_probe.options"
+_assert_eq "clean start: a suite keeps the options of its shell" "e u x" \
+  "$("$BASH" -eux "$clean_probe.options" 2>/dev/null | tail -n 1 | sed 's/[^eux]//g; s/./& /g; s/ $//')"
 # Someone can still put a credential on the list by mistake.
 refused=0
 sed 's/^_clean_env_names=($/&FAKE_API_TOKEN/' "$SOURCE_HOME/.local/lib/dotfiles/tests/clean-env.sh" >"$clean_probe.list"

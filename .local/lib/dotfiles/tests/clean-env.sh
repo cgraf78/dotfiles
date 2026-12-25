@@ -57,7 +57,8 @@ _clean_env_names=(
 )
 # An overlay has a clean-env.sh of its own, which names the switches of its
 # suites in _clean_env_more and then loads this file.
-# shellcheck disable=SC2154 # set by the overlay, when there is one
+# A variable of that name from the caller is no such list.
+[[ $(declare -p _clean_env_more 2>/dev/null) == 'declare -a'* ]] || _clean_env_more=()
 _clean_env_names+=(${_clean_env_more[@]+"${_clean_env_more[@]}"})
 
 # Collects `NAME=value` arguments for `env -i` in _clean_env.
@@ -68,7 +69,7 @@ _clean_env_collect() {
   _clean_env=("TEST_ENV_CLEAN_PID=$$")
   for name in "${_clean_env_names[@]}"; do
     case "$name" in
-      *TOKEN* | *KEY* | *SECRET* | *CREDENTIAL* | *PASS* | *AUTH*)
+      *TOKEN* | *KEY* | *SECRET* | *CREDENTIAL* | *PASS* | *AUTH* | *_PAT | *NETRC*)
         printf 'clean-env.sh: %s looks like a credential\n' "$name" >&2
         return 1
         ;;
@@ -88,10 +89,12 @@ _clean_env_collect() {
 }
 
 if [[ "${TEST_ENV_CLEAN_PID:-}" != "$$" ]]; then
+  # The options of `bash -eux SUITE` belong to the suite.
+  _clean_env_options=$-
+  _clean_env_options=${_clean_env_options//[!eux]/}
   _clean_env_collect || exit 1
-  [[ $- != *x* ]] || set -- -x "$0" "$@"
-  [[ $- == *x* ]] || set -- "$0" "$@"
-  exec env -i "${_clean_env[@]}" "$BASH" "$@" || exit
+  exec env -i "${_clean_env[@]}" "$BASH" \
+    ${_clean_env_options:+"-$_clean_env_options"} "$0" "$@" || exit
 fi
 unset TEST_ENV_CLEAN_PID _clean_env _clean_env_names _clean_env_more
 unset -f _clean_env_collect
