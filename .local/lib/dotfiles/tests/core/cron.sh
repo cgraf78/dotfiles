@@ -843,7 +843,8 @@ EOF
   _assert_contains "failed listing: the warning names crontab's message" \
     "crontab -l failed (crontab: error reading the crontab: Input/output error); crontab left unchanged" \
     "$cron_flaky_output"
-  # A refusal goes the same way, naming crontab's reason.
+  # When crontab says that the host does not allow this user, no update can
+  # help: the merge skips the entries and says why.
   cat >"$cron_flaky_bin/crontab-refused" <<'SH'
 #!/usr/bin/env bash
 case ${1:-} in
@@ -862,11 +863,46 @@ SH
     _run_cron_merge 2>&1
   )
   cron_flaky_rc=$?
-  _assert_exit "refused listing: the merge reports failure" 1 "$cron_flaky_rc"
+  _assert_exit "refused listing: the merge succeeds" 0 "$cron_flaky_rc"
   _assert_eq "refused listing: no install is attempted" "" "$(<"$cron_flaky_log")"
-  _assert_contains "refused listing: the warning names crontab's reason" \
-    "crontab -l failed (You (tester) are not allowed to use this program (crontab))" \
+  _assert_contains "refused listing: the skip names crontab's reason" \
+    "skipped: this host does not let you use crontab (You (tester) are not allowed to use this program (crontab)); scheduled jobs cannot be installed or changed here" \
     "$cron_flaky_output"
+  # Some systems put the program's name in front.
+  sed -i.bak "s/'You (tester)/'crontab: you (tester)/" "$cron_flaky_bin/crontab-refused"
+  _assert_exit "refused listing: the merge succeeds with a program prefix" 0 "$(
+    DOT_TEST_CRONTAB=$cron_flaky_bin/crontab-refused CRON_FLAKY_LOG=$cron_flaky_log
+    export DOT_TEST_CRONTAB CRON_FLAKY_LOG
+    _run_cron_merge >/dev/null 2>&1
+    echo $?
+  )"
+  # Only those words, first and with crontab's status, count as a refusal.
+  # Each line: the status, a tab, what crontab prints.
+  while IFS=$'\t' read -r cron_flaky_status cron_flaky_text; do
+    # shellcheck disable=SC2016 # the text of the stand-in, not its result
+    printf '#!/usr/bin/env bash\n[[ $1 == -l ]] || { echo "$*" >>"$CRON_FLAKY_LOG"; exit 0; }\nprintf %%b %q >&2\nexit %s\n' \
+      "$cron_flaky_text\\n" "$cron_flaky_status" >"$cron_flaky_bin/crontab-other"
+    chmod +x "$cron_flaky_bin/crontab-other"
+    : >"$cron_flaky_log"
+    cron_flaky_rc=0
+    cron_flaky_output=$(
+      DOT_TEST_CRONTAB=$cron_flaky_bin/crontab-other CRON_FLAKY_LOG=$cron_flaky_log
+      export DOT_TEST_CRONTAB CRON_FLAKY_LOG
+      _run_cron_merge 2>&1
+    ) || cron_flaky_rc=$?
+    _assert_exit "not a refusal, still a failure: $cron_flaky_status $cron_flaky_text" 1 "$cron_flaky_rc"
+    _assert_contains "not a refusal, still warned: $cron_flaky_status $cron_flaky_text" \
+      "warning: crontab -l failed" "$cron_flaky_output"
+    _assert_eq "not a refusal, nothing written: $cron_flaky_status $cron_flaky_text" "" "$(<"$cron_flaky_log")"
+  done <<'EOF'
+1	You (tester) are not allowed to access to (crontab) because of pam configuration.
+1	crontab: must be suid to work properly
+1	crontab: Permission denied
+1	crontab: read error\nYou (tester) are not allowed to use this program (crontab)
+2	You (tester) are not allowed to use this program (crontab)
+126	You (tester) are not allowed to use this program (crontab)
+1	
+EOF
   # With nothing to install there is nothing to do, as before.
   cat >"$TEST_HOME/.config/dot/merge-hooks.d/cron/cron.d/10-base.cron" <<EOF
 # filter: hosts=nonexistent-host-xyz

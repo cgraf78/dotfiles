@@ -206,6 +206,8 @@ _dr_check_cron() {
   elif ((listed == 2)); then
     # dot update cannot install the block either, so "run 'dot update'"
     # would send the reader round in circles; crontab's message says why.
+    ((_CRON_LIST_DENIED == 0)) ||
+      _CRON_LIST_ERR+="; scheduled jobs, such as the regular 'dot update', do not run here, except any installed earlier"
     _dr_hint_row warn "crontab is not usable by this account" "$_CRON_LIST_ERR" \
       "ask an administrator to allow crontab for this account (cron.allow or cron.deny, PAM, its setuid/setgid bit), then run 'dot update'"
   elif [[ $crontab_out == "$expected" || $crontab_out == "$expected"$'\n'* ]]; then
