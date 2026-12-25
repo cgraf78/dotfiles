@@ -22,6 +22,9 @@
   reporting completion, verify build and tests, then exercise the real result as
   its user would, only on hosts, devices, accounts, and data you are cleared
   for. Say what you did not test.
+- A change must not break or slow down what already works, on any platform,
+  agent type, or project it reaches. Compare old and new before landing, say
+  what you did not compare, and ask before accepting any loss.
 - When asked to scrub for updates, search code, docs, tests, config, CI, hooks,
   and generated-facing references, not just source files.
 - Keep the solution within scope. Read any `AGENTS.md` on entering a directory.
