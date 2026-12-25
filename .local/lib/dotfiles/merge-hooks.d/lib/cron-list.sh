@@ -17,6 +17,14 @@
 # setgid bit, or one that cannot run at all) or it failed for some other,
 # possibly transient, reason.
 #
+# _CRON_LIST_DENIED is 1 when crontab itself said that this user may not use
+# it, in the words that Vixie cron, cronie, and the BSD and macOS crontabs
+# share ("You (USER) are not allowed to use this program", on some after
+# "crontab: "). That is the host's decision, so trying again cannot help. It
+# does not stop jobs that were installed before. Every other
+# failure leaves it 0, a refusal by PAM included, which an expired password or
+# an unreachable account service also causes.
+#
 # crontab exits 1 both for no crontab and for a refusal, so only its message
 # tells them apart: Vixie, cronie, and the BSD and macOS crontabs say "no
 # crontab for USER" (matched as "no crontab"); BusyBox reports the missing
@@ -24,6 +32,7 @@
 # untranslated. Any other message or exit status (126 and 127 when crontab
 # cannot run) is a failure, the safe side for both callers.
 _CRON_LIST_ERR=
+_CRON_LIST_DENIED=0
 
 # The generic block stripper matches substrings. Refuse ambiguous input before
 # using it so an incomplete or lookalike marker cannot consume a user's jobs.
@@ -67,6 +76,7 @@ _cron_list() {
   err=
   [[ $captured != *$'\n'* ]] || err=${captured#*$'\n'}
   _CRON_LIST_ERR=
+  _CRON_LIST_DENIED=0
   while IFS= read -r line; do
     [[ -z ${line//[[:space:]]/} ]] || {
       _CRON_LIST_ERR=${line//[[:cntrl:]]/ }
@@ -84,6 +94,10 @@ _cron_list() {
   if [[ $status == 1 ]]; then
     case $err in
       *[Nn]'o crontab'* | *'No such file or directory'*) return 1 ;;
+    esac
+    case $_CRON_LIST_ERR in
+      [Yy]'ou ('*') are not allowed to use this program'* | \
+        'crontab: '[Yy]'ou ('*') are not allowed to use this program'*) _CRON_LIST_DENIED=1 ;;
     esac
   fi
   return 2

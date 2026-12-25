@@ -286,6 +286,12 @@ merge() {
     # With nothing to install the hook would only strip an old block, which
     # it cannot see now; leave the crontab as it is, as before.
     [[ -n "$managed_block" ]] || return 0
+    # The host does not let this user have a crontab. No update can change
+    # that, so it must not make each one fail; `dot doctor` keeps reporting it.
+    if ((_CRON_LIST_DENIED)); then
+      dot_hook_warn "  skipped: this host does not let you use crontab ($_CRON_LIST_ERR); scheduled jobs cannot be installed or changed here"
+      return 0
+    fi
     dot_hook_warn "  warning: crontab -l failed ($_CRON_LIST_ERR); crontab left unchanged"
     return 1
   fi

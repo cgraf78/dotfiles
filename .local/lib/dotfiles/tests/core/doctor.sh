@@ -287,7 +287,7 @@ SH
   _assert_eq "doctor cron: a refused crontab runs once" \
     "-l" "$(cat "$doctor_crontab_log")"
   _assert_contains "doctor cron: a refused crontab names crontab's own reason" \
-    $'warn\tcrontab is not usable by this account\tYou (tester) are not allowed to use this program (crontab); ask an administrator to allow crontab for this account (cron.allow or cron.deny, PAM, its setuid/setgid bit), then run \'dot update\'' \
+    $'warn\tcrontab is not usable by this account\tYou (tester) are not allowed to use this program (crontab); scheduled jobs, such as the regular \'dot update\', do not run here, except any installed earlier; ask an administrator to allow crontab for this account (cron.allow or cron.deny, PAM, its setuid/setgid bit), then run \'dot update\'' \
     "$result"
   _assert_not_contains "doctor cron: a refused crontab is not a missing block" \
     "managed cron block missing" "$result"
@@ -300,7 +300,7 @@ SH
       _doctor_records _dr_check_cron
   )
   _assert_contains "doctor cron: a newer Dot gets the refusal's step on its own line" \
-    "$(printf '%s\n' $'warn\tcrontab is not usable by this account\tYou (tester) are not allowed to use this program (crontab)' \
+    "$(printf '%s\n' $'warn\tcrontab is not usable by this account\tYou (tester) are not allowed to use this program (crontab); scheduled jobs, such as the regular \'dot update\', do not run here, except any installed earlier' \
       $'hint\task an administrator to allow crontab for this account (cron.allow or cron.deny, PAM, its setuid/setgid bit), then run \'dot update\'\t')" \
     "$result"
   # Doctor workers may run under errexit; the failing listing must not end
@@ -321,7 +321,7 @@ SH
     DOT_TEST_CRONTAB="$doctor_bin/crontab-silent-fail" \
     _doctor_records _dr_check_cron)
   _assert_contains "doctor cron: a silent crontab failure names its status" \
-    $'warn\tcrontab is not usable by this account\tcrontab -l exited 3; ' "$result"
+    $'warn\tcrontab is not usable by this account\tcrontab -l exited 3; ask an administrator' "$result"
   result=$(HOME="$TEST_HOME" PATH="$doctor_bin:$PATH" \
     DOT_TEST_CRONTAB="$doctor_bin/crontab-none" \
     _doctor_records _dr_check_cron)

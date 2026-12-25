@@ -31,3 +31,10 @@ markers cause the update to leave the crontab untouched for manual repair.
 Before replacing a crontab the hook re-reads it and stops on a concurrent
 change; crontab does not provide an atomic compare-and-swap, so a writer can
 still race after that check.
+
+On a host whose administrator does not let this user have a crontab
+(`cron.allow` or `cron.deny`), the hook skips the entries with a message and
+the update succeeds, since no update can change that. `dot doctor` keeps
+warning about it. Jobs that were installed before the refusal go on running,
+but can no longer be changed. Every other `crontab` failure still fails the
+hook.
