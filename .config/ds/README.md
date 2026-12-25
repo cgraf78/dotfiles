@@ -5,8 +5,7 @@ sessions and remote connection helpers. The `ds` binary is installed through
 Shdeps.
 
 Base tracks only this README; it contributes no `ds` fragments. Selected
-overlays add them here: named development-session profiles belong to
-`dotfiles-dev`, and personal or site-local connection and profile values
+overlays add them here: personal or site-local connection and sharing values
 belong to their existing private overlay or an untracked local file.
 
 Keep fragments small and declarative. Shared shell behavior belongs under

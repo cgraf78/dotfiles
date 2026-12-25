@@ -91,7 +91,6 @@ dev	agent-tooling	.config/dot/merge-hooks.d/muse/**
 dev	agent-tooling	.config/dot/merge-hooks.d/opencode/**
 dev	agent-tooling	.config/dot/merge-hooks.d/pi/**
 dev	agent-tooling	.config/dot/merge-hooks.d/superpowers/**
-dev	agent-tooling	.config/ds/profile.conf
 dev	agent-tooling	.config/gstack-register/**
 dev	agent-tooling	.config/hive-memory/**
 dev	agent-tooling	.local/bin/hm
