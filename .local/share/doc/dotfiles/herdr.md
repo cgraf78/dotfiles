@@ -32,7 +32,8 @@ without Herdr or Termnav, but you'll need to supply both tools to use this setup
 session. When the config changes, it reloads running local Herdr sessions in
 the managed config directory. A byte-identical update leaves sessions alone
 unless this is the first Pane Identity install or the update was forced with
-`dot update -f`. No session is started or stopped. For a manual reload,
+`dot update -f`. No session is started or stopped. With
+`DOTFILES_KEEP_SESSIONS=1`, no session is reloaded either. For a manual reload,
 use **Reload config** in the client menu or use the exact session name:
 
 ```sh
@@ -236,6 +237,8 @@ agent, for example “read pane `w1:p3` in `nas:ds`.” A pane moved into
 another workspace gets a new canonical ID.
 
 On first installation, Dot reloads and refreshes existing local sessions.
+An update with `DOTFILES_KEEP_SESSIONS=1` or from a release folder leaves the
+plugin to the next one.
 Later updates do not resume a paused plugin. To pause or resume it for a
 session, use `herdr --session NAME plugin action invoke pane-identity.clear`
 or `pane-identity.refresh` with the same command. Clear its displayed IDs

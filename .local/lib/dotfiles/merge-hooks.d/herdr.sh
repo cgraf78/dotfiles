@@ -148,7 +148,8 @@ _HERDR_ID_PLUGIN=pane-identity
 # Use Herdr's registry and installer instead of editing plugin checkouts.
 # Query offline so a stale or inherited live session cannot decide registry
 # ownership. Status 2 preserves a deliberate opt-out; 3 is a first install
-# that needs a one-time refresh for panes already open in the session.
+# that needs a one-time refresh for panes already open in the session; 4 leaves
+# an install or repin to a later update.
 _herdr_identity_plugin() (
   local config_home=$1
   local repo=Ghost-LZW/pane-identity ref=ab9271bfe428071aec1186ecd946bbf3cc0480e9 # v0.1.0
@@ -184,6 +185,10 @@ _herdr_identity_plugin() (
       ;;
   esac
 
+  # The plugin comes from GitHub, which an update from a release folder does
+  # not have, and it runs in the sessions, which another caller wants kept.
+  [[ -z ${SHDEPS_RELEASE_DIR:-} && ${DOTFILES_KEEP_SESSIONS:-0} != 1 ]] || return 4
+
   # Dot can run hooks with a repository in scope. Herdr's child git commands
   # must initialize and fetch their own checkout, never the caller's index.
   local -a clean_git=(env)
@@ -206,6 +211,11 @@ _herdr_identity_plugin() (
 # used. A session can exit after listing or be too old to reload completely.
 _herdr_reload_sessions() (
   local config_home=$1 refresh=$2 sessions names name response reload
+  # See the tmux hook: the caller must not touch running sessions.
+  if [[ ${DOTFILES_KEEP_SESSIONS:-0} == 1 ]]; then
+    dot_hook_log '  Herdr: config not loaded into running sessions, as asked'
+    return 0
+  fi
   local -a cli=(env -u HERDR_SESSION -u HERDR_CONFIG_PATH -u HERDR_SOCKET_PATH -u HERDR_CLIENT_SOCKET_PATH
     "XDG_CONFIG_HOME=$config_home" "$HERDR_BINARY")
   if ! sessions=$(_dot_bound 5 "${cli[@]}" session list --json 2>/dev/null) ||
@@ -249,7 +259,14 @@ merge() (
     # belongs in doctor, not their update output. Shdeps reports its own
     # installation errors. A present, incompatible binary is different.
     ((status == _HERDR_MISSING)) && return 0
-    dot_hook_warn "  Herdr: $REPLY"
+    # An update from a release folder can leave an older Herdr in place on
+    # purpose. Its config stays with it: the new one may not suit it.
+    candidate=$REPLY
+    if _herdr_left_in_place; then
+      dot_hook_log "  Herdr: $REPLY and its config stay as they are; the pinned version is not in the release folder"
+      return 0
+    fi
+    dot_hook_warn "  Herdr: $candidate"
     return 1
   }
   if ! _herdr_termnav_profile; then
@@ -321,6 +338,8 @@ merge() (
     fi
     if ((plugin_status == 1)); then
       dot_hook_warn '  Herdr: could not install the pinned Pane Identity plugin'
+    elif ((plugin_status == 4)); then
+      dot_hook_log '  Herdr: a later update installs the pinned Pane Identity plugin'
     fi
     # The native refresh action also resumes a paused plugin. Invoke it
     # only to initialize an installation without a previous registration.

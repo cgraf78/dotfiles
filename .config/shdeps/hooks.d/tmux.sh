@@ -69,6 +69,23 @@ _tmux_asset() {
   REPLY_SHA256=$checksum
 }
 
+# With SHDEPS_RELEASE_DIR, Shdeps takes releases from a local folder instead of
+# GitHub, for a machine without internet access, and so does this hook. Set
+# REPLY to the place of the pinned archive in that folder, or fail when Shdeps
+# downloads. Needs _tmux_asset.
+_tmux_folder_archive() {
+  [[ -n ${SHDEPS_RELEASE_DIR:-} ]] || return 1
+  local asset=${REPLY_URL#https://github.com/}
+  REPLY=${SHDEPS_RELEASE_DIR%/}/${asset/\/releases\/download\///}
+}
+
+# Whether the installed tmux stays because the folder does not hold the pinned
+# one: whoever filled it left tmux out, for example since its server runs.
+_tmux_kept() {
+  [[ -n ${SHDEPS_RELEASE_DIR:-} ]] && _tmux_asset && _tmux_folder_archive && [[ ! -e $REPLY ]] &&
+    _tmux_root_owned && "$(_tmux_root)/tmux" -V >/dev/null 2>&1
+}
+
 _tmux_sha256() {
   local path=$1
   if command -v sha256sum >/dev/null 2>&1; then
@@ -272,7 +289,7 @@ exists() {
   local root public
   root=$(_tmux_root)
   public=$(_tmux_public)
-  _tmux_root_current || return 1
+  _tmux_root_current || _tmux_kept || return 1
   if _tmux_public_owned; then
     return 0
   fi
@@ -316,7 +333,13 @@ install() {
     return 1
   }
 
-  if ! shdeps_curl -fsSL --no-netrc "$REPLY_URL" -o "$archive"; then
+  if _tmux_folder_archive; then
+    if ! cp -- "$REPLY" "$archive" 2>/dev/null; then
+      rm -rf -- "$stage"
+      shdeps_warn '  warning: the pinned tmux archive is not in the release folder'
+      return 1
+    fi
+  elif ! shdeps_curl -fsSL --no-netrc "$REPLY_URL" -o "$archive"; then
     rm -rf -- "$stage"
     shdeps_warn '  warning: tmux archive download failed'
     return 1

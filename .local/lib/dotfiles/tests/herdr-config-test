@@ -224,6 +224,58 @@ _assert_exit 'a forced update retries hot reload even with no change' 0 "$(
 _assert_eq 'force reload does not refresh or resume already installed plugins' \
   $'reload default\nreload dev' "$(cat "$fixture/actions.log")"
 : >"$fixture/actions.log"
+# An update from a release folder leaves this repository's own Herdr in place
+# when the folder has no pinned one. Nothing else that is too old gets away.
+managed=$fixture/managed
+kept_folder=$fixture/kept-releases
+IFS=' ' read -r _ pinned_repo pinned_tag _ <"$pin"
+kept_asset=$kept_folder/$pinned_repo/$pinned_tag/herdr-$(
+  . "$source_home/.local/lib/dotfiles/herdr.sh"
+  unset PREFIX TERMUX_VERSION ANDROID_ROOT
+  [[ ${OSTYPE:-} != linux-android* ]] || OSTYPE=linux-gnu
+  _herdr_target && printf '%s' "$REPLY"
+)
+mkdir -p "$managed" "${kept_asset%/*}"
+_assert_exit 'an older Herdr of the user is refused with a release folder too' 1 "$(
+  SHDEPS_RELEASE_DIR=$kept_folder _merge 0.1.0 >/dev/null 2>&1
+  echo $?
+)"
+mv "$bin/herdr" "$managed/herdr"
+ln -s "$managed/herdr" "$bin/herdr"
+: >"$managed/.dotfiles-herdr-build"
+_assert_exit 'an older Herdr is refused without a release folder' 1 "$(
+  _merge 0.1.0 >/dev/null 2>&1
+  echo $?
+)"
+older=$(SHDEPS_RELEASE_DIR=$kept_folder _merge 0.1.0 2>&1)
+_assert_exit 'an older Herdr that a release folder left in place is no failure' 0 "$?"
+_assert_contains 'an older Herdr that stays is visible in update output' 'stay as they are' "$older"
+_assert_eq 'an older Herdr that stays is not reloaded' '' "$(cat "$fixture/actions.log")"
+: >"$kept_asset"
+_assert_exit 'an older Herdr is refused when the folder has the pinned one' 1 "$(
+  SHDEPS_RELEASE_DIR=$kept_folder _merge 0.1.0 >/dev/null 2>&1
+  echo $?
+)"
+rm "$kept_asset"
+
+# The plugin comes from GitHub and runs in the sessions.
+mv "$fixture/plugins.json" "$fixture/plugins.saved"
+: >"$fixture/plugin-install.log"
+for setting in "SHDEPS_RELEASE_DIR=$kept_folder" DOTFILES_KEEP_SESSIONS=1; do
+  later=$(export "${setting?}" && TEST_HERDR_COPY_ACTIONS=1 _merge "$ver" 2>&1)
+  _assert_exit "an update with ${setting%%=*} succeeds without the plugin" 0 "$?"
+  _assert_contains "an update with ${setting%%=*} names the plugin that it left" 'a later update installs' "$later"
+done
+_assert_eq 'neither of them installs the plugin' '' "$(cat "$fixture/plugin-install.log")"
+mv "$fixture/plugins.saved" "$fixture/plugins.json"
+rm "$bin/herdr"
+mv "$managed/herdr" "$bin/herdr"
+: >"$fixture/actions.log"
+kept=$(DOTFILES_KEEP_SESSIONS=1 TEST_HERDR_COPY_ACTIONS=1 DOT_FORCE=1 _merge "$ver" 2>&1)
+_assert_exit 'an update can be asked to keep running sessions as they are' 0 "$?"
+_assert_eq 'kept sessions are neither reloaded nor refreshed' '' "$(cat "$fixture/actions.log")"
+_assert_contains 'kept sessions are visible in update output' 'config not loaded into running sessions' "$kept"
+: >"$fixture/actions.log"
 rejected=$(TEST_HERDR_RELOAD_RESULT=failed _merge "$ver" 2>&1)
 _assert_exit 'a session that could not reload does not undo the new config' 0 "$?"
 _assert_contains 'failed reload is visible in update output' 'could not reload' "$rejected"
@@ -506,6 +558,14 @@ _assert_contains 'doctor identifies the resolved executable' "$bin/herdr" "$heal
 _assert_contains 'doctor confirms managed Herdr config' 'managed Herdr configuration is valid' "$healthy"
 unknown=$(_doctor '0.0.0')
 _assert_contains 'doctor explains an incompatible runtime' 'Herdr prerequisite failed' "$unknown"
+mv "$bin/herdr" "$managed/herdr"
+ln -s "$managed/herdr" "$bin/herdr"
+left=$(SHDEPS_RELEASE_DIR=$kept_folder _doctor '0.0.0')
+_assert_contains 'doctor names a Herdr that a release folder left in place' $'info\therdr 0.0.0 stays' "$left"
+_assert_not_contains 'doctor does not call it a failure' $'fail\t' "$left"
+_assert_contains 'doctor fails for the same Herdr without the folder' $'fail\tHerdr prerequisite failed' "$(_doctor '0.0.0')"
+rm "$bin/herdr"
+mv "$managed/herdr" "$bin/herdr"
 mv "$bin/herdr" "$fixture/herdr.bin"
 missing=$(_doctor "$ver")
 _assert_contains 'doctor warns rather than fails for missing user-managed tooling' $'warn\tHerdr executable is unavailable' "$missing"
@@ -622,6 +682,46 @@ _assert_exit 'the installed binary satisfies Shdeps' 0 "$(
 )"
 _assert_eq 'Shdeps reports the release tag separately from the embedded version' \
   'v9.8.7-pr123.1' "$(_install "$download" version herdr)"
+
+# A release folder replaces the download, for a machine without internet. The
+# stand-in for curl gets the wrong bytes, so using it would show.
+folder=$fixture/releases
+folder_asset=$folder/cgraf78/herdr-builds/v9.8.7-pr123.1/herdr-linux-x86_64
+mkdir -p "${folder_asset%/*}"
+rm -f "$fixture_public_bin/herdr" "$install_root/herdrdev/herdr/herdr"
+missing=$(SHDEPS_RELEASE_DIR=$folder _install "$download" install herdr 2>&1)
+_assert_exit 'an install without the program in the folder fails' 1 "$?"
+_assert_contains 'an install without the program in the folder says so' \
+  'not in the release folder' "$missing"
+_assert_file_missing 'a release folder is never backed by a download' "$fixture_public_bin/herdr"
+cp "$download" "$folder_asset"
+_assert_exit 'the pinned program installs from the folder' 0 "$(
+  SHDEPS_RELEASE_DIR=$folder _install "$fixture/corrupt" install herdr >/dev/null 2>&1
+  echo $?
+)"
+_assert_eq 'the folder supplies exactly the pinned bytes' "$(cat "$download")" \
+  "$(cat "$fixture_public_bin/herdr")"
+# An older program stays when the folder does not hold the pinned one.
+printf '#!/usr/bin/env bash\nprintf "herdr 9.8.6\\n"\n' >"$install_root/herdrdev/herdr/herdr"
+_assert_exit 'without a folder an older program needs its update' 1 "$(
+  _install "$download" exists herdr
+  echo $?
+)"
+_assert_exit 'a folder with the pinned program is an update' 1 "$(
+  SHDEPS_RELEASE_DIR=$folder _install "$download" exists herdr
+  echo $?
+)"
+rm "$folder_asset"
+_assert_exit 'a folder without the pinned program keeps the installed one' 0 "$(
+  SHDEPS_RELEASE_DIR=$folder _install "$download" exists herdr
+  echo $?
+)"
+_assert_eq 'the kept program reports its own version' 'herdr 9.8.6' \
+  "$(SHDEPS_RELEASE_DIR=$folder _install "$download" version herdr)"
+_assert_exit 'the fixture returns to the pinned program' 0 "$(
+  _install "$download" install herdr
+  echo $?
+)"
 
 # The official and rebuilt files report the same --version. Test an actual
 # repin in both directions while retaining the existing managed symlink.

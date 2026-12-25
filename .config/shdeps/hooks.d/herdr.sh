@@ -15,6 +15,22 @@ _herdr_prepare() {
   HERDR_URL="https://github.com/$HERDR_RELEASE_REPO/releases/download/$HERDR_RELEASE_TAG/herdr-$label"
 }
 
+# With SHDEPS_RELEASE_DIR, Shdeps takes releases from a local folder instead of
+# GitHub, for a machine without internet access, and so does this hook. Set
+# REPLY to the place of the pinned program in that folder, or fail when Shdeps
+# downloads. Needs _herdr_prepare.
+_herdr_folder_asset() {
+  [[ -n ${SHDEPS_RELEASE_DIR:-} ]] || return 1
+  REPLY=${SHDEPS_RELEASE_DIR%/}/$HERDR_RELEASE_REPO/$HERDR_RELEASE_TAG/${HERDR_URL##*/}
+}
+
+# Whether the installed Herdr stays because the folder does not hold the pinned
+# one: whoever filled it left Herdr out, for example since its server runs.
+_herdr_kept() {
+  _herdr_folder_asset && [[ ! -e $REPLY ]] && _herdr_owned_root && _herdr_owned_link &&
+    "$HERDR_PUBLIC" --version >/dev/null 2>&1
+}
+
 _herdr_sha_matches() {
   local actual
   if command -v sha256sum >/dev/null 2>&1; then
@@ -53,12 +69,18 @@ _herdr_current() {
 
 exists() {
   _herdr_target || return 0
-  _herdr_prepare "$REPLY" && _herdr_current
+  _herdr_prepare "$REPLY" && { _herdr_current || _herdr_kept; }
 }
 
 version() {
-  _herdr_target && _herdr_prepare "$REPLY" && _herdr_current || return 1
-  printf '%s\n' "$HERDR_RELEASE_TAG"
+  _herdr_target && _herdr_prepare "$REPLY" || return 1
+  if _herdr_current; then
+    printf '%s\n' "$HERDR_RELEASE_TAG"
+  elif _herdr_kept; then
+    "$HERDR_PUBLIC" --version
+  else
+    return 1
+  fi
 }
 
 install() (
@@ -84,8 +106,15 @@ install() (
   mkdir -p -- "$parent" || return
   staged=$(mktemp "$parent/.herdr-download.XXXXXX") || return
   trap 'rm -f -- "$staged"' EXIT
-  curl --proto '=https' --proto-redir '=https' --fail --location --silent --show-error \
-    --retry 2 --max-time 120 --output "$staged" "$HERDR_URL" || return
+  if _herdr_folder_asset; then
+    if ! cp -- "$REPLY" "$staged" 2>/dev/null; then
+      shdeps_warn '  Herdr: the pinned program is not in the release folder'
+      return 1
+    fi
+  else
+    curl --proto '=https' --proto-redir '=https' --fail --location --silent --show-error \
+      --retry 2 --max-time 120 --output "$staged" "$HERDR_URL" || return
+  fi
   if ! _herdr_sha_matches "$staged"; then
     shdeps_warn '  Herdr: pinned release checksum mismatch'
     return 1

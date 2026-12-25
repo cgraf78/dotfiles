@@ -80,6 +80,12 @@ merge() {
   local status=0
 
   [[ -r "$config" ]] || return 0
+  # A caller that must not touch running sessions, such as an update of a
+  # machine where long jobs run in them. The next update without it reloads.
+  if [[ ${DOTFILES_KEEP_SESSIONS:-0} == 1 ]]; then
+    dot_hook_log '  tmux: config not loaded into a running server, as asked'
+    return 0
+  fi
   # Ask for a server before applying the account guard, so the guard warns
   # only when it actually withholds a reload. A disposable HOME (CI fixtures,
   # `HOME=... dot update`) usually has no server, and then there is nothing
