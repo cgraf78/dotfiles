@@ -74,6 +74,22 @@ _herdr_probe() {
   fi
 }
 
+# Whether the Herdr that _herdr_probe found and refused is one that an update
+# from a release folder (SHDEPS_RELEASE_DIR, see the Shdeps hook) left in place:
+# this repository's own install, still able to start, with no pinned build in
+# the folder. Needs the results of _herdr_probe. Sets REPLY to its version.
+_herdr_left_in_place() {
+  local target
+  [[ -n ${SHDEPS_RELEASE_DIR:-} && -n ${HERDR_BINARY:-} && -L $HERDR_BINARY ]] || return 1
+  target=$(readlink -- "$HERDR_BINARY") || return 1
+  [[ $target == /* && -f ${target%/*}/.dotfiles-herdr-build ]] || return 1
+  _herdr_target || return 1
+  target=$REPLY
+  _herdr_pin || return 1
+  [[ ! -e ${SHDEPS_RELEASE_DIR%/}/$HERDR_RELEASE_REPO/$HERDR_RELEASE_TAG/herdr-$target ]] || return 1
+  REPLY=$("$@" "$HERDR_BINARY" --version 2>/dev/null)
+}
+
 # Resolve the key profile and CLI from one installed Termnav release. An
 # older binary does not expose this asset, so it cannot activate the config.
 _herdr_termnav_profile() {

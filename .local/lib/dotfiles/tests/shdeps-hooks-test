@@ -1263,6 +1263,59 @@ if [[ -f $_tmux_hook ]]; then
   _assert_eq "tmux: a version mismatch preserves the previous executable" \
     "$_tmux_previous_payload" "$(<"$_tmux_managed/tmux")"
 
+  # A release folder replaces the download, for a machine without internet.
+  # The subshell's stand-in for the download fails the test when it is used.
+  # The folder's own path looks like a part of the download address.
+  _tmux_folder=$(_tmpdir)/releases/download
+  mkdir -p "$_tmux_folder"
+  _tmux_write_fixture_lock v9.7-4 "$_tmux_fixture_sha"
+  _tmux_in_folder() (
+    # shellcheck disable=SC2030 # Only for this call.
+    export SHDEPS_RELEASE_DIR=$_tmux_folder
+    # shellcheck disable=SC2329 # Called by the hook under test.
+    shdeps_curl() { echo 'asked the network'; }
+    # shellcheck disable=SC2329 # Called by the hook under test.
+    shdeps_warn() { printf '%s\n' "$*"; }
+    "$@" 2>&1
+  )
+  _tmux_folder_output=$(_tmux_in_folder exists tmux)
+  _assert_eq "tmux: a folder without the pinned build keeps the installed one: status" 0 "$?"
+  _assert_eq "tmux: a folder without the pinned build keeps the installed one: output" \
+    "" "$_tmux_folder_output"
+  _assert_eq "tmux: the kept build still reports its own version" \
+    "tmux 9.7" "$(_tmux_in_folder version tmux)"
+  _tmux_folder_output=$(_tmux_in_folder install tmux)
+  _assert_eq "tmux: an install without the archive fails" 1 "$?"
+  _assert_contains "tmux: an install without the archive says so" \
+    "not in the release folder" "$_tmux_folder_output"
+  _assert_not_contains "tmux: a release folder is never backed by a download" \
+    "asked the network" "$_tmux_folder_output"
+  _tmux_folder_asset=$_tmux_folder/cgraf78/tmux-builds/v9.7-4/tmux-9.7-linux-x86_64.tar.gz
+  mkdir -p "${_tmux_folder_asset%/*}"
+  echo 'not the archive' >"$_tmux_folder_asset"
+  _tmux_folder_output=$(_tmux_in_folder exists tmux)
+  _assert_eq "tmux: a folder with the pinned build is an update" 1 "$?"
+  _tmux_folder_output=$(_tmux_in_folder install tmux)
+  _assert_eq "tmux: a wrong archive in the folder is refused" 1 "$?"
+  _assert_contains "tmux: a wrong archive in the folder fails its checksum" \
+    "checksum mismatch" "$_tmux_folder_output"
+  _assert_file_content "tmux: a refused archive keeps the previous release" \
+    'version=9.7-2' "$_tmux_managed/.shdeps-tmux-build"
+  cp "$_tmux_archive_root/tmux.tar.gz" "$_tmux_folder_asset"
+  _tmux_folder_output=$(_tmux_in_folder install tmux)
+  _assert_eq "tmux: the pinned build installs from the folder" "0|" "$?|$_tmux_folder_output"
+  _assert_file_content "tmux: the build from the folder is recorded" \
+    'version=9.7-4' "$_tmux_managed/.shdeps-tmux-build"
+  # Without the variable an outdated build is never "kept".
+  printf '%s\n' 'version=9.7-2' >"$_tmux_managed/.shdeps-tmux-build"
+  if exists tmux; then
+    _fail "tmux: without a folder an older build still needs its update"
+  else
+    _pass "tmux: without a folder an older build still needs its update"
+  fi
+  printf '%s\n' "$_tmux_previous_payload" >"$_tmux_managed/tmux"
+  _tmux_write_fixture_lock v9.7-3 "$_tmux_fixture_sha" 9.7-3+cgraf78
+
   # Endpoint security kills a binary that nobody approved yet. The hook names
   # what to approve, and unattended updates do not ask again every time.
   _tmux_refusal=$_tmux_install/tmux/.tmux-builds.refused

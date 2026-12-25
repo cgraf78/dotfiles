@@ -687,6 +687,19 @@ TMUX
   _assert_eq "tmux merge: reloads the default server from a named session" \
     "$tmux_expected" "$(cat "$tmux_log")"
 
+  # The caller can ask to leave running sessions alone: no contact at all, and
+  # no stamp, so that the next ordinary update still reloads.
+  : >"$tmux_log"
+  rm -f "$tmux_home/.cache/dot/merge-tmux.stamp"
+  tmux_kept_output=$(DOTFILES_KEEP_SESSIONS=1 HOME="$tmux_home" PATH="$tmux_bin:$PATH" \
+    DOT_TEST_TMUX="$tmux_bin/tmux" DOT_TEST_TMUX_LOG="$tmux_log" \
+    DOT_TEST_TMUX_SERVER="$tmux_server" _run_tmux_merge_for_test 2>&1)
+  _assert_eq "tmux merge: kept sessions are not contacted" "" "$(cat "$tmux_log")"
+  _assert_contains "tmux merge: kept sessions are reported" \
+    "config not loaded into a running server" "$tmux_kept_output"
+  _assert_file_missing "tmux merge: kept sessions leave no stamp" \
+    "$tmux_home/.cache/dot/merge-tmux.stamp"
+
   rm -f "$tmux_server"
   : >"$tmux_log"
   HOME="$tmux_home" PATH="$tmux_bin:$PATH" DOT_TEST_TMUX="$tmux_bin/tmux" \

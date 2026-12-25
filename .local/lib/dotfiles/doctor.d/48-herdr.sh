@@ -12,6 +12,9 @@ doctor() {
     if ((status == _HERDR_MISSING)); then
       _dr_hint_row warn 'Herdr executable is unavailable' "$REPLY" \
         'Run dot update, or install Herdr before use if dependency management is disabled.'
+    elif _herdr_left_in_place _dr_run_bounded 5; then
+      _dr_hint_row info "$REPLY stays until its update" '' \
+        'The pinned version is not in the release folder.'
     else
       _dr_hint_row fail 'Herdr prerequisite failed' "$REPLY" 'Run dot update and check PATH.'
     fi
