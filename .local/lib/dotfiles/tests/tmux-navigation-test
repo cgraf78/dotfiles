@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # tmux-navigation-test - pane, tab, and link routing across editor, nested
 # tmux, and remote layers, owned by the base tmux fragment.
+. "$(dirname "$0")/clean-env.sh" || exit 1
 set -u
 export NO_COLOR=1
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Run the PATH launcher with isolated SSH, ET and route-query commands.
+. "$(dirname "$0")/clean-env.sh" || exit 1
 set -u
 source_home=${DOT_TEST_SOURCE_HOME:-$HOME}
 # shellcheck source=helpers.sh

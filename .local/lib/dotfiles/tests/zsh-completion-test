@@ -2,6 +2,7 @@
 # zsh-completion-test — zsh completion startup behavior.
 
 # shellcheck disable=SC1091 # dotfiles test helper lives under HOME.
+. "$(dirname "$0")/clean-env.sh" || exit 1
 . "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 
 echo ""

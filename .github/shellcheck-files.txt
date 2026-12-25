@@ -98,6 +98,7 @@ program	.local/lib/dotfiles/tests/browser-open-test
 program	.local/lib/dotfiles/tests/android-ci-smoke
 program	.local/lib/dotfiles/tests/checkout-ci-candidate
 program	.local/lib/dotfiles/tests/ci-only/overlay-profile-stack-test
+program	.local/lib/dotfiles/tests/clean-env.sh
 program	.local/lib/dotfiles/tests/client-extensions-test
 program	.local/lib/dotfiles/tests/cold-bootstrap
 program	.local/lib/dotfiles/tests/client-paths-test

@@ -5,6 +5,7 @@
 # version-line parsing, a local stand-in for the latest release redirect,
 # and a file:// fixture tree standing in for the release host.
 
+. "$(dirname "$0")/clean-env.sh" || exit 1
 set -u
 
 source_home=${DOT_TEST_SOURCE_HOME:-$HOME}

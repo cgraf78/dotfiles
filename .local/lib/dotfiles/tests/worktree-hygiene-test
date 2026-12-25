@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # worktree-hygiene-test — doctor worktree disk/staleness coverage.
 
+. "$(dirname "$0")/clean-env.sh" || exit 1
 set -o pipefail
 export NO_COLOR=1
 # A host may name the probe Git (an overlay sets DOT_DOCTOR_GIT); the suite

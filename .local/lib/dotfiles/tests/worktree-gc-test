@@ -10,6 +10,7 @@
 # git-tools with porcelain cleanup (DOT_TEST_GIT_TOOLS_ROOT, or the host's
 # checkout or Shdeps install) and skip when none is available.
 
+. "$(dirname "$0")/clean-env.sh" || exit 1
 set -o pipefail
 export NO_COLOR=1
 # A host may name the probe Git (an overlay sets DOT_DOCTOR_GIT); the sweep

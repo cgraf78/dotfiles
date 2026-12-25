@@ -3,6 +3,7 @@
 
 # shellcheck disable=SC1091,SC2016,SC2030,SC2031,SC2088
 # Route extraction intentionally matches literal Markdown backticks.
+. "$(dirname "$0")/clean-env.sh" || exit 1
 set -o pipefail
 export NO_COLOR=1
 

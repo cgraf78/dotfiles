@@ -4,6 +4,7 @@
 # Fixture subshells intentionally shadow these roots and report their values.
 # shellcheck disable=SC2030,SC2031
 
+. "$(dirname "$0")/clean-env.sh" || exit 1
 set -o pipefail
 export NO_COLOR=1
 
@@ -47,6 +48,71 @@ if [[ "$under_runner" = 1 ]]; then
     _fail "harness runtime: isolated Git backend is executable"
   fi
 fi
+
+echo "=== Clean start ==="
+
+# A credential of the caller must not reach a test: not as a variable, not as
+# the name of a file, not inside an exported function, and not under a name
+# that Bash cannot unset. A mark inherited from another process proves nothing.
+planted="planted-value-that-no-test-may-see"
+clean_probe=$(_tmpfile)
+cat >"$clean_probe" <<SUITE
+#!/usr/bin/env bash
+_clean_env_more=(FAKE_OVERLAY_SWITCH)
+. "$SOURCE_HOME/.local/lib/dotfiles/tests/clean-env.sh" || exit 1
+printf 'arguments:%s\n' "\$*"
+export -p
+declare -f
+env
+bash -c 'env; declare -f'
+SUITE
+clean_seen=$(
+  # shellcheck disable=SC2317,SC2329 # reaches the probe through the environment
+  planted_function() { : planted-value-that-no-test-may-see; }
+  export -f planted_function
+  env "GH_TOKEN=$planted" "FAKE_API_KEY=$planted" "FAKE_TOKEN_FILE=/$planted" \
+    "UNLISTED=$planted" "odd.token=$planted" "TEST_ENV_CLEAN_PID=1" LC_ALL=C \
+    DOT_OWNED_SESSION_BOUNDARY_V1=kept DOT_OWNED_SESSION_CONTROL_FDS_V1=kept \
+    DOT_OWNED_SESSION_LEASE_FDS_V1=kept \
+    FAKE_OVERLAY_SWITCH=kept _clean_env_more=GH_TOKEN bash "$clean_probe" one "two  three" 2>&1
+) || clean_seen="probe failed: $clean_seen"
+# Names only: outside this test the values could be real.
+_assert_eq "clean start: a suite sees no credential of its caller" "" \
+  "$(grep -F "$planted" <<<"$clean_seen" | cut -d= -f1)"
+_assert_eq "clean start: a suite keeps its arguments" \
+  "arguments:one two  three" "${clean_seen%%$'\n'*}"
+clean_facts=""
+[[ $clean_seen != *$'\nPATH='* ]] || clean_facts+=" listed"
+[[ $clean_seen != *$'\nFAKE_OVERLAY_SWITCH=kept\n'* ]] || clean_facts+=" overlay"
+[[ $clean_seen != *TEST_ENV_CLEAN_PID* ]] || clean_facts+=" mark"
+# `dot test` finds what a suite leaves running by these three.
+[[ $(grep -c '^DOT_OWNED_SESSION_.*=kept$' <<<"$clean_seen") != 6 ]] || clean_facts+=" owner"
+_assert_eq "clean start: listed variables and an overlay's own stay, the mark does not" \
+  " listed overlay owner" "$clean_facts"
+
+# Without an overlay, the caller cannot extend the list.
+printf '. "%s" || exit 1\nenv\n' "$SOURCE_HOME/.local/lib/dotfiles/tests/clean-env.sh" >"$clean_probe.plain"
+_assert_eq "clean start: a caller cannot name more variables" "" \
+  "$(UNLISTED=$planted _clean_env_more=UNLISTED "$BASH" "$clean_probe.plain" | grep -F "$planted" | cut -d= -f1)"
+printf '. "%s" || exit 1\nprintf "%%s\\n" "$-"\n' "$SOURCE_HOME/.local/lib/dotfiles/tests/clean-env.sh" >"$clean_probe.options"
+_assert_eq "clean start: a suite keeps the options of its shell" "e u x" \
+  "$("$BASH" -eux "$clean_probe.options" 2>/dev/null | tail -n 1 | sed 's/[^eux]//g; s/./& /g; s/ $//')"
+# Someone can still put a credential on the list by mistake.
+refused=0
+sed 's/^_clean_env_names=($/&FAKE_API_TOKEN/' "$SOURCE_HOME/.local/lib/dotfiles/tests/clean-env.sh" >"$clean_probe.list"
+"$BASH" "$clean_probe.list" >/dev/null 2>&1 || refused=$?
+_assert_eq "clean start: a credential on the list is refused" 1 "$refused"
+
+# These use the network for real, so they keep the caller's proxy and login.
+clean_live_suites=" dot-release-live-test "
+clean_missing=""
+for clean_suite in "$SOURCE_HOME"/.local/lib/dotfiles/tests/*-test; do
+  # Installed overlay suites are links here, and their repository checks them.
+  [[ ! -L $clean_suite && $clean_live_suites != *" ${clean_suite##*/} "* ]] || continue
+  # shellcheck disable=SC2016 # the text of the command, not its result
+  [[ $(awk '!/^#/ && !/^[[:space:]]*$/ { print; exit }' "$clean_suite") == '. "$(dirname "$0")/clean-env.sh" || exit 1' ]] || clean_missing+=" ${clean_suite##*/}"
+done
+_assert_eq "clean start: every suite starts with the listed variables only" "" "$clean_missing"
 
 echo "=== Startup-file isolation ==="
 
@@ -101,18 +167,22 @@ _test_prefer_system_git || exit 1
 ownership_real_git=$(type -P git)
 ownership_mock_bin=$(_mock_bin)
 ownership_fault_marker=$(_tmpfile)
-cat >"$ownership_mock_bin/git" <<'GIT'
-#!/usr/bin/env bash
+# A suite sees no variable of this one, so the fake Git holds its two paths.
+{
+  printf '#!/usr/bin/env bash\nreal_git=%q\nfault_marker=%q\n' \
+    "$ownership_real_git" "$ownership_fault_marker"
+  cat <<'GIT'
 for argument; do
   if [[ "$argument" == ls-files ]]; then
     # Some index reads can produce a plausible inventory before failing.
-    "$OWNERSHIP_TEST_REAL_GIT" "$@" || exit "$?"
-    printf 'injected\n' >"$OWNERSHIP_TEST_FAULT_MARKER"
+    "$real_git" "$@" || exit "$?"
+    printf 'injected\n' >"$fault_marker"
     exit 17
   fi
 done
-exec "$OWNERSHIP_TEST_REAL_GIT" "$@"
+exec "$real_git" "$@"
 GIT
+} >"$ownership_mock_bin/git"
 chmod +x "$ownership_mock_bin/git"
 for ownership_suite in base-profile-boundary shdeps-hooks tmux-continuum; do
   : >"$ownership_fault_marker"
@@ -121,8 +191,6 @@ for ownership_suite in base-profile-boundary shdeps-hooks tmux-continuum; do
     # Report the nested suite only through the assertions below.
     unset DOT_TEST_REPORTER
     PATH="$ownership_mock_bin:$PATH" DOT_TEST_SYSTEM_GIT="$ownership_mock_bin/git" \
-      OWNERSHIP_TEST_REAL_GIT="$ownership_real_git" \
-      OWNERSHIP_TEST_FAULT_MARKER="$ownership_fault_marker" \
       bash "$SOURCE_HOME/.local/lib/dotfiles/tests/$ownership_suite-test" 2>&1
   ) || ownership_status=$?
   _assert_exit "ownership inventory: $ownership_suite fails on incomplete Git output" 1 "$ownership_status"

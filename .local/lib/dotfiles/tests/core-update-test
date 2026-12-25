@@ -2,6 +2,7 @@
 # One retained end-to-end client integration: standalone update plus a
 # dotfiles-owned merge hook.
 
+. "$(dirname "$0")/clean-env.sh" || exit 1
 set -u
 
 source_home=${DOT_TEST_SOURCE_HOME:-$HOME}

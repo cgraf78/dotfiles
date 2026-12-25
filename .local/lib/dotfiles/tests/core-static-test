@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # core-static-test — static checks split from core-test for parallel `dot test` runs.
 
+. "$(dirname "$0")/clean-env.sh" || exit 1
 DOT_CORE_STATIC_ONLY=1 DOT_CORE_SHARD=static \
   exec "$HOME/.local/lib/dotfiles/tests/core-test"

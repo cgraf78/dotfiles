@@ -4,6 +4,16 @@ The standalone Dot provider discovers executable `*-test` scripts from this
 directory. The literal CI inventory in `.github/dot-test-suites.txt` lists
 every executable suite owned by the top-level repository.
 
+The first command of every suite loads `clean-env.sh`, which starts the suite
+again with the variables listed there and no others, so that no test sees a
+credential of whoever runs it. Add a new test switch to that list by its exact
+name, never a prefix, and never a variable that holds or names a credential.
+Only the suites that use GitHub for real keep their caller's environment:
+`dot-release-live-test` and `ci-only/overlay-profile-stack-test`. So do the
+programs that start or surround the suites, such as `android-ci-smoke` and
+`profile-fixture-integration`. An overlay names the switches of its own suites
+in a `clean-env.sh` of its own.
+
 Suites that only make sense with the resolved CI runtime live in `ci-only/`.
 Dot discovers only top-level `*-test` files, so local `dot test` runs never
 list them. The inventory still names them, and CI selects them explicitly:

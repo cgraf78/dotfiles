@@ -2,6 +2,7 @@
 # Herdr is standard on supported accounts and only replaces its own config.
 # Each hook invocation intentionally gets its own fixture PATH and HOME.
 # shellcheck disable=SC2030,SC2031
+. "$(dirname "$0")/clean-env.sh" || exit 1
 set -o pipefail
 # shellcheck source=helpers.sh disable=SC1091
 . "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1

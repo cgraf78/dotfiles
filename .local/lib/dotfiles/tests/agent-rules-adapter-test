@@ -3,6 +3,7 @@
 
 # shellcheck disable=SC1090,SC1091,SC2016,SC2030,SC2031,SC2088,SC2329
 # Doctor rows display targets as literal HOME-relative tilde paths.
+. "$(dirname "$0")/clean-env.sh" || exit 1
 set -o pipefail
 export NO_COLOR=1
 

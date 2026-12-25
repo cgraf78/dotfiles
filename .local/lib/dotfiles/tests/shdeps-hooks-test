@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # shdeps-hooks-test — base-owned Shdeps declarations and custom hooks.
 
+. "$(dirname "$0")/clean-env.sh" || exit 1
 set -o pipefail
 export NO_COLOR=1
 

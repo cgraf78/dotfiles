@@ -5,6 +5,7 @@
 # masked by a stale cache until the 7-day timer or a manual reloadsh.
 
 # shellcheck disable=SC1091 # dotfiles test helper lives under HOME.
+. "$(dirname "$0")/clean-env.sh" || exit 1
 . "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 
 # shellcheck disable=SC1090 # function-under-test lives under HOME.
