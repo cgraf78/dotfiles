@@ -1,7 +1,7 @@
 # Background Process Lifecycle
 
 <!-- agent-rule-id: engineering-background-process-lifecycle -->
-<!-- agent-rule-trigger: Launching, supervising, cancelling, or testing background processes, or writing timers or delayed callbacks -->
+<!-- agent-rule-trigger: Writing or changing code that launches, supervises or cancels processes, or uses timers or delayed callbacks -->
 
 Treat every spawned process as an owned resource with an explicit lifecycle.
 Design normal completion, partial startup, failure, and cancellation together.

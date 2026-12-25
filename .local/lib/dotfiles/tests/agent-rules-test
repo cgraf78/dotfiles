@@ -200,7 +200,7 @@ _assert_file_exists "agent rules: background process playbook exists" \
 if [[ -f "$BACKGROUND_PROCESS_PLAYBOOK" ]]; then
   BACKGROUND_PROCESS_TEXT=$(cat "$BACKGROUND_PROCESS_PLAYBOOK")
   _assert_contains "agent rules: background process playbook has a routed trigger" \
-    "agent-rule-trigger: Launching, supervising, cancelling, or testing background processes" \
+    "agent-rule-trigger: Writing or changing code that launches, supervises or cancels processes, or uses timers or delayed callbacks" \
     "$BACKGROUND_PROCESS_TEXT"
   _assert_contains "agent rules: background process cleanup reaps children" \
     "Reap every owned child" "$BACKGROUND_PROCESS_TEXT"

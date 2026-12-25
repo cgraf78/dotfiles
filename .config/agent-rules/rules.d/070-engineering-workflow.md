@@ -11,8 +11,9 @@
   non-trivial work.
 - Use subagents for fresh-eyes review, independent parallel work, and wide
   searches. You have standing authorization. Assign concrete briefs and
-  distinct review axes. Verify findings. Keep short, context-dependent, or
-  serial work in the main session.
+  distinct review axes. Name in each brief, by path, the playbooks its work
+  needs. Verify findings. Keep short, context-dependent, or serial work in the
+  main session.
 - Understand the existing code and ownership before proposing changes. Match
   local conventions. Ask if unresolved ownership would materially change
   behavior, interfaces, or architecture.
