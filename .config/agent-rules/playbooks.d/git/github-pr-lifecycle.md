@@ -87,7 +87,7 @@ they differ.
   tests pass). Leave it open and say why when:
   - the user or a coordinator asked to hold it, or to look at or test it first;
   - merging would trigger something that needs its own approval, such as a
-    release or a change to a live system;
+    change to a live system;
   - it changes agent rules or playbooks, permissions, secrets, or repository
     visibility and the user has not confirmed that change;
   - it is a large cutover, or changes interactive behavior the user will want to

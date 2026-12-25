@@ -6,6 +6,11 @@
 Treat release publication as a separate lifecycle after pull-request landing.
 A merge or tag push is not proof that users can obtain a valid release.
 
+Releasing a repository under the user's own GitHub account needs no separate
+approval once its default branch is green on the commit to release. With a
+coordinator, ask it first: it may be batching releases. Anywhere else, release
+only when the user asks.
+
 ## Prepare from authoritative state
 
 - Use the repository-supported release entry point instead of reconstructing
