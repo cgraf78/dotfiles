@@ -1,9 +1,8 @@
 # Herdr TUI alongside tmux
 
-Dotfiles installs Herdr on supported hosts, but tmux remains the default.
-Nothing starts a Herdr server until you choose to use it. Automatic tmux
-attach on SSH login, the existing ET path, and the terminal you use are
-unchanged. Agents run under your normal user account on the destination host.
+Dotfiles installs Herdr on supported hosts, and tmux is the default. Nothing
+starts a Herdr server until you choose to use it, for one command or as the
+default of a machine. Agents run under your normal user account on the destination host.
 A WezTerm client on another OS needs only SSH to connect.
 
 ## Install and update
@@ -64,18 +63,24 @@ reconciling. Back up both files before resolving a conflict and re-run
 ## Attach and switch projects
 
 Use `ds --mux herdr` for the local session named `ds` or `ds --mux herdr :NAME`
-for another name. Set `DOTFILES_MUX=herdr` in the shell that launches `ds` to
-prefer Herdr for local and remote session launches. From a plain shell with
-that setting, `ds nas` opens the Herdr session named `ds`, and `ds nas:NAME`
-opens the session named `NAME`. This still uses the host's configured
-transport, including ET. Both ends need an up-to-date `ds`, and Herdr must
-be installed on the destination.
+for another name. `ds --mux herdr HOST:NAME` does the same on another host over
+its configured transport, including ET, and `ds --mux herdr -l HOST` lists what
+runs there. Both ends need an up-to-date `ds`, and Herdr must be installed on the
+destination.
 
-Dotfiles defaults to `DOTFILES_MUX=tmux`, and an explicit `--mux` wins. To
-choose Herdr and SSH explicitly, use `ds --mux herdr HOST:NAME -c ssh`.
-The preference does not change automatic tmux attach on plain SSH login or
-unqualified remote management commands like `ds -l nas`. Use
-`ds --mux herdr -l nas` to list Herdr sessions remotely.
+To make Herdr the default of a machine, set `DOTFILES_MUX=herdr` there. The
+machine that holds a session decides, not the one you call from: `ds nas`, a
+plain `ssh nas` with automatic attach and `ds` typed on it all open the same one,
+and so do `ds -l nas` and `ds -k nas:NAME`. An explicit `--mux` always wins, and
+inside a multiplexer a local `ds` stays in it.
+
+The base sets `DOTFILES_MUX=tmux` in `~/.config/shell/env.d/50-core.sh` and keeps
+a value that is already there. Set yours in a fragment that loads before it, such
+as `~/.config/shell/env.d/40-local-mux.sh`:
+
+```sh
+_shell_env_set DOTFILES_MUX "${DOTFILES_MUX-herdr}"
+```
 
 SSH agent forwarding follows the newest client only when `ds` starts or
 attaches the session: `ds` hands Herdr its stable agent link
@@ -84,7 +89,7 @@ working agent after that connection ends. A Herdr server started directly with
 `herdr` keeps the agent socket of the client that started it.
 `ds agent-link status` shows the link and whether its agent answers.
 
-Open a plain SSH login with `sshn HOST`, or disable automatic tmux for a normal
+Open a plain SSH login with `sshn HOST`, or disable automatic attach for a normal
 SSH login with `NO_TMUX=1` where that environment variable is already passed.
 From the plain shell, run:
 
