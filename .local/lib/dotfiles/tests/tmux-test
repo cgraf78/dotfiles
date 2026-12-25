@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # tmux-test - always-active tmux configuration coverage.
 
+. "$(dirname "$0")/clean-env.sh" || exit 1
 set -o pipefail
 export NO_COLOR=1
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Exact orphan snapshot and mutation-preservation regression coverage.
+. "$(dirname "$0")/clean-env.sh" || exit 1
 set -o pipefail
 # shellcheck source=helpers.sh
 . "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1

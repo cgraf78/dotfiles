@@ -2,6 +2,7 @@
 # with-process-dump-test — time limit, process report, and cleanup of the
 # wrapper that bounds the cold bootstrap jobs.
 # shellcheck disable=SC1091 # Shared suite helper resolves beside this file.
+. "$(dirname "$0")/clean-env.sh" || exit 1
 . "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 
 WRAPPER=${BASH_SOURCE[0]%/*}/with-process-dump

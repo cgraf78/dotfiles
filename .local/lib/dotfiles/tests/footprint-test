@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Verify deterministic, category-complete profile footprint measurements.
 
+. "$(dirname "$0")/clean-env.sh" || exit 1
 set -u
 
 source_home=${DOT_TEST_SOURCE_HOME:-$HOME}

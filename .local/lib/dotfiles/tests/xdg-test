@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # xdg-test - dotfiles-owned consumers of the standalone XDG API.
 
+. "$(dirname "$0")/clean-env.sh" || exit 1
 set -o pipefail
 export NO_COLOR=1
 

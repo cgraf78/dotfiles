@@ -2,6 +2,7 @@
 # shdeps-assets-test — `shdeps dep-file` adapter behavior and cache.
 
 # shellcheck disable=SC1091 # dotfiles test helper lives beside this suite.
+. "$(dirname "$0")/clean-env.sh" || exit 1
 . "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 
 REAL_HOME="${DOT_TEST_SOURCE_HOME:-$HOME}"

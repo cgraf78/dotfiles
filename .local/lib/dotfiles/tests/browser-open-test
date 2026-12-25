@@ -2,6 +2,7 @@
 # browser-open-test - the $BROWSER wrapper for hosts without a desktop, and
 # the env.d rule that selects it.
 
+. "$(dirname "$0")/clean-env.sh" || exit 1
 set -o pipefail
 export NO_COLOR=1
 

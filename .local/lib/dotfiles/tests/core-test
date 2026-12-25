@@ -16,6 +16,7 @@
 #   DOT_CORE_SHARD=doctor ./core-test
 #   DOT_CORE_SHARD=static ./core-test
 
+. "$(dirname "$0")/clean-env.sh" || exit 1
 set -o pipefail
 export NO_COLOR=1
 

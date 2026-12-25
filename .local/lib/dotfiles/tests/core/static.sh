@@ -361,6 +361,7 @@ clear_env = re.compile(r"\benv" + r" -i\b")
 system_path = "/usr/bin" + ":/bin"
 marker = "dot-test-portability:" + " literal system PATH"
 owner = ".local/lib/dotfiles/tests/helpers.sh"
+starter = ".local/lib/dotfiles/tests/clean-env.sh"
 if owner not in sys.argv[2].splitlines():
     print("could not list the tracked suite files")
 
@@ -376,6 +377,9 @@ for rel in sys.argv[2].splitlines():
         if code.startswith("#"):
             continue
         if rel == owner and code.startswith(("DOT_TEST_ENV_CLEAN=", "DOT_TEST_SYSTEM_PATH=")):
+            continue
+        # It starts every suite, and keeps that library by itself.
+        if rel == starter and code.startswith("exec env"):
             continue
         if clear_env.search(line):
             print(f"{rel}:{number}: clears the environment without DOT_TEST_ENV_CLEAN")
