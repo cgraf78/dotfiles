@@ -156,7 +156,7 @@ dev	git	.local/bin/gh-ci-status
 dev	git	.local/lib/dotfiles/doctor.d/[0-9]*-git-hooks.sh
 dev	git	.local/lib/dotfiles/git-hooks/**
 dev	git	.local/lib/dotfiles/merge-hooks.d/gh.sh
-dev	git	.local/lib/dotfiles/merge-hooks.d/git.sh
+dev	git	.local/lib/dotfiles/merge-hooks.d/*git.*sh
 dev	git	.local/lib/dotfiles/merge-hooks.d/sapling.sh
 dev	nvim-dev	.config/dot/merge-hooks.d/checkrun-nvim/**
 dev	nvim-dev	.config/nvim/lua/config/checkrun-nvim.lua

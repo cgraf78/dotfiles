@@ -17,10 +17,9 @@ dot_hook_source merge-hooks.d/lib/compat.sh || return
 # HTTPS is applied as a managed block in ~/.gitconfig. Git reads ~/.gitconfig
 # in addition to the XDG config, so the block works on accounts that have no
 # global config at all (root and editor-profile accounts) without touching the
-# development overlay's tracked ~/.config/git/config. The dev overlay's `git`
-# hook writes ~/.gitconfig only when Git skips the XDG file, which no
-# supported Git does while ~/.gitconfig exists, so the two hooks never write
-# the same file in one update.
+# development overlay's tracked ~/.config/git/config. The dev overlay's Git
+# hook writes ~/.gitconfig too. It is a serial barrier (`zz-git`), so it runs
+# only after this hook has finished.
 
 _GITHUB_TRANSPORT_FAMILY=github-transport/policy.d
 _GITHUB_TRANSPORT_MARKER='# dot-managed:github-transport'
@@ -198,8 +197,8 @@ _github_transport_apply_https() {
 }
 
 # Remove only the managed block. The file is deleted only when nothing else
-# remains, so an SSH account never gains a ~/.gitconfig and hand-written
-# settings always survive.
+# remains, so this hook never gives an SSH account a ~/.gitconfig and
+# hand-written settings always survive.
 _github_transport_apply_ssh() {
   local dst=$1 current rest
 
