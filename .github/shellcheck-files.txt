@@ -3,6 +3,8 @@
 program	.bash_profile
 program	.bashrc
 program	.config/shdeps/hooks.d/eza.sh
+program	.config/shdeps/hooks.d/hc.sh
+program	.config/shdeps/hooks.d/hc-tui.sh
 program	.config/shdeps/hooks.d/herdr.sh
 program	.config/shdeps/hooks.d/cgraf78/dot.sh
 program	.config/shdeps/hooks.d/nerd-fonts.sh
@@ -46,6 +48,7 @@ program	.local/lib/dotfiles/doctor.d/30-shell-integrations.sh
 program	.local/lib/dotfiles/doctor.d/41-agent-rules.sh
 program	.local/lib/dotfiles/doctor.d/45-managed-config.sh
 program	.local/lib/dotfiles/doctor.d/48-herdr.sh
+program	.local/lib/dotfiles/doctor.d/49-hc-stack.sh
 program	.local/lib/dotfiles/doctor.d/60-cron.sh
 program	.local/lib/dotfiles/doctor.d/65-worktrees.sh
 program	.local/lib/dotfiles/doctor.d/lib/agent-rules.sh
@@ -61,6 +64,8 @@ program	.local/lib/dotfiles/doctor.d/lib/tools.sh
 program	.local/lib/dotfiles/doctor.d/lib/worktrees.sh
 program	.local/lib/dotfiles/git-credential-github-pat
 program	.local/lib/dotfiles/github-token.sh
+program	.local/lib/dotfiles/hc-stack-install.sh
+program	.local/lib/dotfiles/hc-tui-launch
 program	.local/lib/dotfiles/herdr.sh
 program	.local/lib/dotfiles/herdr-atuin/popup.sh
 program	.local/lib/dotfiles/launcher-real.sh
@@ -68,6 +73,7 @@ program	.local/lib/dotfiles/merge-hooks.d/agent-rules.sh
 program	.local/lib/dotfiles/merge-hooks.d/cron.sh
 program	.local/lib/dotfiles/merge-hooks.d/gh-token.sh
 program	.local/lib/dotfiles/merge-hooks.d/github-transport.sh
+program	.local/lib/dotfiles/merge-hooks.d/hc-tui.sh
 program	.local/lib/dotfiles/merge-hooks.d/herdr.sh
 program	.local/lib/dotfiles/merge-hooks.d/grok-rc.sh
 program	.local/lib/dotfiles/merge-hooks.d/ignore.sh
@@ -123,6 +129,7 @@ program	.local/lib/dotfiles/tests/footprint-test
 program	.local/lib/dotfiles/tests/github-token-test
 program	.local/lib/dotfiles/tests/github-transport-test
 program	.local/lib/dotfiles/tests/harness-isolation-test
+program	.local/lib/dotfiles/tests/hc-stack-test
 program	.local/lib/dotfiles/tests/herdr-config-test
 program	.local/lib/dotfiles/tests/helpers.sh
 program	.local/lib/dotfiles/tests/measure-profile-footprint
