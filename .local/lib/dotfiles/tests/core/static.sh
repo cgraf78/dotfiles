@@ -3,6 +3,7 @@
 
 dot_core_test_static() {
   local root workflow actions_sha tracked_file output suite_files
+  local ignore_root ignore_git_dir
   local -a git_cmd
 
   echo "=== Base static policy ==="
@@ -268,18 +269,50 @@ dot_core_test_static() {
   echo ""
   echo "=== Profile and ignore policy ==="
 
-  if "${git_cmd[@]}" --work-tree="$root" \
-    -c core.excludesFile="$root/.config/dot/merge-hooks.d/ignore/ignore.d/10-patterns.gitignore" \
-    check-ignore --no-index -q \
+  # Evaluate the ignore policy in a scratch worktree, not in $root itself:
+  # on root accounts a protected directory can be a symlink into the primary
+  # account's home (e.g. /root/.config/gh -> /home/chris/.config/gh), and
+  # git check-ignore refuses any pathspec beyond a symbolic link outright,
+  # which says nothing about the policy. The scratch tree keeps every policy
+  # source: the same git dir (info/exclude), the same core.excludesFile, and
+  # a copy of each .gitignore along the tested path that is reachable without
+  # crossing a symlink. Only the symlinked directory itself is replaced by a
+  # plain one, so a missing pattern still fails here.
+  ignore_root=$(_tmpdir)
+  ignore_git_dir=$("${git_cmd[@]}" rev-parse --absolute-git-dir)
+  _ignore_policy_ignores() {
+    local path=$1 prefix part
+    local -a parts
+    prefix=
+    # Mirror .gitignore files from $root down to the path's directory,
+    # stopping at the first symlinked component: past it, files belong to
+    # another account's tree, not to this repository's policy.
+    IFS=/ read -r -a parts <<<"${path%/*}"
+    for part in "${parts[@]}"; do
+      [[ -n $part ]] || continue
+      prefix=${prefix:+$prefix/}$part
+      [[ ! -L $root/$prefix ]] || break
+      if [[ -f $root/$prefix/.gitignore ]]; then
+        mkdir -p "$ignore_root/$prefix"
+        cp "$root/$prefix/.gitignore" "$ignore_root/$prefix/.gitignore"
+      fi
+    done
+    if [[ -f $root/.gitignore ]]; then
+      cp "$root/.gitignore" "$ignore_root/.gitignore"
+    fi
+    "${git_cmd[0]}" -C "$ignore_root" --git-dir="$ignore_git_dir" \
+      --work-tree="$ignore_root" \
+      -c core.excludesFile="$root/.config/dot/merge-hooks.d/ignore/ignore.d/10-patterns.gitignore" \
+      check-ignore --no-index -q "$path"
+  }
+
+  if _ignore_policy_ignores \
     .config/dot/profile-selectors.local.d/90-local.conf; then
     _pass "profile selectors: machine-local directory is ignored"
   else
     _fail "profile selectors: machine-local directory is ignored"
   fi
-  if "${git_cmd[@]}" --work-tree="$root" \
-    -c core.excludesFile="$root/.config/dot/merge-hooks.d/ignore/ignore.d/10-patterns.gitignore" \
-    check-ignore --no-index -q \
-    .config/dot/profiles.d/base.conf; then
+  if _ignore_policy_ignores .config/dot/profiles.d/base.conf; then
     _fail "profile selectors: tracked profile definitions remain visible"
   else
     _pass "profile selectors: tracked profile definitions remain visible"
@@ -292,10 +325,7 @@ dot_core_test_static() {
     .ssh/dotfiles-work-deploy \
     .config/gh/hosts.yml \
     .config/gh/github-pat; do
-    if "${git_cmd[@]}" --work-tree="$root" \
-      -c core.excludesFile="$root/.config/dot/merge-hooks.d/ignore/ignore.d/10-patterns.gitignore" \
-      check-ignore --no-index -q \
-      "$tracked_file"; then
+    if _ignore_policy_ignores "$tracked_file"; then
       _pass "ignore policy protects $tracked_file"
     else
       _fail "ignore policy protects $tracked_file"

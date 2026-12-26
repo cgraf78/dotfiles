@@ -982,7 +982,10 @@ LUA
       right(window, pane)
       assert(#performed == #expected, label .. ': each key must perform exactly one action')
       for index, action in ipairs(performed) do
-        local kind, value = table.unpack(expected[index])
+        -- Index directly: the LuaJIT/5.1 runners this probe falls back to
+        -- have no table.unpack (5.2+), so unpacking would error there while
+        -- a standalone Lua 5.2+ host passes.
+        local kind, value = expected[index][1], expected[index][2]
         local actual = action.value
         if action.action == 'SendKey' then
           assert(actual.key == 'Tab', label .. ': tab is the original terminal key')
