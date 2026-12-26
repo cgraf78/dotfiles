@@ -17,6 +17,8 @@
 
 # Seconds each probe may take before it is reported as timed out.
 _DR_TERMNAV_DEADLINE=10
+# The same for Atuin's setup.
+_DR_ATUIN_DEADLINE=10
 
 # Probe the termnav asset in shell $1 with the private directory $2 as its
 # cache; stdout and the exit status land in $2/out and $2/status. Runs as a
@@ -73,6 +75,47 @@ _dr_termnav_report() {
   esac
 }
 
+# `exit` waits for Atuin again when Atuin's hook changes in a way that
+# zsh-atuin-exit.zsh does not know. Nobody would notice, so ask the installed
+# Atuin for its hook and look whether the file takes it.
+_dr_check_atuin_exit() {
+  local output='' rc=0 hint="run 'atuin init zsh' to see why"
+  command -v zsh >/dev/null 2>&1 || return 0
+  if ! command -v atuin >/dev/null 2>&1; then
+    _dr_skip "atuin exit integration" "atuin not installed"
+    return
+  fi
+  # Only the setup's functions matter here, so what else it would start, such as
+  # an update of the search index, goes to an empty stand-in.
+  # shellcheck disable=SC2016 # The child shell expands its own variables.
+  output=$(_dr_run_bounded "$_DR_ATUIN_DEADLINE" zsh -f -c '
+    init=$(atuin init zsh --disable-up-arrow) && [[ -n $init ]] || exit 3
+    atuin() { :; }
+    eval "$init"
+    . "$HOME/.local/lib/dotfiles/zsh-atuin-exit.zsh" || exit 4
+    print -r -- "atuin-exit=${+functions[_atuin_preexec_wait]}"
+  ' </dev/null 2>/dev/null) || rc=$?
+  case $rc:$output in
+    0:*atuin-exit=1*) _dr_ok "atuin exit integration" ;;
+    0:*atuin-exit=0*)
+      _dr_hint_row warn "atuin exit integration inactive" \
+        "this Atuin saves a command in a way that is not known here, so every 'exit' waits for it; nothing is lost" \
+        "add the call from '_atuin_preexec' in 'atuin init zsh' to ~/.local/lib/dotfiles/zsh-atuin-exit.zsh"
+      ;;
+    124:* | 137:*)
+      _dr_hint_row warn "atuin exit integration timed out" \
+        "'atuin init zsh' took over ${_DR_ATUIN_DEADLINE}s, so interactive zsh startup stalls too" \
+        "run 'dot update' to reinstall Atuin"
+      ;;
+    *)
+      # 4 is a missing or broken file of ours, not a fault of Atuin.
+      ((rc == 4)) && hint="run 'dot update' to restore ~/.local/lib/dotfiles/zsh-atuin-exit.zsh"
+      _dr_hint_row warn "atuin exit integration unchecked" \
+        "the probe could not complete (exit $rc)" "$hint"
+      ;;
+  esac
+}
+
 _dr_check_shell_integrations() {
   _dr_section "Shell integrations"
 
@@ -112,4 +155,5 @@ _dr_check_shell_integrations() {
   if ((${#shells[@]} == 1)); then
     _dr_skip "termnav zsh integration" "zsh not installed"
   fi
+  _dr_check_atuin_exit
 }
