@@ -220,13 +220,15 @@ dot_core_test_static() {
     "$(<"$root/.local/lib/dotfiles/tests/profile-fixture-integration")"
   _assert_contains "CI workflow: uses the shared verified release downloader" \
     "uses: cgraf78/actions/.github/actions/download-release-asset@" "$installed_workflow"
-  _assert_contains "CI workflow: pins the installed-profile Neovim release" \
-    $'repository: neovim/neovim\n          tag: v0.12.2\n          asset: nvim-linux-x86_64.tar.gz' "$installed_workflow"
-  _assert_contains "CI workflow: verifies the installed-profile Neovim binary" \
-    "fe333ad1dddfeb4b15169859287369207443477288737d4b94c07df7647ae21e" "$installed_workflow"
-  _assert_contains "CI workflow: verifies the installed-profile Neovim archive" \
-    "31cf85945cb600d96cdf69f88bc68bec814acbff50863c5546adef3a1bcef260" "$installed_workflow"
-  nvim_archive_verify_line=$(grep -nF 'sha256: 31cf85945cb600d96cdf69f88bc68bec814acbff50863c5546adef3a1bcef260' \
+  # The version comes from the tested revision, so a change of the pin is tested.
+  # shellcheck disable=SC2016 # Match the literal workflow expressions.
+  _assert_contains "CI workflow: installs the Neovim that the editor overlay pins" \
+    $'repository: neovim/neovim\n          tag: ${{ steps.neovim.outputs.tag }}\n          asset: nvim-linux-x86_64.tar.gz' "$installed_workflow"
+  # shellcheck disable=SC2016 # Match the literal workflow expression.
+  _assert_contains "CI workflow: reads the pin of the tested editor revision" \
+    'NVIM_REVISION: ${{ inputs.nvim-revision }}' "$installed_workflow"
+  # shellcheck disable=SC2016 # Match the literal workflow expression.
+  nvim_archive_verify_line=$(grep -nF 'sha256: ${{ steps.neovim.outputs.sha256 }}' \
     "$installed_workflow_file" | cut -d: -f1)
   # shellcheck disable=SC2016 # Match the literal workflow shell.
   nvim_extract_line=$(grep -nF '          tar -xzf "$archive"' \
