@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# A Core client must never inherit the legacy Herdr TUI configuration.
+set -u
+for arg in "$@"; do
+  if [[ $arg == --upgrade ]]; then
+    printf '%s\n' 'hc-tui is managed by Shdeps. Run dot update.' >&2
+    exit 1
+  fi
+done
+
+config_root=${XDG_CONFIG_HOME:-}
+[[ $config_root == /* ]] || config_root=$HOME/.config
+export HERDR_CONFIG_PATH="${config_root%/}/hc-tui/config.toml"
+# Even an inadvertently symlinked or hard-linked configuration must not
+# write to the legacy Herdr TUI.
+legacy_config="${HERDR_CONFIG_PATH%/*/*}/herdr/config.toml"
+if [[ -L $HERDR_CONFIG_PATH || -L ${HERDR_CONFIG_PATH%/*} ||
+  $HERDR_CONFIG_PATH -ef $legacy_config ]]; then
+  printf '%s\n' 'hc-tui requires an independent configuration file.' >&2
+  exit 1
+fi
+# The binaries are pinned and updated together by Shdeps.
+export HC_TUI_NO_UPDATE_CHECK=1
+launcher=$0
+if [[ -L $launcher ]]; then
+  launcher=$(readlink "$launcher") || exit 1
+fi
+binary=${launcher%/*}/hc-tui
+# Only an attached TUI with the opted-in native tab profile needs the
+# outer-terminal supervisor. Version/help invocations and older Termnav
+# releases retain the direct execution path.
+attach=true
+for arg in "$@"; do
+  case $arg in
+    -h | --help | -V | --version | --skill) attach=false ;;
+  esac
+done
+if [[ $attach == true && -t 0 && -t 1 && -f $HERDR_CONFIG_PATH ]] &&
+  grep -Fqx -- '# termnav-hc-native-tabs-v1' "$HERDR_CONFIG_PATH" 2>/dev/null; then
+  profile=$(command termnav asset-path examples/hc-tui.toml 2>/dev/null) || profile=''
+  if [[ $profile == /* ]] && grep -Fqx -- '# termnav-hc-native-tabs-v1' "$profile" 2>/dev/null; then
+    helper=$(command termnav asset-path lib/termnav/shell/herdr-attach.sh 2>/dev/null) || helper=''
+    if [[ $helper == /* && -x $helper ]]; then
+      exec "$helper" --hc "$binary" "$@"
+    fi
+  fi
+fi
+exec "$binary" "$@"

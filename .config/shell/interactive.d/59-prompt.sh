@@ -17,17 +17,21 @@ _PC_RED=$'\001\033[31m\002'
 
 # The pane ID may leak into a child terminal (for example, via `code .`).
 # Only the terminal that owns the shell should receive our OSC 133 marks.
-# The argument is the requested owner, or TERM_PROGRAM to accept either mux.
+# Core supplies ghostty as its terminal program; a ghostty GUI on its own
+# has no Core terminal identity. Require the terminal's user-owned socket.
 __prompt_marks_owner() {
-  [[ ${TERM_PROGRAM:-} == "$1" ]] || return 1
   case "$1" in
-    tmux) [[ -n ${TMUX:-} ]] ;;
-    herdr) [[ -n ${HERDR_PANE_ID:-} ]] ;;
+    tmux) [[ ${TERM_PROGRAM:-} == tmux && -n ${TMUX:-} ]] ;;
+    herdr) [[ ${TERM_PROGRAM:-} == herdr && -n ${HERDR_PANE_ID:-} ]] ;;
+    ghostty)
+      [[ ${TERM_PROGRAM:-} == ghostty && -n ${HC_TERMINAL_ID:-} &&
+        ${HC_TERMINAL_SOCKET:-} == /* && -S $HC_TERMINAL_SOCKET && -O $HC_TERMINAL_SOCKET ]]
+      ;;
     *) return 1 ;;
   esac
 }
 
-# A/C mark prompt and output boundaries for tmux. Herdr also needs B, added
+# A/C mark prompt and output boundaries for tmux. Herdr and Core also need B, added
 # by the line editor's prompt, to separate typed input from the prompt text.
 __prompt_mark_preexec() {
   if __prompt_marks_owner "${TERM_PROGRAM:-}"; then

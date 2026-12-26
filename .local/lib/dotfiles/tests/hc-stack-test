@@ -1,0 +1,292 @@
+#!/usr/bin/env bash
+. "$(dirname "$0")/clean-env.sh" || exit 1
+set -o pipefail
+# shellcheck source=helpers.sh disable=SC1091
+. "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
+[[ $EUID != 0 ]] || _test_skip_suite 'Core installation is non-root'
+
+source_home=${DOT_TEST_SOURCE_HOME:-$HOME}
+fixture=$(_tmpdir)
+home=$fixture/home
+hooks=$home/.config/shdeps/hooks.d
+fixture_payloads=$fixture/payloads
+bin=$fixture/bin
+conf=$fixture/xdg/hc-tui/config.toml
+legacy=$fixture/xdg/herdr/config.toml
+mkdir -p "$hooks" "$home/.local/lib/dotfiles" "$bin" "${legacy%/*}" "$fixture/archive"
+cp "$source_home/.config/shdeps/hooks.d/"{hc,hc-tui}.sh "$hooks/"
+cp "$source_home/.local/lib/dotfiles/"{herdr.sh,hc-stack-install.sh,hc-tui-launch} "$home/.local/lib/dotfiles/"
+printf 'legacy config sentinel\n' >"$legacy"
+
+_sha() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum <"$1"
+  else
+    shasum -a 256 <"$1"
+  fi
+}
+
+# Both mock programs verify version independently of the launcher, which
+# records the environment only on a normal user invocation.
+cat >"$fixture/archive/herdr-core" <<'EOF'
+#!/usr/bin/env bash
+[[ $* == --version ]] || exit 1
+printf 'hc 0.1.23\n'
+EOF
+cat >"$fixture/archive/hc-tui" <<'EOF'
+#!/usr/bin/env bash
+if [[ $* == --version ]]; then
+  printf 'hc-tui 0.1.58\n'
+else
+  printf '%s\n%s\n%s\n' "$HERDR_CONFIG_PATH" "$HC_TUI_NO_UPDATE_CHECK" "$*"
+fi
+EOF
+tar -czf "$fixture/hc.tar.gz" -C "$fixture/archive" herdr-core || exit 1
+tar -czf "$fixture/hc-tui.tar.gz" -C "$fixture/archive" ./hc-tui || exit 1
+cat >"$hooks/hc-stack-build.lock" <<EOF
+hc 0.1.23
+hc-tui 0.1.58
+hc linux-x86_64 $(_sha "$fixture/hc.tar.gz" | awk '{print $1}') $(_sha "$fixture/archive/herdr-core" | awk '{print $1}')
+hc-tui linux-x86_64 $(_sha "$fixture/hc-tui.tar.gz" | awk '{print $1}') $(_sha "$fixture/archive/hc-tui" | awk '{print $1}')
+EOF
+printf 'corrupt\n' >"$fixture/corrupt"
+
+_hook() (
+  export HOME=$home XDG_CONFIG_HOME=$fixture/xdg PATH="$bin:$DOT_TEST_SYSTEM_PATH"
+  unset ANDROID_ROOT TERMUX_VERSION PREFIX
+  [[ ${OSTYPE:-} != linux-android* ]] || OSTYPE=linux-gnu
+  local dep=$1 mode=$2
+  shift 2
+  # shellcheck disable=SC2329
+  shdeps_install_dir() { printf '%s\n' "$fixture_payloads"; }
+  # shellcheck disable=SC2329
+  shdeps_bin_dir() { printf '%s\n' "$bin"; }
+  # shellcheck disable=SC2329
+  shdeps_warn() { printf '%s\n' "$*" >&2; }
+  # shellcheck disable=SC2329
+  uname() {
+    case $1 in
+      -s) printf '%s\n' Linux ;;
+      -m) printf '%s\n' "${TEST_HC_ARCH:-x86_64}" ;;
+      *) return 1 ;;
+    esac
+  }
+  # shellcheck disable=SC2329
+  curl() {
+    local url=${!#} output=''
+    while (($#)); do
+      if [[ $1 == --output ]]; then
+        output=$2
+        break
+      fi
+      shift
+    done
+    case $dep in
+      hc) [[ $url == https://releases.herdr.dev/core/0.1.23/herdr-core-linux-x86_64.tar.gz ]] || return 1 ;;
+      hc-tui) [[ $url == https://github.com/followcat/hc-tui/releases/download/v0.1.58/hc-tui-0.1.58-x86_64-unknown-linux-musl.tar.gz ]] || return 1 ;;
+    esac
+    cp "$mode" "$output"
+  }
+  # shellcheck source=/dev/null
+  . "$hooks/$dep.sh" || return
+  "$1" "$dep"
+)
+
+for dep in hc hc-tui; do
+  rc=0
+  output=$(_hook "$dep" "$fixture/corrupt" install 2>&1) || rc=$?
+  _assert_exit "$dep: wrong checksum rejected" 1 "$rc"
+  _assert_contains "$dep: checksum diagnostic" 'checksum mismatch' "$output"
+  _assert_file_missing "$dep: no command on failed installation" "$bin/$dep"
+
+  printf 'unmanaged command\n' >"$bin/$dep"
+  rc=0
+  output=$(_hook "$dep" "$fixture/$dep.tar.gz" install 2>&1) || rc=$?
+  _assert_exit "$dep: collision rejected" 1 "$rc"
+  _assert_contains "$dep: collision diagnosed" 'preserving unmanaged' "$output"
+  _assert_eq "$dep: unmanaged command untouched" 'unmanaged command' "$(cat "$bin/$dep")"
+  rm "$bin/$dep"
+
+  _assert_exit "$dep: unsupported CPU skipped" 0 "$(
+    TEST_HC_ARCH=riscv64 _hook "$dep" "$fixture/$dep.tar.gz" install
+    echo $?
+  )"
+  _assert_file_missing "$dep: unsupported CPU has no command" "$bin/$dep"
+  _assert_exit "$dep: pinned archive installs" 0 "$(
+    _hook "$dep" "$fixture/$dep.tar.gz" install
+    echo $?
+  )"
+  _assert_exit "$dep: exact version and bytes satisfy dependency" 0 "$(
+    _hook "$dep" "$fixture/$dep.tar.gz" exists
+    echo $?
+  )"
+  _assert_exit "$dep: failed forced refresh leaves installed one" 1 "$(
+    _hook "$dep" "$fixture/corrupt" install 2>/dev/null
+    echo $?
+  )"
+  _assert_exit "$dep: still exact after failed refresh" 0 "$(
+    _hook "$dep" "$fixture/$dep.tar.gz" exists
+    echo $?
+  )"
+  _assert_exit "$dep: offline missing asset keeps installed executable" 0 "$(
+    SHDEPS_RELEASE_DIR=$fixture/releases _hook "$dep" "$fixture/corrupt" install
+    echo $?
+  )"
+done
+
+out=$(HOME=$home HERDR_CONFIG_PATH=$legacy XDG_CONFIG_HOME=$fixture/xdg "$bin/hc-tui" --session example)
+_assert_eq 'launcher overrides inherited legacy config and forwards session' "$conf"$'\n1\n--session example' "$out"
+out=$(HOME=$home XDG_CONFIG_HOME=relative "$bin/hc-tui" --session example)
+_assert_eq 'launcher and Dot disregard relative XDG config roots' "$home/.config/hc-tui/config.toml"$'\n1\n--session example' "$out"
+mkdir -p "${conf%/*}"
+ln -s "$legacy" "$conf"
+rc=0
+HOME=$home XDG_CONFIG_HOME=$fixture/xdg "$bin/hc-tui" --session example >/dev/null 2>&1 || rc=$?
+_assert_exit 'launcher rejects a symlink to the legacy configuration' 1 "$rc"
+rm "$conf"
+ln "$legacy" "$conf"
+rc=0
+HOME=$home XDG_CONFIG_HOME=$fixture/xdg "$bin/hc-tui" --session example >/dev/null 2>&1 || rc=$?
+_assert_exit 'launcher rejects a hard link to the legacy configuration' 1 "$rc"
+rm "$conf"
+_assert_eq 'legacy configuration unchanged' 'legacy config sentinel' "$(cat "$legacy")"
+rc=0
+HOME=$home XDG_CONFIG_HOME=$fixture/xdg "$bin/hc-tui" --upgrade >/dev/null 2>&1 || rc=$?
+_assert_exit 'updater is managed by Shdeps' 1 "$rc"
+
+# Exercise the actual Dot extension on its private config root. The client
+# can change settings, so initialization is a create-only operation.
+_test_load_dot_merge_api || exit 1
+cat >"$bin/termnav" <<'EOF'
+#!/usr/bin/env bash
+case $* in
+  'asset-path examples/hc-tui.toml')
+    [[ -f $TEST_HC_PROFILE ]] || exit 1
+    printf '%s\n' "$TEST_HC_PROFILE"
+    ;;
+  'asset-path lib/termnav/shell/herdr-attach.sh')
+    [[ -x ${TEST_HC_HELPER:-} ]] || exit 1
+    printf '%s\n' "$TEST_HC_HELPER"
+    ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$bin/termnav"
+_merge() (
+  export HOME=$home PATH="$bin:$DOT_TEST_SYSTEM_PATH" XDG_CONFIG_HOME=$fixture/xdg
+  export TEST_HC_PROFILE=$fixture/profile.toml
+  unset TERMUX_VERSION ANDROID_ROOT PREFIX
+  [[ ${OSTYPE:-} != linux-android* ]] || OSTYPE=linux-gnu
+  # shellcheck source=/dev/null
+  . "$source_home/.local/lib/dotfiles/merge-hooks.d/hc-tui.sh" || return
+  merge
+)
+_assert_exit 'missing profile defers configuration' 0 "$(
+  _merge
+  echo $?
+)"
+_assert_file_missing 'missing profile does not publish partial config' "$conf"
+printf '# termnav-hc-native-tabs-v1\n[keys]\ndetach = ["prefix+d", "prefix+q"]\n' >"$fixture/profile.toml"
+_assert_exit 'profile initialization succeeds' 0 "$(
+  _merge >/dev/null
+  echo $?
+)"
+_assert_contains 'seed contains independent UI defaults' 'ui.sidebar_start_collapsed = true' "$(cat "$conf")"
+_assert_contains 'seed enables native Core TUI notifications' 'ui.toast.delivery = "herdr"' "$(cat "$conf")"
+_assert_contains 'seed includes the Termnav Core profile' 'detach = ["prefix+d", "prefix+q"]' "$(cat "$conf")"
+cat >"$fixture/attach" <<'EOF'
+#!/usr/bin/env bash
+[[ $1 == --hc && ${2##*/} == hc-tui && -x $2 ]] || exit 1
+shift 2
+printf 'supervised %s\n' "$*"
+EOF
+chmod +x "$fixture/attach"
+if command -v python3 >/dev/null 2>&1; then
+  # The supervisor only owns interactive marked-profile attachments; it
+  # must never wrap the version probe or a client from an older provider.
+  _pty() {
+    HOME=$home XDG_CONFIG_HOME=$fixture/xdg PATH="$bin:$DOT_TEST_SYSTEM_PATH" \
+      TEST_HC_PROFILE=$fixture/profile.toml TEST_HC_HELPER=$1 python3 - "$bin/hc-tui" "${@:2}" <<'PY'
+import errno
+import os
+import pty
+import subprocess
+import sys
+
+master, slave = pty.openpty()
+with subprocess.Popen(sys.argv[1:], stdin=slave, stdout=slave, stderr=slave) as child:
+    os.close(slave)
+    child.wait(timeout=5)
+    output = bytearray()
+    while True:
+        try:
+            chunk = os.read(master, 4096)
+        except OSError as exc:
+            if exc.errno == errno.EIO:
+                break
+            raise
+        if not chunk:
+            break
+        output.extend(chunk)
+    os.close(master)
+    sys.stdout.write(output.decode().replace("\r\n", "\n"))
+    sys.exit(child.returncode)
+PY
+  }
+  _assert_eq 'interactive marked profile uses matching supervisor' 'supervised --session example' \
+    "$(_pty "$fixture/attach" --session example)"
+  _assert_eq 'version probe never invokes supervisor' 'hc-tui 0.1.58' \
+    "$(_pty "$fixture/attach" --version)"
+  _assert_eq 'older provider without supervisor retains direct attach' "$conf"$'\n1\n--session example' \
+    "$(_pty "$fixture/missing" --session example)"
+fi
+printf 'onboarding = true\n' >"$conf"
+_assert_exit 'second merge respects client settings' 0 "$(
+  _merge >/dev/null
+  echo $?
+)"
+_assert_eq 'client settings retained byte for byte' 'onboarding = true' "$(cat "$conf")"
+_assert_eq 'legacy configuration still unchanged' 'legacy config sentinel' "$(cat "$legacy")"
+
+_doctor() (
+  export DOT_DOCTOR_RESULT_FILE=$fixture/doctor.tsv
+  _test_load_dot_doctor_api "$source_home" || return
+  export HOME=$home XDG_CONFIG_HOME=$fixture/xdg PATH="$bin:$DOT_TEST_SYSTEM_PATH"
+  unset TERMUX_VERSION ANDROID_ROOT PREFIX
+  [[ ${OSTYPE:-} != linux-android* ]] || OSTYPE=linux-gnu
+  # Fixture commands implement no server operations.
+  # shellcheck disable=SC2329
+  dot_doctor_run_bounded() {
+    shift
+    "$@"
+  }
+  # shellcheck source=/dev/null
+  . "$source_home/.local/lib/dotfiles/doctor.d/49-hc-stack.sh" || return
+  doctor || return
+  cat "$DOT_DOCTOR_RESULT_FILE"
+)
+doctor_output=$(_doctor)
+_assert_contains 'doctor finds the pinned Core executable' 'hc executable' "$doctor_output"
+_assert_contains 'doctor finds the pinned client executable' 'hc-tui executable' "$doctor_output"
+_assert_contains 'doctor confirms independent configuration' 'independent Core TUI config' "$doctor_output"
+_assert_eq 'doctor cannot change initialized client settings' 'onboarding = true' "$(cat "$conf")"
+rm "$conf"
+ln "$legacy" "$conf"
+_assert_contains 'doctor detects an unsafe link to legacy configuration' 'Core TUI config is linked' "$(_doctor)"
+rm "$conf"
+
+for dep in hc hc-tui; do
+  _assert_exit "$dep: remove owns only its payload" 0 "$(
+    _hook "$dep" "$fixture/$dep.tar.gz" uninstall
+    echo $?
+  )"
+  _assert_file_missing "$dep: managed command removed" "$bin/$dep"
+  printf 'user-owned replacement\n' >"$bin/$dep"
+  _assert_exit "$dep: repeated removal succeeds" 0 "$(
+    _hook "$dep" "$fixture/$dep.tar.gz" uninstall
+    echo $?
+  )"
+  _assert_eq "$dep: user replacement preserved" 'user-owned replacement' "$(cat "$bin/$dep")"
+done
+
+_test_summary

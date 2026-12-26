@@ -92,7 +92,7 @@ set_prompt() {
   # Readline redraws only the final line on resize. Without a prompt marker
   # there, that line's `$` can overwrite a cell while still in input mode.
   local continuation=''
-  if __prompt_marks_owner herdr; then
+  if __prompt_marks_owner herdr || __prompt_marks_owner ghostty; then
     continuation='\[\e]133;P;k=c\a\]'
   fi
   PS1="${exit_code}"'\[\033[2m\]\u@'"$host"'\[\033[0m\]:\[\033[1;36m\]\w\[\033[0m\]$(__git_prompt)${__cmd_time}\n'"$continuation"'\[\033[01;$(( __cmd_exit ? 31 : 32 ))m\]\$\[\033[0m\] '
@@ -103,7 +103,7 @@ set_prompt() {
       PS1="\[\e]0;\u@$host: \w\a\]$PS1"
       ;;
   esac
-  # Wrap marks so readline counts them as zero-width. Only Herdr needs the
+  # Wrap marks so readline counts them as zero-width. Herdr and Core need the
   # input boundary and continuation marks to distinguish PS2 from input.
   if __prompt_marks_owner tmux; then
     PS1="\[\e]133;A\a\]$PS1"

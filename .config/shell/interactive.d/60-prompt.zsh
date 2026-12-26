@@ -157,11 +157,11 @@ set_prompt() {
       PROMPT=$'%{\e]0;%n@'"${host}"$': %~\a%}'"$PROMPT"
       ;;
   esac
-  # Wrap marks so ZLE counts them as zero-width. Only Herdr needs the input
+  # Wrap marks so ZLE counts them as zero-width. Herdr and Core need the input
   # boundary and continuation marks to distinguish PS2 from input.
   if __prompt_marks_owner tmux; then
     PROMPT=$'%{\e]133;A\a%}'"$PROMPT"
-  elif __prompt_marks_owner herdr; then
+  elif __prompt_marks_owner herdr || __prompt_marks_owner ghostty; then
     local input=$'%{\e]133;B\a%}' continuation=$'%{\e]133;P;k=c\a%}' secondary=${PS2-}
     PROMPT=$'%{\e]133;A\a%}'"$PROMPT$input"
     # set_prompt can run repeatedly, e.g. when changing the hostname alias.

@@ -1,0 +1,210 @@
+# shellcheck shell=bash
+# Shared installer for the two pinned Core releases. The legacy Herdr
+# installer is independent. The platform check covers the same four targets.
+# shellcheck source=/dev/null
+. "$HOME/.local/lib/dotfiles/herdr.sh" || return
+
+_HC_LAUNCHER=$HOME/.local/lib/dotfiles/hc-tui-launch
+
+_hc_locations() {
+  local payloads public_bin
+  payloads=$(shdeps_install_dir) || return
+  public_bin=$(shdeps_bin_dir) || return
+  [[ $payloads == /* && $public_bin == /* ]] || return 1
+  HC_NAME=$1
+  case $HC_NAME in
+    hc)
+      HC_REPO=herdrdev/herdr-core
+      HC_MEMBER=herdr-core
+      HC_ENTRY=herdr-core
+      ;;
+    hc-tui)
+      HC_REPO=followcat/hc-tui
+      HC_MEMBER=./hc-tui
+      HC_ENTRY=launch
+      ;;
+    *) return 1 ;;
+  esac
+  HC_ROOT=${payloads%/}/$HC_REPO
+  HC_PUBLIC=${public_bin%/}/$HC_NAME
+  HC_BINARY=$HC_ROOT/${HC_MEMBER##*/}
+}
+
+_hc_prepare() {
+  local target=$2 triple
+  _hc_locations "$1" || return
+  HC_PIN=$(awk -v name="$HC_NAME" '$1 == name && NF == 2 {print $2}' "$_HC_LOCK") || return
+  [[ $HC_PIN =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+  read -r HC_ARCHIVE_SHA HC_BINARY_SHA <<<"$(awk -v name="$HC_NAME" -v target="$target" \
+    '$1 == name && $2 == target && NF == 4 {print $3, $4}' "$_HC_LOCK")" || return
+  [[ $HC_ARCHIVE_SHA =~ ^[0-9a-f]{64}$ && $HC_BINARY_SHA =~ ^[0-9a-f]{64}$ ]] || return 1
+  case $HC_NAME in
+    hc)
+      HC_TAG=$HC_PIN
+      HC_ASSET="herdr-core-$target.tar.gz"
+      HC_URL="https://releases.herdr.dev/core/$HC_TAG/$HC_ASSET"
+      ;;
+    hc-tui)
+      HC_TAG=v$HC_PIN
+      case $target in
+        linux-*) triple="${target#linux-}-unknown-linux-musl" ;;
+        macos-*) triple="${target#macos-}-apple-darwin" ;;
+        *) return 1 ;;
+      esac
+      HC_ASSET="hc-tui-$HC_PIN-$triple.tar.gz"
+      HC_URL="https://github.com/$HC_REPO/releases/download/$HC_TAG/$HC_ASSET"
+      ;;
+  esac
+}
+
+_hc_sha_matches() {
+  local actual
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual=$(sha256sum <"$1") || return
+  else
+    actual=$(shasum -a 256 <"$1") || return
+  fi
+  [[ ${actual%%[[:space:]]*} == "$2" ]]
+}
+
+_hc_owned_root() {
+  local mark=$HC_ROOT/.dotfiles-hc-build
+  [[ -d $HC_ROOT && ! -L $HC_ROOT && -f $mark && ! -L $mark ]] &&
+    [[ $(<"$mark") == "$HC_NAME" ]]
+}
+
+_hc_owned_link() {
+  [[ -L $HC_PUBLIC && $(readlink "$HC_PUBLIC") == "$HC_ROOT/$HC_ENTRY" ]]
+}
+
+_hc_reports_version() {
+  local actual
+  actual=$("$1" --version 2>/dev/null) || return
+  [[ $actual == "$HC_NAME $HC_PIN" ]]
+}
+
+_hc_current() {
+  _hc_owned_root && _hc_owned_link && [[ -f $HC_BINARY && ! -L $HC_BINARY && -x $HC_BINARY ]] &&
+    _hc_sha_matches "$HC_BINARY" "$HC_BINARY_SHA" && _hc_reports_version "$HC_BINARY" || return
+  if [[ $HC_NAME == hc-tui ]]; then
+    [[ -f $HC_ROOT/launch && ! -L $HC_ROOT/launch && -x $HC_ROOT/launch ]] &&
+      cmp -s "$_HC_LAUNCHER" "$HC_ROOT/launch"
+  fi
+}
+
+_hc_folder_asset() {
+  [[ -n ${SHDEPS_RELEASE_DIR:-} ]] || return 1
+  REPLY=${SHDEPS_RELEASE_DIR%/}/$HC_REPO/$HC_TAG/$HC_ASSET
+}
+
+_hc_kept() {
+  _hc_folder_asset && [[ ! -e $REPLY ]] && _hc_owned_root && _hc_owned_link &&
+    [[ -f $HC_BINARY && ! -L $HC_BINARY && -x $HC_BINARY ]] &&
+    "$HC_PUBLIC" --version >/dev/null 2>&1
+}
+
+exists() {
+  _herdr_target || return 0
+  _hc_prepare "$1" "$REPLY" && { _hc_current || _hc_kept; }
+}
+
+version() {
+  _herdr_target && _hc_prepare "$1" "$REPLY" || return 1
+  if _hc_current; then
+    printf '%s\n' "$HC_TAG"
+  elif _hc_kept; then
+    "$HC_PUBLIC" --version
+  else
+    return 1
+  fi
+}
+
+install() (
+  _herdr_target || return 0
+  if ! _hc_prepare "$1" "$REPLY"; then
+    shdeps_warn '  Core: no supported pinned asset; check hc-stack-build.lock'
+    return 1
+  fi
+  if [[ -e $HC_PUBLIC || -L $HC_PUBLIC ]] && ! _hc_owned_link; then
+    # hc-tui also needs our wrapper, so even a matching unmanaged binary
+    # must remain under its owner's control.
+    shdeps_warn "  preserving unmanaged $HC_NAME command: $HC_PUBLIC"
+    return 1
+  fi
+  if [[ -e $HC_ROOT || -L $HC_ROOT ]] && ! _hc_owned_root; then
+    shdeps_warn "  preserving unmanaged $HC_NAME payload directory: $HC_ROOT"
+    return 1
+  fi
+
+  local parent=${HC_ROOT%/*} stage executable archive
+  umask 077
+  mkdir -p -- "$parent" || return
+  stage=$(mktemp -d "$parent/.hc-download.XXXXXX") || return
+  trap 'rm -rf -- "$stage"' EXIT
+  executable=$stage/program
+  archive=$stage/release.tar.gz
+  if _hc_folder_asset; then
+    if ! cp -- "$REPLY" "$archive" 2>/dev/null; then
+      # A forced offline update should also preserve an existing build
+      # when its archive was deliberately omitted.
+      _hc_kept && return 0
+      shdeps_warn "  $HC_NAME: the pinned program is not in the release folder"
+      return 1
+    fi
+  else
+    curl --proto '=https' --proto-redir '=https' --fail --location --silent --show-error \
+      --retry 2 --max-time 120 --output "$archive" "$HC_URL" || return
+  fi
+  if ! _hc_sha_matches "$archive" "$HC_ARCHIVE_SHA"; then
+    shdeps_warn "  $HC_NAME: pinned archive checksum mismatch"
+    return 1
+  fi
+  # Stream only the pinned executable member. No archive path, link or
+  # permission is materialized in the filesystem.
+  tar -xOzf "$archive" "$HC_MEMBER" >"$executable" || return
+  if ! _hc_sha_matches "$executable" "$HC_BINARY_SHA"; then
+    shdeps_warn "  $HC_NAME: pinned executable checksum mismatch"
+    return 1
+  fi
+  chmod 0755 "$executable" || return
+  if ! _hc_reports_version "$executable"; then
+    shdeps_warn "  $HC_NAME: downloaded executable does not run as $HC_NAME $HC_PIN"
+    return 1
+  fi
+  if [[ $HC_NAME == hc-tui ]]; then
+    cp -- "$_HC_LAUNCHER" "$stage/launch" &&
+      chmod 0755 "$stage/launch" || return
+  fi
+  if ! _hc_owned_root; then
+    mkdir -m 0700 -- "$HC_ROOT" || return
+    if ! printf '%s\n' "$HC_NAME" >"$HC_ROOT/.dotfiles-hc-build"; then
+      rm -f -- "$HC_ROOT/.dotfiles-hc-build"
+      rmdir -- "$HC_ROOT" 2>/dev/null || :
+      return 1
+    fi
+  fi
+  [[ ! -d $HC_BINARY && ! -L $HC_BINARY ]] || return 1
+  if [[ $HC_NAME == hc-tui ]]; then
+    [[ ! -d $HC_ROOT/launch && ! -L $HC_ROOT/launch ]] || return 1
+    mv -f -- "$stage/launch" "$HC_ROOT/launch" || return
+  fi
+  mv -f -- "$executable" "$HC_BINARY" || return
+  _hc_owned_link && return 0
+  mkdir -p -- "${HC_PUBLIC%/*}" || return
+  [[ ! -e $HC_PUBLIC && ! -L $HC_PUBLIC ]] || return 1
+  ln -s -- "$HC_ROOT/$HC_ENTRY" "$HC_PUBLIC"
+)
+
+uninstall() {
+  [[ $EUID != 0 ]] || return 0
+  _hc_locations "$1" || return
+  _hc_owned_root || return 0
+  if _hc_owned_link; then
+    rm -f -- "$HC_PUBLIC" || return
+  fi
+  rm -f -- "$HC_BINARY" "$HC_ROOT/.dotfiles-hc-build" || return
+  if [[ $HC_NAME == hc-tui ]]; then
+    rm -f -- "$HC_ROOT/launch" || return
+  fi
+  rmdir -- "$HC_ROOT" 2>/dev/null || :
+}

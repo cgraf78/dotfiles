@@ -1442,6 +1442,35 @@ for mark_shell in bash zsh; do
     '133;' "$(mark_run vscode pane-1)"
   _assert_not_contains "$mark_shell: Herdr name alone is insufficient for markers" \
     '133;' "$(mark_run herdr '')"
+
+  # Core uses a native ghostty terminal identity, which only applies to a
+  # shell in an actual Core terminal. A private inert socket is sufficient
+  # to exercise the ownership check without starting a live backend.
+  if command -v python3 >/dev/null 2>&1; then
+    core_socket=$(_tmpdir)/hc.sock
+    python3 - "$core_socket" <<'PY'
+import socket
+import sys
+with socket.socket(socket.AF_UNIX) as server:
+    server.bind(sys.argv[1])
+PY
+    core_run() {
+      TERM=xterm-256color TERM_PROGRAM="$1" HC_TERMINAL_ID="$2" HC_TERMINAL_SOCKET="$3" \
+        TMUX=/tmp/mark-test HERDR_PANE_ID='' "$mark_shell" "${mark_args[@]}" -c "$mark_script" _ \
+        "$REAL_HOME/.config/shell/interactive.d/59-prompt.sh" \
+        "$REAL_HOME/.config/shell/interactive.d/60-prompt.$mark_shell"
+    }
+    core_output=$(core_run ghostty t1 "$core_socket")
+    _assert_eq "$mark_shell: Core starts prompt zone" "$mark_a" "${core_output:0:${#mark_a}}"
+    _assert_contains "$mark_shell: Core marks input" "$mark_b"$'\nPS2=' "$core_output"
+    _assert_contains "$mark_shell: Core marks continuation input" "PS2=${mark_p}test continuation> ${mark_b}" "$core_output"
+    _assert_eq "$mark_shell: Core marks output start" $'\e]133;C\a' "${core_output##*$'\n'}"
+    _assert_not_contains "$mark_shell: missing Core terminal identity" '133;' "$(core_run ghostty '' "$core_socket")"
+    _assert_not_contains "$mark_shell: missing Core socket" '133;' "$(core_run ghostty t1 "$core_socket.missing")"
+    _assert_not_contains "$mark_shell: leaked Core identity in another terminal" '133;' "$(core_run vscode t1 "$core_socket")"
+    _assert_not_contains "$mark_shell: nested tmux keeps its own mark format" "$mark_b" "$(core_run tmux t1 "$core_socket")"
+    unset -f core_run
+  fi
 done
 unset -f mark_run
 
