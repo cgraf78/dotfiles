@@ -1043,7 +1043,15 @@ if command -v zsh >/dev/null 2>&1; then
   echo "=== prompt: zsh async worker lifecycle ==="
 
   ASYNC60="$TEST_TMPDIR/prompt.zsh"
-  ASYNC_ENV=(env -u XDG_RUNTIME_DIR TMPDIR="$TEST_TMPDIR")
+  # A stand-in that notes each use of `rm`, for the checks at the end.
+  ASYNC_BIN="$TEST_TMPDIR/async-bin"
+  ASYNC_RM_LOG="$TEST_TMPDIR/async-rm.log"
+  mkdir -p "$ASYNC_BIN"
+  printf '#!/bin/sh\necho rm >>"%s"\nexec "%s" "$@"\n' \
+    "$ASYNC_RM_LOG" "$(command -v rm)" >"$ASYNC_BIN/rm"
+  chmod +x "$ASYNC_BIN/rm"
+  : >"$ASYNC_RM_LOG"
+  ASYNC_ENV=(env -u XDG_RUNTIME_DIR TMPDIR="$TEST_TMPDIR" PATH="$ASYNC_BIN:$PATH")
 
   async_defs=$(zsh -f -c '. "$1"; (( $+functions[__git_prompt_async_start] )) && print DEFS-OK' \
     _ "$ASYNC60" 2>/dev/null)
@@ -1182,6 +1190,35 @@ if command -v zsh >/dev/null 2>&1; then
     _fail "async: zshexit removes a mid-flight pidfile"
   else
     _pass "async: zshexit removes a mid-flight pidfile"
+  fi
+
+  # The cases above removed a pidfile on a cancel, in the callback and at exit.
+  if zsh -f -c 'zmodload -F zsh/files b:zf_rm' 2>/dev/null; then
+    _assert_eq "async: removing the pidfile starts no program" "" "$(<"$ASYNC_RM_LOG")"
+  else
+    printf 'SKIP: async: removing the pidfile starts no program (no zsh/files here)\n'
+  fi
+
+  # A zsh without the module still cleans up.
+  : >"$ASYNC_RM_LOG"
+  # shellcheck disable=SC2016 # $-expansions belong to the zsh -c body.
+  async_plain_out=$("${ASYNC_ENV[@]}" zsh -f -c '
+    zmodload() { [[ "$*" == *zsh/files* ]] && return 1; builtin zmodload "$@"; }
+    . "$1" >/dev/null 2>&1
+    print x >$__git_prompt_pidfile
+    print "PF=$__git_prompt_pidfile"
+  ' _ "$ASYNC60" 2>/dev/null)
+  async_plain_pf=${async_plain_out#PF=}
+  _assert_eq "async: without the module, exit removes the pidfile too" \
+    "removed" "$([[ -n $async_plain_pf && ! -e $async_plain_pf ]] && echo removed)"
+  _assert_contains "async: without the module, rm does it" "rm" "$(<"$ASYNC_RM_LOG")"
+
+  if command -v python3 >/dev/null 2>&1; then
+    _assert_eq "async: a shell that loses its reader while printing ends" "ended" \
+      "$("${ASYNC_ENV[@]}" python3 "${BASH_SOURCE[0]%/*}/support/prompt-hangup.py" \
+        "$(command -v zsh)" "$ASYNC60" 2>&1)"
+  else
+    printf 'SKIP: async: a shell that loses its reader while printing ends (no python3)\n'
   fi
 fi
 
