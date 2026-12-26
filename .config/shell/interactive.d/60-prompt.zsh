@@ -20,6 +20,17 @@ __git_prompt_pwd=""
 __git_prompt_token=""
 __git_prompt_pidfile="${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/dot-git-prompt-async.$$.pid"
 
+# Remove the pidfile without starting a program. zsh runs its exit hook inside
+# the signal handler when a closed window or connection ends it. On macOS, a
+# child started there while the shell was printing waits forever for the lock
+# on the output, and the shell waits for the child. The builtin is also faster,
+# and this runs at every prompt.
+if zmodload -F zsh/files b:zf_rm 2>/dev/null; then
+  __git_prompt_pidfile_cleanup() { zf_rm -f "$__git_prompt_pidfile" 2>/dev/null; }
+else
+  __git_prompt_pidfile_cleanup() { rm -f "$__git_prompt_pidfile" 2>/dev/null; }
+fi
+
 # Cancel any pending async git prompt computation, killing the orphaned
 # worker subshell. The worker self-reports pid:token to a $$-scoped pidfile;
 # the token must match the current cycle or the entry is stale (a recycled
@@ -42,7 +53,7 @@ __git_prompt_async_cancel() {
         *) kill "$_reported" 2>/dev/null ;;
       esac
     fi
-    rm -f "$__git_prompt_pidfile" 2>/dev/null
+    __git_prompt_pidfile_cleanup
   fi
   __git_prompt_token=""
 }
@@ -73,14 +84,8 @@ __git_prompt_async_callback() {
   # The worker exited; its pidfile entry is stale. Drop the token so a later
   # cancel cannot match it against a recycled pid.
   __git_prompt_token=""
-  rm -f "$__git_prompt_pidfile" 2>/dev/null
+  __git_prompt_pidfile_cleanup
   zle && zle reset-prompt
-}
-
-# Backstop: normal cycles unlink the pidfile in cancel/callback, but a shell
-# that exits mid-flight would otherwise litter one tiny file per session.
-__git_prompt_pidfile_cleanup() {
-  rm -f "$__git_prompt_pidfile" 2>/dev/null
 }
 
 # Command timing via zsh preexec/precmd hooks.
@@ -127,6 +132,8 @@ add-zsh-hook preexec __title_preexec
 add-zsh-hook preexec __prompt_mark_preexec
 add-zsh-hook precmd __prompt_precmd
 add-zsh-hook precmd __git_prompt_async_start
+# Backstop: normal cycles unlink the pidfile in cancel/callback, but a shell
+# that exits mid-flight would otherwise litter one tiny file per session.
 add-zsh-hook zshexit __git_prompt_pidfile_cleanup
 
 # Set PROMPT with exit status, user@host:path, git info, timing, and a second line.
