@@ -353,6 +353,10 @@ current pane's directory, and `prefix R` reloads the config.
 `prefix X` closes the current window and every pane in it after asking, the
 way `prefix x` closes one pane (tmux's own `prefix &` still works too).
 
+`prefix d` leaves tmux with everything still running. tmux's default
+`prefix C-z` (suspend the client) is unbound: where no shell can take the
+terminal back, such as `ssh -t HOST tmux attach`, it freezes the terminal.
+
 `prefix !` (tmux's default) breaks the current pane out into its own window.
 `prefix j` sends the current pane into a window chosen from a tree, and
 `prefix J` pulls a chosen pane in beside the current one, so a pane can be

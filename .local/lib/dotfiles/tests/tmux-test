@@ -926,6 +926,14 @@ if $tmux_usable; then
       '' "$(printf '%s\n' "$prefix_keys" | awk '$4 == "W"')"
     _assert_eq "tmux: runtime unbinds prefix p along with prefix n's next-window" \
       '' "$(printf '%s\n' "$prefix_keys" | awk '$4 == "p"')"
+    # A suspended client freezes a terminal that has no shell to return to. The
+    # check of prefix d shows that the list these two read is not empty.
+    _assert_not_contains 'tmux: runtime has no prefix key that suspends the client' \
+      'suspend-client' "$prefix_keys"
+    _assert_eq 'tmux: runtime leaves prefix C-z unbound' \
+      '' "$(printf '%s\n' "$prefix_keys" | awk '$4 == "C-z"')"
+    _assert_contains 'tmux: runtime keeps prefix d to detach' \
+      'detach-client' "$(printf '%s\n' "$prefix_keys" | awk '$4 == "d"')"
     _assert_contains 'tmux: runtime prefix n opens the task menu' \
       'New task window' "$(printf '%s\n' "$prefix_keys" | awk '$4 == "n"')"
     _assert_contains 'tmux: runtime prefix X confirms, then closes the window' \
