@@ -25,6 +25,7 @@ LIMIT = 20
 LOG = WORK / "saved"
 GATE = WORK / "gate"
 SAVER = WORK / "saver"
+FORM = WORK / "form"
 PROMPT = b"READY> "
 # Lines that leave a status other than 0 when the shell stays.
 RESULTS = {"logout": 1}
@@ -35,6 +36,10 @@ case "$1 $2" in
   "history end") echo "end $4" >>'{LOG}'; exit ;;
   *) exit 0 ;;
 esac
+# A version saves only what its own hook passes.
+form=$(cat '{FORM}')
+case "$3 $ATUIN_SHELL" in $form) ;; *) exit 2 ;; esac
+[ "$3" = -- ] || shift
 echo $$ >'{SAVER}'
 tries=0
 while [ ! -e '{GATE}' ] && [ $tries -lt 300 ]; do sleep 0.1; tries=$((tries + 1)); done
@@ -42,31 +47,37 @@ shift 3
 printf '%s\\n' "$*" >>'{LOG}'
 echo an-id
 """
+# How the hook of an Atuin version saves a command, and a pattern for what its
+# program gets by that: the first option and ATUIN_SHELL.
+OLD = ('atuin history start -- "$1"', "-- *")
+QUIET = ('atuin history start -- "$1" 2>/dev/null', "-- *")
+NEW = ('ATUIN_SHELL=zsh atuin history start --hook -- "$1" 2>/dev/null', "--hook zsh")
+UNKNOWN = ('ATUIN_SHELL=zsh atuin history start --later -- "$1"', "--later zsh")
 # What `atuin init zsh` prints, as far as saving a command goes.
 # A login shell's system files may have set another PATH.
-RC = f"""
-path=('{WORK / "bin"}' $path)
+RC = """
+path=('@BIN@' $path)
 PS1='READY> '
 unsetopt zle
 autoload -Uz add-zsh-hook
-_tool_init() {{
-  _atuin_preexec() {{
+_tool_init() {
+  _atuin_preexec() {
     local id
-    id=$(atuin history start -- "$1")
+    id=$(@SAVE@)
     export ATUIN_HISTORY_ID="$id"
-  }}
-  _atuin_precmd() {{
+  }
+  _atuin_precmd() {
     local EXIT="$?"
-    [[ -z "${{ATUIN_HISTORY_ID:-}}" ]] && return
+    [[ -z "${ATUIN_HISTORY_ID:-}" ]] && return
     atuin history end --exit $EXIT -- $ATUIN_HISTORY_ID
     export ATUIN_HISTORY_ID=""
-  }}
+  }
   add-zsh-hook preexec _atuin_preexec
   add-zsh-hook precmd _atuin_precmd
-}}
-. '{PART}'
+}
+. '@PART@'
 # A reload of the shell reads the file again.
-. '{PART}'
+. '@PART@'
 """
 
 
@@ -264,12 +275,23 @@ def check_ssh(env: dict[str, str]) -> None:
         server.wait()
 
 
+def use(form: tuple[str, str]) -> None:
+    """Install the hook of one Atuin version."""
+    call, expected = form
+    words = {"@BIN@": str(WORK / "bin"), "@PART@": PART, "@SAVE@": call}
+    text = RC
+    for word, value in words.items():
+        text = text.replace(word, value)
+    (WORK / ".zshrc").write_text(text)
+    FORM.write_text(expected)
+
+
 def main() -> None:
     (WORK / "bin").mkdir(parents=True)
     atuin = WORK / "bin" / "atuin"
     atuin.write_text(ATUIN)
     atuin.chmod(0o755)
-    (WORK / ".zshrc").write_text(RC)
+    use(OLD)
     env = {
         "PATH": f"{WORK / 'bin'}:{os.environ['PATH']}",
         "HOME": str(WORK),
@@ -297,6 +319,16 @@ def main() -> None:
             with contextlib.suppress(ProcessLookupError):
                 os.kill(int(stopped.read_text()), signal.SIGKILL)
     check_ssh(env)
+
+    use(QUIET)
+    check("atuin 18.13: exit", shell, env, ["true", "exit 3"], 3)
+    use(NEW)
+    check("atuin 18.18: exit", shell, env, ["exit"], 0)
+    check("atuin 18.18: exit with a status", shell, env, ["true", "exit 3"], 3)
+    check("atuin 18.18: logout", login, env, ["logout"], 0)
+    check("atuin 18.18: exit in a longer line", shell, env, ["exit; true"], 0, True)
+    use(UNKNOWN)
+    check("atuin with an unknown hook: exit", shell, env, ["true", "exit 3"], 3, True)
 
 
 main()

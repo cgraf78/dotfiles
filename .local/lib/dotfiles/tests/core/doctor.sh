@@ -1606,6 +1606,72 @@ SH
       $'skip\ttermnav zsh integration' "$integ_healthy"
   fi
 
+  # The exit check asks the installed Atuin for its hook: known forms, one that
+  # is new, setups that fail or print nothing, and one that hangs.
+  if command -v zsh >/dev/null 2>&1; then
+    integ_atuin=$(_tmpdir)
+    cp "$REAL_HOME/.local/lib/dotfiles/zsh-atuin-exit.zsh" \
+      "$integ_home/.local/lib/dotfiles/zsh-atuin-exit.zsh"
+    # atuin_exit_row COMMAND [DEADLINE]: the check's row with COMMAND as Atuin.
+    atuin_exit_row() {
+      printf '#!/bin/sh\n%s\n' "$1" >"$integ_atuin/atuin"
+      chmod +x "$integ_atuin/atuin"
+      HOME=$integ_home PATH=$integ_atuin:$PATH _DR_ATUIN_DEADLINE=${2:-10} \
+        _doctor_records _dr_check_atuin_exit 2>/dev/null
+    }
+    # atuin_hook_row CALL: the same with an Atuin whose hook runs CALL.
+    atuin_hook_row() {
+      # shellcheck disable=SC2016 # The hook's own variables.
+      printf '_atuin_preexec() {\n  local id\n  id=$(%s)\n}\n' "$1" \
+        >"$integ_atuin/setup.zsh"
+      printf 'atuin start-more\n' >>"$integ_atuin/setup.zsh"
+      atuin_exit_row "echo \"\$1\" >>'$integ_atuin/calls'; cat '$integ_atuin/setup.zsh'"
+    }
+    # shellcheck disable=SC2016 # Text of a hook.
+    {
+      _assert_contains "integrations: the exit check knows Atuin's older hook" \
+        $'ok\tatuin exit integration' \
+        "$(atuin_hook_row 'atuin history start -- "$1"')"
+      _assert_contains "integrations: the exit check knows the hook of Atuin 18.13" \
+        $'ok\tatuin exit integration' \
+        "$(atuin_hook_row 'atuin history start -- "$1" 2>/dev/null')"
+      _assert_contains "integrations: the exit check knows the hook of Atuin 18.18" \
+        $'ok\tatuin exit integration' \
+        "$(atuin_hook_row 'ATUIN_SHELL=zsh atuin history start --hook -- "$1" 2>/dev/null')"
+      _assert_contains "integrations: an unknown hook of Atuin warns" \
+        $'warn\tatuin exit integration inactive' \
+        "$(atuin_hook_row 'atuin history start --later -- "$1"')"
+    }
+    _assert_eq "integrations: the exit check starts Atuin only for its setup" \
+      init "$(sort -u "$integ_atuin/calls")"
+    rm "$integ_home/.local/lib/dotfiles/zsh-atuin-exit.zsh"
+    _assert_contains "integrations: a missing file of ours is not Atuin's fault" \
+      "run 'dot update' to restore" "$(atuin_hook_row 'atuin history start')"
+    _assert_contains "integrations: a failing Atuin is no verdict" \
+      $'warn\tatuin exit integration unchecked' "$(atuin_exit_row 'exit 1')"
+    _assert_contains "integrations: an Atuin without output is no verdict" \
+      $'warn\tatuin exit integration unchecked' "$(atuin_exit_row 'exit 0')"
+    _assert_contains "integrations: a hanging Atuin is cut off" \
+      $'warn\tatuin exit integration timed out' "$(atuin_exit_row "exec sleep 32.$$" 1)"
+    _assert_eq "integrations: the hanging Atuin does not outlive the check" "" \
+      "$(
+        # shellcheck disable=SC2009 # pgrep -x matches names, not full args.
+        ps -A -o args= 2>/dev/null | grep -x "sleep 32.$$" || true
+      )"
+    atuin_exit_row 'exit 1' >/dev/null
+    _assert_contains "integrations: the whole check includes the exit of Atuin" \
+      $'warn\tatuin exit integration unchecked' \
+      "$(HOME=$integ_home PATH=$integ_atuin:$integ_bin:$PATH \
+        _doctor_records _dr_check_shell_integrations 2>/dev/null)"
+    rm "$integ_atuin/atuin"
+    ln -s "$(command -v zsh)" "$integ_atuin/zsh"
+    ln -s "$(command -v cat)" "$integ_atuin/cat"
+    _assert_contains "integrations: without Atuin the exit check is skipped" \
+      $'skip\tatuin exit integration' \
+      "$(PATH=$integ_atuin _doctor_records _dr_check_atuin_exit 2>/dev/null)"
+    unset -f atuin_exit_row atuin_hook_row
+  fi
+
   # An asset that hangs is cut off at the deadline, with timeout(1) and
   # with the native supervisor, and nothing it started outlives the check.
   cp "$integ_home/share/termnav-asset.sh" "$integ_home/share/termnav-asset.sh.ok"

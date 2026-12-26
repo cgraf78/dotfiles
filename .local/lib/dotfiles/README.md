@@ -22,6 +22,9 @@ those interfaces execute.
 - `shell-grok-rc.sh` detects and strips the Grok installer block in the thin
   shell loaders; the `grok-rc` merge hook and the dev overlay's grok/agent
   wrappers strip, `dot doctor` only reports.
+- `zsh-atuin-exit.zsh` lets `exit` end a zsh without waiting for Atuin. It
+  lists the forms of Atuin's hook that it knows; `dot doctor` warns when the
+  installed Atuin uses another one.
 - `worktree-gc.sh` implements the `dot-worktree-gc` command: discovery, the
   age policy, and empty or orphaned directories, with every per-repository
   branch and checkout decision delegated to `git cleanup-repo` (git-tools).
