@@ -12,8 +12,13 @@
 # deliberately not a signal: other hooks write there whether or not the agent
 # is installed, so our own files would keep themselves alive.
 
-# One entry per row: `<agent> TAB <kind> TAB <value>`, with HOME expanded.
+# One entry per row: `<agent> TAB <kind> TAB <value>`, with HOME expanded. The
+# manifest of the last update adds two kinds: `seen`, a place where an update
+# found the agent, and `gone`, an agent that two updates in a row missed.
 _DOT_AGENT_ROWS=()
+
+# Where the last _dot_agent_presence that answered 0 found the agent.
+_DOT_AGENT_FOUND=''
 
 # Set REPLY to the agent that reads a target file, or fail when none is known.
 _dot_agent_for_target() {
@@ -74,6 +79,20 @@ _dot_agent_load() {
       _DOT_AGENT_ROWS+=("$agent"$'\t'"$kind"$'\t'"$value")
     done <<<"$text"
   done
+  _dot_agent_load_records
+}
+
+# Add what the last update knew. Without a manifest there is nothing to add, and
+# then no agent can be absent.
+_dot_agent_load_records() {
+  local kind agent value
+  _dot_agent_rules_manifest_path && [[ -r "$REPLY" ]] || return 0
+  while IFS=$'\t' read -r kind agent value; do
+    case "$kind" in
+      '# agent-seen') _DOT_AGENT_ROWS+=("$agent"$'\tseen\t'"$value") ;;
+      '# agent-gone') _DOT_AGENT_ROWS+=("$agent"$'\tgone\t') ;;
+    esac
+  done <"$REPLY"
 }
 
 # A container can share the home of a host whose agents it cannot see.
@@ -90,17 +109,45 @@ _dot_agent_path_ignored() {
   return 1
 }
 
+# Set REPLY to a path with its directory resolved, so that it stays valid when a
+# link to that directory goes: fnm makes one for every shell.
+_dot_agent_resolve() {
+  local directory
+  directory=$(cd -P -- "${1%/*}/" 2>/dev/null && pwd) || return 1
+  REPLY="${directory%/}/${1##*/}"
+}
+
+# Succeed when nothing is at a path any more. Outside the home its directory must
+# still be there: a missing one can be a volume that is not mounted, and then
+# nothing is known. A directory that cannot be searched proves nothing either.
+_dot_agent_path_gone() {
+  local file="$1" directory="${1%/*}" home
+  [[ ! -e "$file" && ! -L "$file" ]] || return 1
+  while [[ -n "$directory" && ! -d "$directory" ]]; do
+    directory=${directory%/*}
+  done
+  [[ -x "${directory:-/}" ]] || return 1
+  [[ "$directory" != "${file%/*}" ]] || return 0
+  home=$(cd -P -- "$HOME" 2>/dev/null && pwd) || return 1
+  [[ "$directory/" == "$home"/* ]]
+}
+
 # Return 0 when the agent is present, 1 when it is absent, and 2 when this run
 # cannot tell. On 2 a caller must leave things as they are: create nothing and
 # remove nothing. A caller that removes on 1 should want the same answer from
 # two separate runs, because an agent disappears for a moment while its package
 # manager replaces it.
 #
+# Not finding a command proves nothing: a scheduled update or one over plain ssh
+# can have a shorter PATH than a terminal. So absent means that earlier updates
+# found the agent, and that it is gone from every place where they did.
+#
 # Call _dot_agent_load first. An agent without a command or path row is 2.
 _dot_agent_presence() {
   local agent="$1" row kind value directory candidate search
-  local signals=0 unsure=0
-  local -a names=() patterns=() ignored=() directories=()
+  local signals=0 unsure=0 gone=0 proof=0
+  local -a names=() patterns=() ignored=() directories=() seen=()
+  _DOT_AGENT_FOUND=''
 
   for row in "${_DOT_AGENT_ROWS[@]+"${_DOT_AGENT_ROWS[@]}"}"; do
     [[ "$row" == "$agent"$'\t'* ]] || continue
@@ -111,6 +158,8 @@ _dot_agent_presence() {
       command) names+=("$value") signals=1 ;;
       path) patterns+=("$value") signals=1 ;;
       ignore) ignored+=("$value") ;;
+      seen) seen+=("$value") ;;
+      gone) gone=1 ;;
     esac
   done
   ((signals)) || return 2
@@ -129,6 +178,7 @@ _dot_agent_presence() {
       candidate="$directory/$value"
       [[ -f "$candidate" && -x "$candidate" ]] || continue
       _dot_agent_path_ignored "$candidate" "${ignored[@]+"${ignored[@]}"}" && continue
+      _DOT_AGENT_FOUND="$candidate"
       return 0
     done
   done
@@ -139,9 +189,24 @@ _dot_agent_presence() {
   for value in "${patterns[@]+"${patterns[@]}"}"; do
     # shellcheck disable=SC2086 # pattern expansion is the point
     for candidate in $value; do
-      [[ -e "$candidate" ]] && return 0
+      [[ -e "$candidate" ]] || continue
+      _dot_agent_path_ignored "$candidate" "${ignored[@]+"${ignored[@]}"}" && continue
+      _DOT_AGENT_FOUND="$candidate"
+      return 0
     done
   done
+
+  for value in "${seen[@]+"${seen[@]}"}"; do
+    _dot_agent_path_ignored "$value" "${ignored[@]+"${ignored[@]}"}" && continue
+    if [[ -e "$value" ]]; then
+      _DOT_AGENT_FOUND="$value"
+      return 0
+    fi
+    _dot_agent_path_gone "$value" || unsure=1
+    proof=1
+  done
+  # An agent that is gone already needs no more proof.
+  ((proof || gone)) || unsure=1
 
   _dot_agent_in_container && unsure=1
   ((unsure == 0)) || return 2

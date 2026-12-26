@@ -706,9 +706,138 @@ _install_agent "$agent_bin/lone-agent"
 _gone "$shell_path" no "an agent installed again is not gone" 1
 _run_presence "$shell_path"
 _assert_not_contains "agent presence: an agent that is back has no marker" \
-  $'\tlone' "$(<"$manifest")"
+  $'# agent-gone\tlone' "$(<"$manifest")"
 rm -f "$agent_bin/lone-agent" "$manifest"
 _gone "$shell_path" no "without a manifest nothing is gone" 1
+
+# A command that is only missing on this PATH does not make its agent absent.
+_write_agents 'fake command fake-agent'
+_install_agent "$agent_bin/fake-agent"
+rm -f "$manifest" "$agent_target"
+_update "a terminal finds the agent" yes "$shell_path"
+_assert_contains "agent presence: the update records where it was" \
+  $'# agent-seen\tfake\t'"$(cd -P "$agent_bin" && pwd)/fake-agent" "$(<"$manifest")"
+for run in first second third; do
+  _update "a shorter PATH keeps the rules, $run run" yes "$short_path"
+done
+_assert_eq "agent presence: a place is recorded once" 1 \
+  "$(grep -c '^# agent-seen' "$manifest")"
+rm -f "$agent_target"
+_update "a shorter PATH also restores them, because the agent is here" yes "$short_path"
+printf '# agent-seen\tfake\t/another/fake-agent\n' >>"$manifest"
+_run_presence "$short_path" no _dot_agent_rules_check_installed
+_assert_exit "agent presence: doctor does not compare the places" 0 "$?"
+sed '/another/d' "$manifest" >"$manifest.new" && mv "$manifest.new" "$manifest"
+chmod 600 "$manifest"
+_run_presence "$short_path" no _dot_agent_rules_check_installed
+_assert_exit "agent presence: doctor with a shorter PATH agrees" 0 "$?"
+rm -f "$agent_bin/fake-agent"
+_update "an agent that is really gone: one miss with a shorter PATH" yes "$short_path"
+_update "an agent that is really gone: the second miss removes the rules" no "$short_path"
+
+# fnm puts a link to the real directory on PATH for each shell and removes it later.
+real_bin="$fixture_home/versions/1/bin"
+shell_link="$fixture_home/shells/42"
+_install_agent "$real_bin/fake-agent"
+mkdir -p "$fixture_home/shells"
+ln -s "$real_bin" "$shell_link"
+_update "an agent behind a directory of one shell" yes "$shell_link:$short_path"
+rm -f "$shell_link"
+_update "that shell is over: first run" yes "$short_path"
+_update "that shell is over: second run" yes "$short_path"
+rm -rf "$fixture_home/versions"
+_update "its version is removed: one miss" yes "$short_path"
+_update "its version is removed: the second miss" no "$short_path"
+
+# Every place counts until it is empty, not only the one that was found last.
+_write_agents 'fake command fake-agent' 'fake path $HOME/app/agent.txt'
+_install_agent "$agent_bin/fake-agent"
+_update "two places: the command" yes "$shell_path"
+: >"$fixture_home/app/agent.txt"
+_update "two places: the application" yes "$short_path"
+rm -f "$fixture_home/app/agent.txt"
+_update "two places: the application is gone, first run" yes "$short_path"
+_update "two places: the application is gone, second run" yes "$short_path"
+_assert_not_contains "agent presence: a place that is gone is forgotten" \
+  "agent.txt" "$(<"$manifest")"
+rm -f "$agent_bin/fake-agent"
+
+# A place that this run cannot look at is no proof either.
+_write_agents 'fake command fake-agent'
+_unproven_case() {
+  local description="$1" location="$2" run
+  : >"$agent_target"
+  printf 'target-file\t%s\n# agent-seen\tfake\t%s\n' "$agent_target" "$location" >"$manifest"
+  for run in first second third; do
+    _update "$description keeps the rules, $run run" yes "$short_path"
+  done
+}
+_unproven_case "a volume that is not mounted" "$work/volume/bin/fake-agent"
+mkdir -p "$fixture_home/dangling"
+ln -s "$work/no-such-program" "$fixture_home/dangling/fake-agent"
+_unproven_case "a launcher whose program is out of reach" "$fixture_home/dangling/fake-agent"
+if [[ "$(id -u)" -ne 0 ]]; then
+  mkdir -p "$fixture_home/locked/bin"
+  chmod 000 "$fixture_home/locked"
+  _unproven_case "a directory that cannot be searched" "$fixture_home/locked/bin/fake-agent"
+  chmod 700 "$fixture_home/locked"
+fi
+
+# Outside the home a missing directory is no proof, but an empty one is.
+mkdir -p "$work/packages/bin"
+: >"$agent_target"
+printf 'target-file\t%s\n# agent-seen\tfake\t%s\n' \
+  "$agent_target" "$work/packages/bin/fake-agent" >"$manifest"
+_update "a package outside the home is gone: one miss" yes "$short_path"
+_update "a package outside the home is gone: the second miss" no "$short_path"
+
+# Only a place that counts can prove that the agent is gone.
+_write_agents 'fake command fake-agent' 'fake ignore $HOME/wrapper/fake-agent' \
+  'fake path $HOME/wrap*/fake-agent'
+_unproven_case "an ignored place" "$fixture_home/wrapper/fake-agent"
+_install_agent "$fixture_home/wrapper/fake-agent"
+rm -f "$manifest" "$agent_target"
+_update "an ignored wrapper does not count through a path row" no "$short_path"
+rm -rf "$fixture_home/wrapper"
+_write_agents 'fake command fake-agent'
+
+# A container has its own agent and cannot see the place on the host.
+: >"$agent_target"
+printf 'target-file\t%s\n# agent-seen\tfake\t%s\n' \
+  "$agent_target" "$agent_bin/fake-agent" >"$manifest"
+_install_agent "$fixture_home/inside/fake-agent"
+_update "a container finds its own copy" yes "$fixture_home/inside:$short_path" yes
+_assert_contains "agent presence: a container keeps the places of the host" \
+  $'# agent-seen\tfake\t'"$agent_bin/fake-agent" "$(<"$manifest")"
+rm -rf "$fixture_home/inside"
+
+# A PATH directory that cannot be searched can hold the agent, whatever is known.
+if [[ "$(id -u)" -ne 0 ]]; then
+  mkdir -p "$fixture_home/closed"
+  chmod 000 "$fixture_home/closed"
+  short_path="$fixture_home/closed:$short_path"
+  _unproven_case "an unsearchable PATH directory beside a place that is gone" \
+    "$fixture_home/old/fake-agent"
+  short_path="$mock_bin:$DOT_TEST_SYSTEM_PATH"
+  chmod 700 "$fixture_home/closed"
+fi
+
+# The home itself can be a link, while places are recorded without links.
+ln -s "$fixture_home" "$work/home-link"
+_gone_in_linked_home() { HOME="$work/home-link" _dot_agent_path_gone "$linked_place"; }
+linked_place="$(cd -P "$fixture_home" && pwd)/no-such-directory/fake-agent"
+_run_presence "$short_path" no _gone_in_linked_home
+_assert_exit "agent presence: a removed directory in a linked home is proof" 0 "$?"
+
+# Markers of an update before places were recorded.
+rm -f "$agent_target"
+: >"$agent_target"
+printf 'target-file\t%s\n# agent-missing\tfake\n' "$agent_target" >"$manifest"
+_update "an old first miss is no proof" yes "$short_path"
+_update "an old first miss is no proof later" yes "$short_path"
+printf 'target-file\t%s\n# agent-gone\tfake\n' "$agent_target" >"$manifest"
+_update "an old second miss still counts" no "$short_path"
+rm -f "$agent_target" "$manifest"
 
 # Unsure leaves things as they are, however often it is the answer.
 _unsure_case() {

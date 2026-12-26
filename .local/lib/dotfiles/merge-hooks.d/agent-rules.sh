@@ -102,6 +102,29 @@ _dot_agent_rules_was_written() {
   [[ ! -r "$installed" ]] || grep -Fxq -- $'target-file\t'"$target" "$installed"
 }
 
+# Record where an agent was found, now and in earlier updates. Only these places
+# can later prove that it is gone, so they stay until something else shows that
+# the agent is here and they are really gone. A container cannot tell that about
+# the places of the host whose home it shares.
+#
+# Args: $1 = agent, $2 = its presence, right after _dot_agent_presence
+_dot_agent_rules_emit_seen() {
+  local agent="$1" answer="$2" row location found=''
+  if ((answer == 0)) && _dot_agent_resolve "$_DOT_AGENT_FOUND" &&
+    _dot_agent_rules_manifest_field_valid "$REPLY"; then
+    found="$REPLY"
+    printf '# agent-seen\t%s\t%s\n' "$agent" "$found"
+  fi
+  for row in "${_DOT_AGENT_ROWS[@]+"${_DOT_AGENT_ROWS[@]}"}"; do
+    [[ "$row" == "$agent"$'\tseen\t'* ]] || continue
+    location=${row#*$'\tseen\t'}
+    [[ "$location" != "$found" ]] || continue
+    ((answer != 0)) || _dot_agent_in_container ||
+      ! _dot_agent_path_gone "$location" || continue
+    printf '# agent-seen\t%s\t%s\n' "$agent" "$location"
+  done
+}
+
 # Emit a marker for every agent in the table that is absent, and set
 # _DOT_AGENT_RULES_STATE for the target decisions below. An agent is gone only
 # when two updates in a row miss it: a package manager removes a program for a
@@ -125,6 +148,7 @@ _dot_agent_rules_emit_agents() {
     done
     answer=0
     _dot_agent_presence "$agent" || answer=$?
+    _dot_agent_rules_emit_seen "$agent" "$answer"
     case "$answer" in
       0) marker='' ;;
       1)

@@ -6,6 +6,9 @@
 claude target $HOME/.claude/CLAUDE.md
 claude command claude
 claude path $HOME/.claude/local/claude
+claude path $HOME/.local/bin/claude
+claude path /usr/local/bin/claude
+claude path /opt/homebrew/bin/claude
 claude path $HOME/.local/share/fnm/node-versions/*/installation/bin/claude
 claude path $HOME/.vscode*/extensions/anthropic.claude-code-*/package.json
 claude path $HOME/.cursor*/extensions/anthropic.claude-code-*/package.json
@@ -19,6 +22,9 @@ codex path /Applications/Codex.app
 
 grok target $HOME/.grok/rules/agent-rules.md
 grok command grok
+grok path $HOME/.grok/bin/grok
+grok path $HOME/.local/bin/grok
+grok path /usr/local/bin/grok
 
 muse target $HOME/.config/muse/AGENTS.md
 muse command muse
@@ -26,6 +32,9 @@ muse command muse
 opencode target $HOME/.config/opencode/AGENTS.md
 opencode command opencode
 opencode path $HOME/.opencode/bin/opencode
+opencode path $HOME/.local/bin/opencode
+opencode path /usr/local/bin/opencode
+opencode path /opt/homebrew/bin/opencode
 opencode path $HOME/.local/share/fnm/node-versions/*/installation/bin/opencode
 
 # Pi's installer always puts its launcher into ~/.pi/agent/bin, which cron's PATH
