@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# shell-start-test: setup that new shells take from a cache or make themselves
-# instead of starting a program: Homebrew's environment and Atuin's session.
+# shell-start-test: work that shells do without waiting for a program. New ones
+# take Homebrew's environment from a cache and make Atuin's session number, and
+# `exit` leaves the saving of its own line to a process that outlives the shell.
 
 # shellcheck disable=SC1091 # dotfiles test helper lives under HOME.
 . "$(dirname "$0")/clean-env.sh" || exit 1
@@ -219,5 +220,20 @@ _assert_not_contains 'atuin: a session inherited from the parent shell is replac
 _assert_file_missing 'atuin: no program runs for the number' "$work/atuin.log"
 rm "$work/bin/atuin"
 _assert_eq 'atuin: without atuin nothing is set' '|0|0|' "$(session)"
+
+# Only the block after Atuin's own setup. The stand-ins need a python3.
+exit_part=$work/exit.zsh
+sed -n '/^_tool_init atuin /,/^fi$/p' \
+  "$HOME/.config/shell/interactive.d/70-integrations.zsh" >"$exit_part"
+finished=no
+while IFS=$'\t' read -r result name; do
+  case $result in
+    DONE) finished=yes ;;
+    PASS) _pass "$name" ;;
+    SKIP) printf 'SKIP: %s\n' "$name" ;;
+    *) _fail "$result $name" ;;
+  esac
+done < <(python3 "${BASH_SOURCE[0]%/*}/support/shell-exit.py" "$work/exit" "$zsh_bin" "$exit_part" 2>&1)
+_assert_eq 'atuin: every check of the exit ran' yes "$finished"
 
 _test_summary
