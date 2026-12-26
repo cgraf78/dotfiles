@@ -763,6 +763,9 @@ return {
       is_herdr = os.getenv("TEST_NO_HERDR_HELPER") ~= "1" and function(pane)
         return pane.herdr == true
       end or nil,
+      is_hc = os.getenv("TEST_NO_HERDR_HELPER") ~= "1" and function(pane)
+        return pane.hc == true
+      end or nil,
       terminal_owner = function(pane)
         _G.termnav_owner_calls = (_G.termnav_owner_calls or 0) + 1
         return pane.route
@@ -1006,10 +1009,13 @@ LUA
     tab_actions('tmux', { route = 'tmux', herdr = false }, terminal_tabs)
     tab_actions('Neovim', { route = 'nvim', herdr = false }, terminal_tabs)
     local herdr_pane = { route = 'terminal', herdr = true }
+    local hc_pane = { route = 'terminal', hc = true }
     if os.getenv('TEST_NO_HERDR_HELPER') == '1' then
       tab_actions('older provider with no classifier', herdr_pane, outer_tabs)
+      tab_actions('older provider with no Core classifier', hc_pane, outer_tabs)
     else
       tab_actions('active Herdr', herdr_pane, herdr_tabs)
+      tab_actions('active Core TUI', hc_pane, herdr_tabs)
     end
 
     -- Herdr owns just the four tab gestures. Explicit outer tab keys, pane

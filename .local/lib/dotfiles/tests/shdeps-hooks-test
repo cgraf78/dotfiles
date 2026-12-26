@@ -19,7 +19,7 @@ if ! _base_hook_paths=$(_test_base_git "$REAL_HOME" ls-files -- \
   _test_summary
 fi
 _base_hook_names=$(sed -e 's#^\.config/shdeps/hooks.d/##' -e 's#\.sh$##' <<<"$_base_hook_paths")
-_expected_base_hooks=(cgraf78/dot eza herdr nerd-fonts rcaloras/bash-preexec
+_expected_base_hooks=(cgraf78/dot eza hc hc-tui herdr nerd-fonts rcaloras/bash-preexec
   tmux wezterm xclip)
 for _base_hook in "${_expected_base_hooks[@]}"; do
   if grep -Fxq "$_base_hook" <<<"$_base_hook_names"; then
@@ -39,7 +39,7 @@ done <<<"$_base_hook_names"
 
 for _base_dependency in cgraf78/agent-rules-sync cgraf78/dot cgraf78/ds \
   cgraf78/ettun cgraf78/fwdports cgraf78/sysup cgraf78/termnav \
-  cgraf78/tmux-tools herdr tmux; do
+  cgraf78/tmux-tools hc hc-tui herdr tmux; do
   if awk -v dependency="$_base_dependency" '$1 == dependency { found=1 }
     END { exit found ? 0 : 1 }' "$REAL_HOME/.config/shdeps/10-deps.conf"; then
     _pass "Shdeps: base declares $_base_dependency"

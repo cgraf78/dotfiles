@@ -1,0 +1,40 @@
+# shellcheck shell=bash
+dot_doctor_source doctor.d/lib/compat.sh || return
+dot_doctor_source herdr.sh || return
+
+doctor() {
+  _herdr_target || return 0
+  _dr_section 'Herdr Core'
+  local tool executable expected actual config root
+  for tool in hc hc-tui; do
+    executable=$(type -P "$tool") || {
+      _dr_hint_row warn "$tool is unavailable" '' 'Run dot update.'
+      continue
+    }
+    expected=$(awk -v name="$tool" '$1 == name && NF == 2 {print $2}' \
+      "$HOME/.config/shdeps/hooks.d/hc-stack-build.lock") || return
+    actual=$(_dr_run_bounded 5 "$executable" --version 2>/dev/null) || actual=''
+    if [[ $actual == "$tool $expected" ]]; then
+      _dr_ok "$tool executable" "$(_dr_tilde "$executable")"
+    else
+      _dr_hint_row warn "$tool version differs from the pin" "$actual" 'Run dot update when the pinned release is available.'
+    fi
+    if [[ $tool == hc-tui ]]; then
+      root=$(readlink "$executable") || root=''
+      if [[ $root != /* || ${root##*/} != launch ]] ||
+        ! cmp -s "$root" "$HOME/.local/lib/dotfiles/hc-tui-launch"; then
+        _dr_hint_row warn 'hc-tui is missing the managed configuration launcher' '' 'Check the unmanaged command before running dot update.'
+      fi
+    fi
+  done
+  dot_xdg_path config hc-tui/config.toml || return
+  config=$REPLY
+  if [[ -L $config || -L ${config%/*} ||
+    $config -ef ${config%/*/*}/herdr/config.toml ]]; then
+    _dr_hint_row fail 'Core TUI config is linked' "$(_dr_tilde "$config")" 'Keep this file independent of legacy Herdr.'
+  elif [[ -f $config ]]; then
+    _dr_ok 'independent Core TUI config' "$(_dr_tilde "$config")"
+  else
+    _dr_hint_row info 'Core TUI config uses client defaults' '' 'Run dot update when the Termnav Core profile is available.'
+  fi
+}

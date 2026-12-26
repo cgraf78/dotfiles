@@ -427,7 +427,7 @@ TOOL_COMMANDS
   root_gated_hooks=sshd
   # Herdr diagnoses missing tools only on platforms and accounts with a
   # supported build. Its focused suite owns this separate platform gate.
-  platform_gated_hooks=herdr
+  platform_gated_hooks=$'hc-tui\nherdr'
   merge_hook_inventory_home=$(_tmpdir)
   mkdir -p "$merge_hook_inventory_home/.local/lib/dotfiles/merge-hooks.d/lib"
   printf '# tracked base hook\n' \
@@ -2845,7 +2845,7 @@ EOF
   echo "=== base merge hook ownership boundary ==="
 
   expected_base_hooks=$(printf '%s\n' \
-    agent-rules cron gh-token github-transport grok-rc herdr ignore iterm2 karabiner ssh sshd terminal tmux wezterm | LC_ALL=C sort)
+    agent-rules cron gh-token github-transport grok-rc hc-tui herdr ignore iterm2 karabiner ssh sshd terminal tmux wezterm | LC_ALL=C sort)
   actual_hooks=$(_dot_test_merge_hook_names "$REAL_HOME")
   _assert_eq "merge hooks: only base-owned hooks are present" \
     "$expected_base_hooks" "$actual_hooks"

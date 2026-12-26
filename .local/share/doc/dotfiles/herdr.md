@@ -1,5 +1,8 @@
 # Herdr TUI alongside tmux
 
+For the independent Core backend and hc-tui client, see
+[Herdr Core and hc-tui](herdr-core.md).
+
 Dotfiles installs Herdr on supported hosts, and tmux is the default. Nothing
 starts a Herdr server until you choose to use it, for one command or as the
 default of a machine. Agents run under your normal user account on the destination host.

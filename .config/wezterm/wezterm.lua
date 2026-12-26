@@ -192,14 +192,15 @@ local paste_image = load_paste_image()
 
 -- Termnav owns attachment detection. Older releases lack this classifier and
 -- keep the existing Neovim, tmux and outer WezTerm behavior.
-local function is_herdr(pane)
-  return type(termnav_routes.is_herdr) == "function" and termnav_routes.is_herdr(pane)
+local function is_native_tab_client(pane)
+  return (type(termnav_routes.is_herdr) == "function" and termnav_routes.is_herdr(pane))
+    or (type(termnav_routes.is_hc) == "function" and termnav_routes.is_hc(pane))
 end
 
 local function select_tab(mods, wezterm_action, herdr_sequence)
   return wezterm.action_callback(function(window, pane)
-    if is_herdr(pane) then
-      -- The stock Herdr TUI handles the gesture itself. Send the exact input
+    if is_native_tab_client(pane) then
+      -- The attached TUI handles the gesture itself. Send the exact input
       -- it recognizes and never replay it in WezTerm or another application.
       window:perform_action(act.SendString(herdr_sequence), pane)
       return
@@ -213,9 +214,12 @@ local function select_tab(mods, wezterm_action, herdr_sequence)
   end)
 end
 
-local function terminal_or_wezterm(terminal_action, wezterm_action, also_herdr)
+local function terminal_or_wezterm(terminal_action, wezterm_action, also_native)
   return wezterm.action_callback(function(window, pane)
-    if (also_herdr and is_herdr(pane)) or termnav_routes.terminal_owner(pane) ~= "terminal" then
+    if
+      (also_native and is_native_tab_client(pane))
+      or termnav_routes.terminal_owner(pane) ~= "terminal"
+    then
       window:perform_action(terminal_action, pane)
     else
       window:perform_action(wezterm_action, pane)
