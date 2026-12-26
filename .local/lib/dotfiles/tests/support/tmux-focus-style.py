@@ -1855,12 +1855,50 @@ class LeafStyleTest(unittest.TestCase):
                 return value
         raise AssertionError(f"client {client.tty} is not attached")
 
+    def wait_client_format(
+        self,
+        client: Client,
+        template: str,
+        predicate: Callable[[str], bool],
+        description: str,
+    ) -> str:
+        """Poll a format expansion until PREDICATE holds; return that expansion.
+
+        tmux 3.8 caps one expansion at 100 ms of wall time, so on a loaded
+        host a preempted server returns a clipped value -- empty, missing
+        entries, or raw unprocessed tokens -- for a format as large as
+        @other_sessions_attention, and the next expansion is whole again
+        (the status bar likewise recovers on its next redraw). A single
+        read therefore cannot tell a clipped expansion from a wrong one.
+        Polling for the exact expected value can: a logic error never
+        produces it, so the wait still fails, naming the last value seen.
+        """
+        shown = ""
+
+        def matches() -> bool:
+            nonlocal shown
+            shown = self.client_format(client, template)
+            return predicate(shown)
+
+        try:
+            wait_until(matches, description, timeout=20)
+        except AssertionError as error:
+            if not str(error).startswith("timed out waiting"):
+                raise
+            self.fail(f"timed out waiting for {description}; shown={shown!r}")
+        return shown
+
     def client_view(self, client: Client) -> tuple[str, str]:
         return tuple(self.client_format(client, "#{client_session} #{pane_id}").split(" ", 1))
 
     def child_lease(self, pane: str, pending: int, failed: int) -> None:
-        """Lease a nested layer's attention on PANE as Termnav would."""
-        expiry = int(time.time()) + 20
+        """Lease a nested layer's attention on PANE as Termnav would.
+
+        The config accepts a lease expiring within 30 seconds; use nearly
+        all of it, so a loaded host cannot expire the lease between
+        setting it and asserting on it.
+        """
+        expiry = int(time.time()) + 29
         self.tmux(
             "set-option",
             "-p",
@@ -2020,54 +2058,84 @@ class LeafStyleTest(unittest.TestCase):
         self.clients.append(client)
         client.set_focus(True)
 
-        def indicator() -> str:
-            return self.client_format(client, "#{E:@other_sessions_attention}")
+        def indicator(expected: str, description: str) -> str:
+            return self.wait_client_format(
+                client,
+                "#{E:@other_sessions_attention}",
+                lambda shown: shown == expected,
+                description,
+            )
 
         build = self.new_session("build")
-        self.assertEqual("", indicator(), "nothing shows while no session needs attention")
+        indicator("", "nothing shows while no session needs attention")
         # The client's own session never appears: its tabs show its dots.
         self.tmux("set-option", "-p", "-t", self.inactive, "@term_notify_pending", "done")
-        self.assertEqual("", indicator())
+        indicator("", "the client's own session never shows")
         self.tmux("set-option", "-p", "-t", build, "@term_notify_pending", "done")
-        self.assertEqual("#[fg=#8badc1]build#[fg=#22da6e]● ", indicator())
+        indicator("#[fg=#8badc1]build#[fg=#22da6e]● ", "a done session shows green")
         self.tmux("set-option", "-p", "-t", build, "@term_notify_pending", "waiting")
-        self.assertEqual("#[fg=#8badc1]build#[fg=#ffcb6b]● ", indicator())
+        indicator("#[fg=#8badc1]build#[fg=#ffcb6b]● ", "a waiting session shows yellow")
         # A session shows one dot, in its most severe color, including a
         # nested layer's leased failure.
         nested = self.tmux(
-            "new-window", "-d", "-t", "build:", "-P", "-F", "#{pane_id}", "sleep 30"
+            "new-window", "-d", "-t", "build:", "-P", "-F", "#{pane_id}", "sleep 300"
         ).stdout.strip()
         self.assertRegex(nested, r"^%[0-9]+$", "tmux returned no pane id")
         self.child_lease(nested, pending=2, failed=1)
-        self.assertEqual("#[fg=#8badc1]build#[fg=#ff5370]● ", indicator())
+        indicator("#[fg=#8badc1]build#[fg=#ff5370]● ", "a leased failure shows red")
         # Each session gets its own entry, in the order tmux lists sessions
         # (by name before tmux 3.8); a # in a name cannot style the bar, and a
         # name wider than 12 columns is cut to 12 with its ellipsis.
         odd = self.new_session("x#y-and-a-long-tail")
         self.tmux("set-option", "-p", "-t", odd, "@term_notify_pending", "blocked")
 
-        def entries() -> dict[str, str]:
-            shown = indicator()
+        def parse_entries(shown: str) -> dict[str, str] | None:
             found = re.findall(r"#\[fg=#8badc1\](.*?)#\[fg=(#[0-9a-f]{6})\]● ", shown)
-            self.assertEqual(shown, "".join(f"#[fg=#8badc1]{n}#[fg={c}]● " for n, c in found))
+            if shown != "".join(f"#[fg=#8badc1]{n}#[fg={c}]● " for n, c in found):
+                return None
             return dict(found)
 
-        self.assertEqual({"build": "#ff5370", "x##y-and-a-l…": "#ff5370"}, entries())
+        def entries(expected: dict[str, str], description: str) -> dict[str, str]:
+            shown = self.wait_client_format(
+                client,
+                "#{E:@other_sessions_attention}",
+                lambda value: parse_entries(value) == expected,
+                description,
+            )
+            parsed = parse_entries(shown)
+            assert parsed is not None
+            return parsed
+
+        entries(
+            {"build": "#ff5370", "x##y-and-a-l…": "#ff5370"},
+            "each marked session shows once, names escaped and cut",
+        )
         # A grouped peer shares build's windows, so the group shows once, even
         # after a window opened from the peer lists the peer first...
         self.tmux("new-session", "-d", "-t", "build", "-s", "build-peer")
-        self.tmux("new-window", "-d", "-t", "build-peer:", "sleep 30")
-        group = {name for name in entries() if name.startswith("build")}
-        self.assertEqual(1, len(group), entries())
+        self.tmux("new-window", "-d", "-t", "build-peer:", "sleep 300")
+        shown = self.wait_client_format(
+            client,
+            "#{E:@other_sessions_attention}",
+            lambda value: (
+                (parsed := parse_entries(value)) is not None
+                and len({name for name in parsed if name.startswith("build")}) == 1
+                and parsed.get("x##y-and-a-l…") == "#ff5370"
+            ),
+            "a grouped peer shows its shared windows once",
+        )
+        parsed = parse_entries(shown)
+        assert parsed is not None
+        group = {name for name in parsed if name.startswith("build")}
+        self.assertEqual(1, len(group), parsed)
         # ...and not at all while the client looks at those windows from
         # either session: its own tabs show them.
         for home in ("build-peer", "build"):
             self.tmux("switch-client", "-c", client.tty, "-t", home)
             wait_until(lambda h=home: self.client_view(client)[0] == h, f"client on {home}")
             # The client's first session is another session now, and shows.
-            self.assertEqual(
+            entries(
                 {"focus": "#22da6e", "x##y-and-a-l…": "#ff5370"},
-                entries(),
                 f"a session grouped with {home} never shows its windows",
             )
         self.tmux("switch-client", "-c", client.tty, "-t", "focus")
@@ -2082,12 +2150,17 @@ class LeafStyleTest(unittest.TestCase):
             "#{=/11/…:session_name}",
             self.tmux("-u", "show-options", "-gv", "@session_attention_label").stdout,
         )
-        rendered = client.redraw().decode(errors="replace")
-        self.assertIn("build", rendered)
+        # A clipped status expansion can also drop the name from one frame;
+        # the bar recovers on the next redraw, so wait for a whole frame.
+        client.redraw_until(
+            lambda frame: b"build" in frame,
+            "the status bar names the marked session",
+            timeout=20,
+        )
         self.tmux("set-option", "-pu", "-t", build, "@term_notify_pending")
         self.tmux("set-option", "-pu", "-t", nested, "@termnav_child_attention")
         self.tmux("set-option", "-pu", "-t", odd, "@term_notify_pending")
-        self.assertEqual("", indicator(), "the entry goes once nothing needs attention")
+        indicator("", "the entry goes once nothing needs attention")
 
         # The client's own name can hold glob characters too: on w[1], a
         # marked window opened from its grouped peer (which lists the peer
@@ -2098,7 +2171,7 @@ class LeafStyleTest(unittest.TestCase):
         self.tmux("switch-client", "-c", client.tty, "-t", "=w[1]")
         wait_until(lambda: self.client_view(client)[0] == "w[1]", "client on w[1]")
         shared = self.tmux(
-            "new-window", "-d", "-t", "=w[1]-peer:", "-P", "-F", "#{pane_id}", "sleep", "30"
+            "new-window", "-d", "-t", "=w[1]-peer:", "-P", "-F", "#{pane_id}", "sleep", "300"
         ).stdout.strip()
         self.assertRegex(shared, r"^%[0-9]+$", "tmux returned no pane id")
         self.assertEqual(
@@ -2109,7 +2182,7 @@ class LeafStyleTest(unittest.TestCase):
             "the window lists the peer first",
         )
         self.tmux("set-option", "-p", "-t", shared, "@term_notify_pending", "waiting")
-        self.assertEqual({}, entries(), "a grouped peer of w[1] never shows w[1]'s windows")
+        entries({}, "a grouped peer of w[1] never shows w[1]'s windows")
 
     def test_status_keeps_the_most_severe_sessions(self) -> None:
         """Past three sessions the list keeps red, then yellow, and counts the rest."""
@@ -2126,32 +2199,50 @@ class LeafStyleTest(unittest.TestCase):
         for name, kind in kinds.items():
             pane = self.new_session(name, "codex")
             self.tmux("set-option", "-p", "-t", pane, "@term_notify_pending", kind)
-        shown = self.client_format(client, "#{E:@other_sessions_attention}")
-        found = re.findall(r"#\[fg=#8badc1\]([^#]*)#\[fg=(#[0-9a-f]{6})\]● ", shown)
+
         # Whole entries only: red first, then the first two yellows in
         # session order, and a 12-column name is not cut.
-        self.assertTrue(found, shown)
-        self.assertEqual("#ff5370", found[0][1], shown)
-        self.assertEqual({"r1", "twelve-chars", "y2"}, {name for name, _ in found}, shown)
-        self.assertEqual(["#ff5370", "#ffcb6b", "#ffcb6b"], [color for _, color in found])
-        self.assertTrue(shown.endswith("#[fg=#8badc1]+2 "), shown)
+        def kept(shown: str) -> bool:
+            found = re.findall(r"#\[fg=#8badc1\]([^#]*)#\[fg=(#[0-9a-f]{6})\]● ", shown)
+            return (
+                {name for name, _ in found} == {"r1", "twelve-chars", "y2"}
+                and [color for _, color in found] == ["#ff5370", "#ffcb6b", "#ffcb6b"]
+                and shown.endswith("#[fg=#8badc1]+2 ")
+            )
+
+        self.wait_client_format(
+            client,
+            "#{E:@other_sessions_attention}",
+            kept,
+            "the three most severe sessions show, the rest counted",
+        )
         # With three or fewer there is no count.
         self.tmux("kill-session", "-t", "g1")
         self.tmux("kill-session", "-t", "g2")
-        shown = self.client_format(client, "#{E:@other_sessions_attention}")
-        self.assertNotIn("+", shown)
-        self.assertEqual(3, shown.count("● "), shown)
+        self.wait_client_format(
+            client,
+            "#{E:@other_sessions_attention}",
+            lambda shown: "+" not in shown and shown.count("● ") == 3,
+            "three sessions show with no count",
+        )
         # +N counts exactly up to twelve hidden sessions, and +12+ means more.
         for index in range(12):
             pane = self.new_session(f"n{index:02d}")
             self.tmux("set-option", "-p", "-t", pane, "@term_notify_pending", "done")
-        shown = self.client_format(client, "#{E:@other_sessions_attention}")
-        self.assertTrue(shown.endswith("#[fg=#8badc1]+12 "), shown)
-        self.assertEqual(3, shown.count("● "), shown)
+        self.wait_client_format(
+            client,
+            "#{E:@other_sessions_attention}",
+            lambda shown: shown.endswith("#[fg=#8badc1]+12 ") and shown.count("● ") == 3,
+            "twelve hidden sessions count as +12",
+        )
         pane = self.new_session("n12")
         self.tmux("set-option", "-p", "-t", pane, "@term_notify_pending", "done")
-        shown = self.client_format(client, "#{E:@other_sessions_attention}")
-        self.assertTrue(shown.endswith("#[fg=#8badc1]+12+ "), shown)
+        self.wait_client_format(
+            client,
+            "#{E:@other_sessions_attention}",
+            lambda shown: shown.endswith("#[fg=#8badc1]+12+ "),
+            "more than twelve hidden sessions count as +12+",
+        )
         # A session's color is its most severe pane's, whatever the pane order:
         # a green pane before a red one still makes the session red, and red
         # still leads past a run of green sessions.
@@ -2171,25 +2262,20 @@ class LeafStyleTest(unittest.TestCase):
         ).stdout.strip()
         self.assertRegex(red, r"^%[0-9]+$", "tmux returned no pane id")
         self.tmux("set-option", "-p", "-t", red, "@term_notify_pending", "blocked")
-        # Poll instead of reading once: on a loaded host the background
-        # acknowledgement/publish hooks queued by the session churn above
-        # can still be draining when the marks are set, and a single read
-        # then sees a list with no entries at all. The expected end state
-        # is unchanged; only the wait for it is explicit.
-        shown = ""
-        found: list[tuple[str, str]] = []
 
-        def mixed_leads() -> bool:
-            nonlocal shown, found
-            shown = self.client_format(client, "#{E:@other_sessions_attention}")
+        def mixed_leads(shown: str) -> bool:
             found = re.findall(r"#\[fg=#8badc1\]([^#]*)#\[fg=(#[0-9a-f]{6})\]● ", shown)
-            return found[:1] == [("zz-mixed", "#ff5370")]
+            return found[:1] == [("zz-mixed", "#ff5370")] and [color for _, color in found[1:]] == [
+                "#22da6e",
+                "#22da6e",
+            ]
 
-        try:
-            wait_until(mixed_leads, "the mixed session leads the attention list")
-        except AssertionError:
-            self.fail(f"mixed session never led the attention list; shown={shown!r}")
-        self.assertEqual(["#22da6e", "#22da6e"], [color for _, color in found[1:]], shown)
+        self.wait_client_format(
+            client,
+            "#{E:@other_sessions_attention}",
+            mixed_leads,
+            "the mixed session leads the attention list",
+        )
 
     def test_ctrl_shift_b_sends_the_prefix_inward(self) -> None:
         """Ctrl-Shift-B, as WezTerm and VS Code send it, is the inner prefix."""
