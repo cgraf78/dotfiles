@@ -843,10 +843,9 @@ class ImagePasteRoutingTest(AppRoutingFixture):
         inner("-f", "/dev/null", "new-session", "-d", "-s", "nested", "sleep 60")
         self.addCleanup(inner, "kill-server", check=False)
         inner("source-file", str(self.config), check=False)
-        # The fixture HOME lacks the Continuum helper the config's last line
-        # runs; tmux 3.4 and older show that failure in view mode over the
-        # first pane, where the binding would rightly decline. Receive in a
-        # window opened after the load, like the outer fixture's apps.
+        # Receive in a window opened after the load, like the outer fixture's
+        # apps: tmux 3.4 and older show a failure of the config in view mode
+        # over the first pane, where the binding would rightly decline.
         inner_pane = inner(
             "new-window", "-P", "-F", "#{pane_id}", "-t", "nested:", "sleep 60"
         ).stdout.strip()

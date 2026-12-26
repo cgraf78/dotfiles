@@ -434,13 +434,11 @@ prepare_home() {
   "$git_bin" clone --quiet "file://$base_origin" "$home" || return 1
 
   # The fixture deliberately disables dependency installation. Supply the
-  # base-owned tmux command boundaries without installing their full provider
-  # repositories; the provider projects test their implementations separately.
+  # tmux command that base expects without installing its full provider
+  # repository; the provider project tests the implementation separately.
   mkdir -p "$home/.local/bin"
-  for command_name in tmux-continuum-default-server tmux-clip-paste; do
-    printf '#!/bin/sh\nexit 0\n' >"$home/.local/bin/$command_name"
-    chmod 0755 "$home/.local/bin/$command_name"
-  done
+  printf '#!/bin/sh\nexit 0\n' >"$home/.local/bin/tmux-clip-paste"
+  chmod 0755 "$home/.local/bin/tmux-clip-paste"
 
   # Every capability fixture owns its profile explicitly. The policy suite
   # separately verifies the shipped default without a more-specific selector.

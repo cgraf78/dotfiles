@@ -32,7 +32,6 @@
 .local/lib/dotfiles/tests/ssh-github-443-test
 .local/lib/dotfiles/tests/sshn-test
 .local/lib/dotfiles/tests/terminal-font-test
-.local/lib/dotfiles/tests/tmux-continuum-test
 .local/lib/dotfiles/tests/tmux-compatibility-test
 .local/lib/dotfiles/tests/tmux-navigation-test
 .local/lib/dotfiles/tests/tmux-test

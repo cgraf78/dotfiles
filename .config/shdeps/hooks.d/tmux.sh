@@ -18,7 +18,7 @@ _tmux_load_pin() {
 }
 
 _tmux_root() {
-  # ~/.local/share/tmux is application state (including tmux-resurrect data),
+  # ~/.local/share/tmux is application state (older setups kept tmux-resurrect data there),
   # so keep the managed executable in its own owned child directory.
   printf '%s/tmux/tmux-builds\n' "$(shdeps_install_dir)"
 }

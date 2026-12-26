@@ -22,9 +22,6 @@ _tmux_fixture_env "$source_home" || exit 1
 tmux_cmd() {
   "${TMUX_FIXTURE_ENV[@]}" tmux -S "$socket" "$@"
 }
-# The base fragment's last line starts the continuum coordinator, which the
-# fixture HOME does not install, so source-file reports that one failure after
-# applying everything else. Require the server and the bindings instead.
 if ! tmux_cmd -f /dev/null new-session -d 'exec sleep 300' 2>/dev/null; then
   _fail 'tmux navigation test server starts'
   _test_summary
