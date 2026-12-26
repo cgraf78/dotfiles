@@ -146,11 +146,19 @@ rc=0
 HOME=$home XDG_CONFIG_HOME=$fixture/xdg "$bin/hc-tui" --session example >/dev/null 2>&1 || rc=$?
 _assert_exit 'launcher rejects a symlink to the legacy configuration' 1 "$rc"
 rm "$conf"
-ln "$legacy" "$conf"
-rc=0
-HOME=$home XDG_CONFIG_HOME=$fixture/xdg "$bin/hc-tui" --session example >/dev/null 2>&1 || rc=$?
-_assert_exit 'launcher rejects a hard link to the legacy configuration' 1 "$rc"
-rm "$conf"
+# Android's app filesystem can deny hard links even between fixture
+# files owned by the same account. Real desktop filesystems still
+# exercise this guard, and every platform tests symlink protection.
+hardlinks=false
+if ln "$legacy" "$conf" 2>/dev/null; then
+  hardlinks=true
+  rc=0
+  HOME=$home XDG_CONFIG_HOME=$fixture/xdg "$bin/hc-tui" --session example >/dev/null 2>&1 || rc=$?
+  _assert_exit 'launcher rejects a hard link to the legacy configuration' 1 "$rc"
+  rm "$conf"
+else
+  printf '%s\n' 'SKIP: fixture filesystem does not permit hard links'
+fi
 _assert_eq 'legacy configuration unchanged' 'legacy config sentinel' "$(cat "$legacy")"
 rc=0
 HOME=$home XDG_CONFIG_HOME=$fixture/xdg "$bin/hc-tui" --upgrade >/dev/null 2>&1 || rc=$?
@@ -273,9 +281,14 @@ _assert_contains 'doctor finds the pinned client executable' 'hc-tui executable'
 _assert_contains 'doctor confirms independent configuration' 'independent Core TUI config' "$doctor_output"
 _assert_eq 'doctor cannot change initialized client settings' 'onboarding = true' "$(cat "$conf")"
 rm "$conf"
-ln "$legacy" "$conf"
+ln -s "$legacy" "$conf"
 _assert_contains 'doctor detects an unsafe link to legacy configuration' 'Core TUI config is linked' "$(_doctor)"
 rm "$conf"
+if [[ $hardlinks == true ]]; then
+  ln "$legacy" "$conf" || exit 1
+  _assert_contains 'doctor detects a hard link to legacy configuration' 'Core TUI config is linked' "$(_doctor)"
+  rm "$conf"
+fi
 
 for dep in hc hc-tui; do
   _assert_exit "$dep: remove owns only its payload" 0 "$(
