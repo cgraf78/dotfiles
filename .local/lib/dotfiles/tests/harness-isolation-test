@@ -189,7 +189,7 @@ exec "$real_git" "$@"
 GIT
 } >"$ownership_mock_bin/git"
 chmod +x "$ownership_mock_bin/git"
-for ownership_suite in base-profile-boundary shdeps-hooks tmux-continuum; do
+for ownership_suite in base-profile-boundary shdeps-hooks; do
   : >"$ownership_fault_marker"
   ownership_status=0
   ownership_output=$(

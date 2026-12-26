@@ -37,8 +37,7 @@ other end.
 
 ## Integration Points
 
-- The default-server Continuum coordinator, its cheap save gate, and
-  clipboard-history paste use `tmux-tools`.
+- Clipboard-history paste uses `tmux-tools`.
 - Option-Space opens `tmux-tools`' `tmux-command-palette`, an fzf picker
   over every key binding that has a note; until `tmux-tools` provides it, the
   key says so.
@@ -57,9 +56,6 @@ other end.
   installed, the hooks do nothing.
 - Scripts and agents drive other panes with `tmux-tools`' `tmux-pane`: it
   types into, reads, and waits on one exact `%N` pane (`man tmux-pane`).
-- Automatic session persistence uses TPM, `tmux-resurrect`, and
-  `tmux-continuum`, installed as shdeps-managed repository checkouts and
-  loaded only by the default server.
 - Alt-Shift-[ and Alt-Shift-] mirror WezTerm tab reordering for tmux windows:
   the bindings forward into nested terminal apps, swap tmux windows only when
   the current window is not already at the edge, and route one-window
@@ -69,13 +65,13 @@ other end.
   back to platform clipboard tools. `copy-command` is `clip capture --history-only`, so
   double-click word selection and triple-click line selection join Enter,
   Ctrl-c, and vi-style `v`/`y`.
-- `prefix Tab` opens extrakto, a shdeps-managed checkout sourced directly
-  rather than through TPM (in one background job, so config load does not
-  wait on it), to fuzzy-pick a path, URL, hash, or word from the pane. Enter uses stock `tmux_osc52` mode to pass the selected text atomically
-  to tmux; Ctrl-t cycles between that and buffer-only mode. These extracted
-  copies bypass `clip` history. Stock extrakto still selects its client
-  implicitly, so it does not have the explicit-client guarantee of last-output
-  copying.
+- `prefix Tab` opens extrakto, a shdeps-managed checkout started directly (in
+  one background job, so config load does not wait on it), to fuzzy-pick a
+  path, URL, hash, or word from the pane. Enter uses stock `tmux_osc52` mode to
+  pass the selected text atomically to tmux; Ctrl-t cycles between that and
+  buffer-only mode. These extracted copies bypass `clip` history. Stock
+  extrakto still selects its client implicitly, so it does not have the
+  explicit-client guarantee of last-output copying.
 
 Base also owns:
 
@@ -543,56 +539,17 @@ a bounded continuation token between adjacent gestures, preserving rapid key
 order without a resident worker or subprocesses on the native adjacent-pane
 and multi-window fast paths.
 
-## Session Persistence
+## No Session Persistence
 
-The default tmux server runs continuum's native save script every 5 minutes,
-and its default-server helper asks resurrect to restore the latest snapshot at
-startup. On remote hosts, the normal SSH `ds` auto-attach starts that server;
-elsewhere, the first `ds` or tmux command does. This restores each machine's
-local sessions across tmux server restarts and machine reboots without making
-tmux start a terminal at login.
+Sessions live as long as their tmux server. Nothing saves them, and a server
+that starts after a reboot starts empty. The config loads no plugin manager and
+no plugin that the start waits for: loading them took most of the time of a
+first session, on macOS several seconds. Keep it that way: a config line that
+starts a program and waits for it (`run-shell` without `-b`) delays every
+server start.
 
 Tmux uses zsh as its explicit default shell when zsh is installed, falling
-back to the account shell otherwise. Resurrect creates restored panes from
-that tmux default, while the ds metadata hook restores each session's selected
-shell for future windows.
-
-Resurrect restores session names, windows, panes, layouts, working directories,
-and its conservative default process list. The config deliberately does not
-restart every foreground command or persist pane scrollback: agent processes
-can carry stale work, and scrollback snapshots can contain sensitive output.
-Resurrect still records each pane's working directory and full foreground
-command line, including arguments, so snapshots can contain sensitive paths or
-command arguments even with scrollback capture disabled. Its rolling history
-keeps at least five snapshots and otherwise removes files older than 30 days.
-Snapshots use a private host-specific directory so machines sharing a home
-directory do not overwrite one another's state.
-
-Keep the TPM block at the end of `conf.d/10-base.conf` and keep continuum
-last in the plugin list. Continuum injects autosave through `status-right`, so
-a later plugin or status assignment, including one in a later overlay
-fragment, would silently disable periodic saves. The older
-manual save/restore commands and their prefix+S/prefix+R bindings were retired
-(prefix+R now reloads the config): this configuration uses tmux-resurrect as
-the single persistence mechanism.
-
-Upstream continuum normally gives persistence ownership to the first tmux
-server for the user. This config loads continuum with saving and restoring
-disabled, then invokes the generic `tmux-continuum-default-server` provider
-from `tmux-tools`. Dotfiles supplies only the policy options: the provider
-enables the native save script and resurrect restore for the normal default
-server, and publishes a generic restore signal that DS can consume without the
-provider depending on DS. That keeps ownership stable even when an isolated
-socket was already running. Only a server whose socket is named `default` in
-a `tmux-UID` directory, which is how tmux names the default server, loads the
-persistence block. Additional servers started with `tmux -L` or `tmux -S`
-skip it: they load neither TPM nor its plugins, so they have no resurrect save
-or restore keys and never auto-save or auto-restore. This host-specific
-snapshot directory is not socket-scoped, and skipping the plugins also keeps
-the several seconds TPM and the plugins spend starting shells and tmux
-clients out of every isolated server's start. An isolated server started
-before this rule keeps its plugin keys until it restarts, even after a config
-reload. Use additional servers only for isolated temporary work.
+back to the account shell otherwise.
 
 ## Clipboard fidelity and delivery
 

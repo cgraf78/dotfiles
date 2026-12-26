@@ -8,7 +8,6 @@ program	.config/shdeps/hooks.d/cgraf78/dot.sh
 program	.config/shdeps/hooks.d/nerd-fonts.sh
 program	.config/shdeps/hooks.d/rcaloras/bash-preexec.sh
 program	.config/shdeps/hooks.d/tmux.sh
-program	.config/shdeps/hooks.d/tmux-plugins/tmux-resurrect.sh
 program	.config/shdeps/hooks.d/wezterm.sh
 program	.config/shdeps/hooks.d/xclip.sh
 program	.config/shell/env-noninteractive.sh
@@ -141,7 +140,6 @@ program	.local/lib/dotfiles/tests/ssh-et-config-test
 program	.local/lib/dotfiles/tests/ssh-github-443-test
 program	.local/lib/dotfiles/tests/sshn-test
 program	.local/lib/dotfiles/tests/stack-dot-runtime
-program	.local/lib/dotfiles/tests/tmux-continuum-test
 program	.local/lib/dotfiles/tests/tmux-compatibility-test
 program	.local/lib/dotfiles/tests/tmux-navigation-test
 program	.local/lib/dotfiles/tests/tmux-test

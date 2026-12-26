@@ -163,8 +163,6 @@ _assert_contains "tmux: history is retained generously" \
   'set -g history-limit 100000' "$tmux_content"
 _assert_contains "tmux: clipboard popup uses the provider command" \
   'clip pick --paste-pane' "$tmux_content"
-_assert_contains "tmux: continuum coordination uses the provider command" \
-  'tmux-continuum-default-server' "$tmux_content"
 _assert_contains "tmux: last-output copy uses the provider command" \
   'tmux-copy-last-output' "$tmux_content"
 # The PTY test skips muse and only sees the split race under load, so pin the
@@ -192,8 +190,7 @@ done
 # dependency: editor and dev hosts layer more deps on top, but a base-only host
 # has nothing else to satisfy these keys.
 for dependency in tmux cgraf78/tmux-tools cgraf78/termnav \
-  laktak/extrakto tmux-plugins/tmux-continuum tmux-plugins/tmux-resurrect \
-  tmux-plugins/tpm; do
+  laktak/extrakto; do
   if awk -v dependency="$dependency" '$1 == dependency { found=1 }
     END { exit found ? 0 : 1 }' <<<"$shdeps_content"; then
     _pass "tmux: base declares $dependency"
@@ -349,63 +346,15 @@ else
   printf '%s\n' 'SKIP: installed extrakto public-mode check (dependency or Python unavailable)'
 fi
 
-plugins=$(awk '/^[[:space:]]*set -g @plugin / { gsub(/'\''/, "", $4); print $4 }' \
-  "$tmux_base")
-_assert_eq 'tmux: persistence plugins retain dependency order' \
-  $'tmux-plugins/tpm\ntmux-plugins/tmux-resurrect\ntmux-plugins/tmux-continuum' \
-  "$plugins"
-native_restore_line=$(awk "/set -g @continuum-restore 'off'/ { print NR }" "$tmux_base")
-native_interval_line=$(awk "/set -g @continuum-save-interval '0'/ { print NR }" "$tmux_base")
-tpm_load_line=$(awk '/exec ~\/\.local\/share\/tmux-plugins\/tpm\/tpm/ { print NR }' "$tmux_base")
-default_owner_line=$(awk '/tmux-continuum-default-server/ { print NR }' "$tmux_base" | tail -n 1)
-if [[ $native_restore_line -lt $tpm_load_line &&
-  $native_interval_line -lt $tpm_load_line &&
-  $tpm_load_line -lt $default_owner_line ]]; then
-  _pass 'tmux: native persistence ownership is disabled before provider activation'
-else
-  _fail 'tmux: native persistence ownership is disabled before provider activation'
-fi
-persistence_gate_line=$(awk 'index($0, "%if \"") == 1 &&
-  index($0, "#{socket_path}") { print NR; exit }' "$tmux_base")
-persistence_end_line=$(awk -v start="${persistence_gate_line:-0}" \
-  'NR > start && /^%(else|elif|endif)/ { print NR; exit }' "$tmux_base")
-# Every persistence statement must sit between the gate and its own end.
-persistence_outside=$(awk -v start="${persistence_gate_line:-0}" \
-  -v end="${persistence_end_line:-0}" \
-  '(/@plugin |@resurrect-|@continuum-|@tmux-tools-|TMUX_PLUGIN_MANAGER_PATH|tmux-plugins\/tpm\/tpm|tmux-continuum-default-server|tmux\/resurrect/) &&
-    !/^[[:space:]]*#/ && (NR <= start || NR >= end) { print NR }' "$tmux_base")
-if [[ -n $persistence_gate_line && -n $persistence_end_line &&
-  $(sed -n "${persistence_end_line}p" "$tmux_base") == %endif &&
-  -z $persistence_outside ]]; then
-  _pass 'tmux: only the default-socket gate loads persistence'
-else
-  _fail "tmux: only the default-socket gate loads persistence (outside: ${persistence_outside//$'\n'/ })"
-fi
-for policy in \
-  "set -g @continuum-restore 'off'" \
-  "set -g @continuum-save-interval '0'" \
-  "set -g @tmux-tools-continuum-save-interval '5'" \
-  "set -g @tmux-tools-resurrect-auto-restore 'off'" \
-  "set -g @resurrect-dir '~/.local/share/tmux/resurrect/\$HOSTNAME'" \
-  "set -g @resurrect-hook-post-save-layout 'ds resurrect save'" \
-  "set -g @resurrect-hook-pre-restore-all 'ds resurrect begin'" \
-  "set -g @resurrect-hook-post-restore-all 'ds resurrect restore'"; do
-  _assert_contains "tmux: preserves persistence policy $policy" \
-    "$policy" "$tmux_content"
-done
-_assert_not_contains 'tmux: does not restart every foreground process' \
-  "set -g @resurrect-processes ':all:'" "$tmux_content"
-_assert_not_contains 'tmux: does not persist terminal scrollback by default' \
-  "set -g @resurrect-capture-pane-contents 'on'" "$tmux_content"
-resurrect_home=$(_tmpdir)
-HOME=$resurrect_home bash -c 'umask 000; . "$1"; post' _ \
-  "$source_home/.config/shdeps/hooks.d/tmux-plugins/tmux-resurrect.sh"
-for directory in \
-  "$resurrect_home/.local/share/tmux/resurrect" \
-  "$resurrect_home/.local/share/tmux/resurrect/$(hostname)"; do
-  mode=$(stat -c '%a' "$directory" 2>/dev/null || stat -f '%Lp' "$directory")
-  _assert_eq "tmux: protects resurrect directory $directory" 700 "$mode"
-done
+# Saving and restoring sessions is gone: loading it took most of the time of a
+# server's start. No line may bring back a plugin manager, or wait for a
+# program that the config starts, other than the one that finds zsh. Indented
+# lines belong to hooks, which run later.
+_assert_eq 'tmux: the config loads no plugin manager and no session restore' '' \
+  "$(grep -niE '@plugin|/tpm|resurrect|continuum' "$tmux_base")"
+_assert_eq 'tmux: config load waits for no program but the default-shell lookup' '' \
+  "$(grep -hE '^run-shell ' "$tmux_base" "$tmux_config" |
+    grep -vE '^run-shell (-b |.*set-option -g default-shell )')"
 
 _assert_eq 'tmux: config helper variables are all %hidden' '' \
   "$(cat "$source_home"/.config/tmux/tmux.conf "$source_home"/.config/tmux/conf.d/*.conf |
@@ -747,44 +696,13 @@ if $tmux_usable; then
       "$(tmux_vector_wants)" "${guard_verdicts%$'\n'}"
     _assert_eq "tmux: tmux.conf's guard loads everything on this tmux" 0 \
       "$(tmux_cmd display-message -p "$guard")"
-    # Persistence loads only on the provider's default socket. This tmux
-    # evaluates the gate for a default-shaped path, a named server, and the
-    # fixture's own isolated socket.
-    persistence_gate=$(sed -n 's/^%if "\(.*#{socket_path}.*\)"$/\1/p' "$tmux_base")
-    persistence_uid=$(id -u)
-    _assert_eq 'tmux: persistence loads on the default socket' 1 \
-      "$(tmux_cmd display-message -p \
-        "${persistence_gate//'#{socket_path}'//tmp/tmux-$persistence_uid/default}")"
-    _assert_eq 'tmux: persistence skips a named server' 0 \
-      "$(tmux_cmd display-message -p \
-        "${persistence_gate//'#{socket_path}'//tmp/tmux-$persistence_uid/scratch}")"
-    _assert_eq 'tmux: persistence skips an isolated socket' 0 \
-      "$(tmux_cmd display-message -p "$persistence_gate")"
-    # tmux discards a false %if branch unparsed, so the -S fixture never sees
-    # the persistence block. A private server named the way tmux names the
-    # default one (TMUX_TMPDIR/tmux-UID/default) parses and loads it.
-    # Keep the name short: tmux resolves this directory (macOS adds
-    # /private) and socket paths are limited to about 104 bytes.
-    default_tmpdir=${socket%/*}/d
-    mkdir -p "$default_tmpdir"
-    default_cmd() {
-      "${TMUX_FIXTURE_ENV[@]}" TMUX_TMPDIR="$default_tmpdir" tmux -L default "$@"
-    }
-    if default_cmd -f /dev/null new-session -d -s dot-tmux-default \
-      'sleep 60' >/dev/null 2>&1; then
-      output=$(default_cmd source-file -n "$tmux_config" 2>&1)
-      status=$?
-      _assert_exit 'tmux: the persistence block parses on a default-named socket' \
-        0 "$status"
-      _assert_eq 'tmux: persistence syntax validation is quiet' '' "$output"
-      default_cmd source-file "$tmux_config" >/dev/null 2>&1 || true
-      _assert_contains 'tmux: a default-named server loads persistence' \
-        '/.local/share/tmux/resurrect/' \
-        "$(default_cmd show-options -gqv @resurrect-dir)"
-      default_cmd kill-server >/dev/null 2>&1 || true
-    else
-      _fail 'tmux: a default-named private server starts'
-    fi
+    # A server that loaded the old config saves its sessions from its status
+    # line. A reload must end that and leave the status line as configured.
+    # The keys of the plugins go too: their scripts are no longer installed.
+    tmux_cmd set-option -g status-right '#(tmux-continuum-save-gate x1 x5 save)old'
+    for key in C-s C-r I U M-u; do
+      tmux_cmd bind-key -T prefix "$key" run-shell old-plugin-script
+    done
     tmux_cmd bind-key -T prefix S run-shell tmux-save-session
     tmux_cmd bind-key -T prefix R run-shell tmux-restore-session
     tmux_cmd bind-key -T prefix N display-message stale-task-menu
@@ -793,8 +711,12 @@ if $tmux_usable; then
     tmux_cmd set-environment -g BROWSER /vscode-server/bin/helpers/browser.sh
     tmux_cmd set-environment -g VSCODE_IPC_HOOK_CLI /run/vscode-ipc.sock
     load_output=$(tmux_cmd source-file "$tmux_config" 2>&1) || true
-    _assert_eq 'tmux: an isolated server skips persistence' '' \
-      "$(tmux_cmd show-options -gqv @resurrect-dir)"
+    _assert_not_contains 'tmux: a reload ends the automatic saves of an old server' \
+      'continuum' "$(tmux_cmd show-options -gv status-right)"
+    _assert_not_contains 'tmux: a reload removes the keys of the retired plugins' \
+      'old-plugin-script' "$(tmux_cmd list-keys -T prefix)"
+    _assert_contains 'tmux: a reload sets the status line of the config' \
+      'term-pane-state' "$(tmux_cmd show-options -gv status-right)"
     # Every option the config sets is one this tmux knows, or is set with -q:
     # tmux shows an unknown one as "invalid option" on every attach.
     _assert_eq 'tmux: the config sets no option this tmux lacks' '' \
