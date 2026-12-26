@@ -69,7 +69,7 @@ A row is `<agent> <kind> <value>`; comments need a line of their own.
 | `target` | The agent that reads this target file. |
 | `command` | The agent is present when this command is on `PATH`. |
 | `path` | The agent is present when this path or glob pattern exists. Use it for editor extensions, applications, and commands that cron's `PATH` does not have. |
-| `ignore` | A command found at this path does not count, for example a wrapper that dotfiles installs itself. |
+| `ignore` | A program found at this path does not count, for example a wrapper that dotfiles installs itself. |
 
 The hook then treats each target in `targets.d/` like this:
 
@@ -80,8 +80,19 @@ The hook then treats each target in `targets.d/` like this:
   because an agent disappears for a moment while its package manager replaces
   it;
 - unsure: leave it as it is. This applies to an agent without a `command` or
-  `path` row, a `PATH` directory that cannot be searched, and containers, which
-  can share the home of a host that has the agent.
+  `path` row, one that no update has found yet, one whose known location cannot
+  be judged, and containers, which can share the home of a host that has the
+  agent. A location cannot be judged when its directory cannot be searched, when
+  a dangling link is left there, or when it is outside the home and the whole
+  directory is missing, which can be a volume that is not mounted.
+
+A command that is not on `PATH` does not make its agent absent, because cron or
+a plain `ssh` command can have a shorter `PATH` than a terminal. Each update
+records where it found an agent, `# agent-seen` in the manifest. The agent is
+present while something is there, even when it is not on `PATH`, and absent only
+when it is gone from every recorded place. Files can stay behind for that
+reason: those of an agent that was removed before an update had recorded it, or
+whose location cannot be judged. Remove them yourself then.
 
 A file you delete yourself does not come back while its agent is absent or
 unsure.
