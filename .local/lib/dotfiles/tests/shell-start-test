@@ -1,0 +1,223 @@
+#!/usr/bin/env bash
+# shell-start-test: setup that new shells take from a cache or make themselves
+# instead of starting a program: Homebrew's environment and Atuin's session.
+
+# shellcheck disable=SC1091 # dotfiles test helper lives under HOME.
+. "$(dirname "$0")/clean-env.sh" || exit 1
+. "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
+
+work=$(_tmpdir)
+
+if ! command -v zsh >/dev/null 2>&1; then
+  printf 'SKIP: shell start (no zsh)\n'
+  _test_summary
+  exit
+fi
+zsh_bin=$(command -v zsh)
+
+# age SECONDS PATH...: make files that much older than now.
+age() {
+  python3 - "$@" <<'PY'
+import os, sys, time
+for name in sys.argv[2:]:
+    os.utime(name, (time.time() - int(sys.argv[1]),) * 2)
+PY
+}
+
+# Wait until the present second is over: a file changed in it is not cached.
+next_second() {
+  local start
+  start=$(date +%s)
+  while [[ $(date +%s) == "$start" ]]; do sleep 0.05; done
+}
+
+brew_checks() {
+  local fragment=$work/55-homebrew.sh brew_root=$work/homebrew log=$work/brew.log
+  local cache=$work/cache/shell/brew-shellenv.zsh want before changed
+  local base_path=$DOT_TEST_SYSTEM_PATH
+  sed "s#/opt/homebrew#$brew_root#g" "$HOME/.config/shell/env.d/55-homebrew.sh" \
+    >"$fragment"
+  mkdir -p "$brew_root/bin" "$brew_root/Library/Homebrew/cmd"
+  touch "$brew_root/Library/Homebrew/brew.sh" \
+    "$brew_root/Library/Homebrew/cmd/shellenv.sh"
+  want="one|$brew_root/bin:$brew_root/sbin:$base_path|$brew_root/share/info:|"
+
+  # write_brew LABEL: a brew whose setup carries LABEL and logs every run.
+  write_brew() {
+    cat >"$brew_root/bin/brew" <<BREW
+#!/bin/sh
+echo "\$*" >>'$log'
+[ ! -e '$work/fail' ] || exit 1
+echo 'export HOMEBREW_PREFIX="$brew_root";'
+echo 'export BREW_LABEL="$1";'
+[ "\$2" != zsh ] || echo 'fpath[1,0]="$brew_root/share/zsh/site-functions";'
+echo 'export PATH="$brew_root/bin:$brew_root/sbin\${PATH+:\$PATH}";'
+echo 'export INFOPATH="$brew_root/share/info:\${INFOPATH:-}";'
+BREW
+    chmod +x "$brew_root/bin/brew"
+  }
+  # load SHELL [ASSIGNMENT...]: source the fragment and print its results. The
+  # options start inside, since a system's own zshenv may not cope with them.
+  load() {
+    local shell=$1
+    shift
+    # shellcheck disable=SC2016 # expands in the shell under test
+    "${DOT_TEST_ENV_CLEAN[@]}" PATH="$base_path" HOME="$work/home" XDG_CACHE_HOME="$work/cache" "$@" \
+      "$shell" -c "${options:+set $options;}"'_UNAME=Darwin; . "$1"
+        echo "${BREW_LABEL:-none}|$PATH|${INFOPATH:-}|$(command -v _dot_brew_shellenv)"' \
+      "$shell" "$fragment" 2>&1
+  }
+  runs() {
+    if [[ -e $log ]]; then wc -l <"$log" | tr -d ' '; else echo 0; fi
+  }
+  local options=''
+
+  write_brew one
+  _assert_contains 'brew: a brew changed in this second is not cached' 'one|' \
+    "$(load "$zsh_bin")"
+  if [[ -e $cache && $(stat -c %Z "$brew_root/bin/brew" "$cache" 2>/dev/null |
+    sort -u | wc -l) == 1 ]]; then
+    _fail 'brew: a brew changed in this second leaves no cache'
+  else
+    _pass 'brew: a brew changed in this second leaves no cache'
+  fi
+  rm -rf "$work/cache" "$log"
+  next_second
+  _assert_eq 'brew: Bash asks brew itself' "$want" "$(load bash)"
+  _assert_eq 'brew: the first zsh runs brew' "$want" "$(load "$zsh_bin")"
+  _assert_eq 'brew: the next zsh gets the same environment' "$want" \
+    "$(load "$zsh_bin")"
+  _assert_eq 'brew: only the first zsh ran brew' $'shellenv bash\nshellenv zsh' \
+    "$(cat "$log")"
+  _assert_eq 'brew: caller values are expanded in each shell' \
+    "one|$brew_root/bin:$brew_root/sbin:/bin|$brew_root/share/info:mine|" \
+    "$(load "$zsh_bin" PATH=/bin INFOPATH=mine)"
+  _assert_eq 'brew: nothing is added twice' \
+    "none|$brew_root/bin:$brew_root/sbin:/bin||" \
+    "$(load "$zsh_bin" PATH="$brew_root/bin:$brew_root/sbin:/bin")"
+
+  # An older time stamp, as a restore or an installer leaves it, counts too.
+  for changed in bin/brew Library/Homebrew/brew.sh \
+    Library/Homebrew/cmd/shellenv.sh; do
+    before=$(runs)
+    [[ $changed != bin/brew ]] || write_brew two
+    age 100000 "$brew_root/$changed"
+    next_second
+    _assert_contains "brew: a change of $changed counts at once" 'two|' \
+      "$(load "$zsh_bin")"
+    _assert_eq "brew: a change of $changed runs brew once" "$((before + 1))" \
+      "$(
+        load "$zsh_bin" >/dev/null
+        runs
+      )"
+  done
+
+  touch -r "$brew_root/bin/brew" "$work/time"
+  write_brew six
+  touch -r "$work/time" "$brew_root/bin/brew"
+  next_second
+  _assert_contains 'brew: a change that keeps size and time counts too' 'six|' \
+    "$(load "$zsh_bin")"
+  write_brew two
+  next_second
+
+  mv "$brew_root/Library/Homebrew/brew.sh" "$work/moved"
+  before=$(runs)
+  load "$zsh_bin" >/dev/null
+  _assert_eq 'brew: an unknown layout is never taken from the cache' \
+    "$((before + 1))" "$(runs)"
+  mv "$work/moved" "$brew_root/Library/Homebrew/brew.sh"
+  next_second
+
+  : >"$cache"
+  _assert_contains 'brew: an empty cache is replaced' 'two|' "$(load "$zsh_bin")"
+  rm -rf "$work/cache"
+  options='-u -e -o noglob -o noclobber -o ksharrays -o extendedglob'
+  before=$(runs)
+  _assert_eq 'brew: strict options of the shell do no harm' "${want/one/two}" \
+    "$(load "$zsh_bin")"
+  _assert_eq 'brew: strict options of the shell keep the cache in use' \
+    "${want/one/two}|$((before + 1))" "$(load "$zsh_bin")|$(runs)"
+  options=''
+
+  rm -rf "$work/cache"
+  touch "$work/fail"
+  _assert_eq 'brew: a failing brew leaves the shell usable' "none|$base_path||" \
+    "$(load "$zsh_bin")"
+  rm "$work/fail"
+  _assert_file_missing 'brew: a failing brew leaves no cache' "$cache"
+  printf 'not a folder\n' >"$work/cache"
+  _assert_eq 'brew: a cache that cannot be written does no harm' \
+    "${want/one/two}" "$(load "$zsh_bin")"
+}
+# Homebrew is only set up on macOS. Termux has no /bin/sh for the stand-in.
+if [[ -x /bin/sh ]]; then
+  brew_checks
+else
+  printf 'SKIP: Homebrew setup (no /bin/sh)\n'
+fi
+
+# The block between the comment and Atuin's own setup, with a stand-in for it
+# that behaves like the installed one.
+atuin_part=$work/atuin.zsh
+sed -n '/^_atuin_new_session() {/,/^_tool_init atuin /p' \
+  "$HOME/.config/shell/interactive.d/70-integrations.zsh" >"$atuin_part"
+mkdir -p "$work/bin"
+cat >"$work/bin/atuin" <<ATUIN
+#!/bin/sh
+echo run >>'$work/atuin.log'
+echo from-atuin
+ATUIN
+chmod +x "$work/bin/atuin"
+# Nothing else on PATH: the host may have the real Atuin in a system folder.
+ln -s "$(command -v sh)" "$(command -v printenv)" "$work/bin/"
+cat >"$work/session.zsh" <<'ZSH'
+_tool_init() {
+  ((${+commands[atuin]})) || return 0
+  if [[ -z "${ATUIN_SESSION:-}" || "${ATUIN_SHLVL:-}" != "$SHLVL" ]]; then
+    export ATUIN_SESSION=$(atuin uuid)
+    export ATUIN_SHLVL=$SHLVL
+  fi
+}
+. "$1"
+print -r -- "$ATUIN_SESSION|$((ATUIN_SHLVL == SHLVL))|${+functions[_atuin_new_session]}|$(printenv ATUIN_SESSION)"
+ZSH
+# session [INHERITED-SESSION [SHLVL-BEFORE [ATUIN_SHLVL [LANG]]]]
+session() {
+  "${DOT_TEST_ENV_CLEAN[@]}" PATH="$work/bin" HOME="$work" SHLVL="${2:-1}" \
+    ${1:+ATUIN_SESSION="$1"} ATUIN_SHLVL="${3:-9}" LANG="${4:-C}" \
+    "$zsh_bin" -f "$work/session.zsh" "$atuin_part"
+}
+uuid='^[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$'
+first=$(session)
+second=$(session '' 1 9 en_US.UTF-8)
+for result in "$first" "$second"; do
+  id=${result%%|*}
+  if [[ $id =~ $uuid && $result == "$id|1|0|$id" ]]; then
+    _pass 'atuin: a new shell has its own exported UUID version 7'
+  else
+    _fail "atuin: a new shell has its own exported UUID version 7 (got $result)"
+  fi
+  # The first 12 digits are the time in ms, which orders sessions.
+  seconds=$((16#${id:0:12} / 1000))
+  now=$(date +%s)
+  if ((now - seconds >= 0 && now - seconds < 60)); then
+    _pass 'atuin: the number starts with the present time'
+  else
+    _fail "atuin: the number starts with the present time ($seconds, now $now)"
+  fi
+done
+if [[ $first != "$second" ]]; then
+  _pass 'atuin: two shells never share a session'
+else
+  _fail 'atuin: two shells never share a session'
+fi
+_assert_eq 'atuin: a session of this very shell is kept' 'kept|1|0|kept' \
+  "$(session kept 1 2)"
+_assert_not_contains 'atuin: a session inherited from the parent shell is replaced' \
+  'parent' "$(session parent 2 2)"
+_assert_file_missing 'atuin: no program runs for the number' "$work/atuin.log"
+rm "$work/bin/atuin"
+_assert_eq 'atuin: without atuin nothing is set' '|0|0|' "$(session)"
+
+_test_summary

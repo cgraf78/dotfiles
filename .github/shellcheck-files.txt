@@ -136,6 +136,7 @@ program	.local/lib/dotfiles/tests/shdeps-assets-test
 program	.local/lib/dotfiles/tests/shdeps-hooks-test
 program	.local/lib/dotfiles/tests/shell-helpers-test
 program	.local/lib/dotfiles/tests/shell-loader-test
+program	.local/lib/dotfiles/tests/shell-start-test
 program	.local/lib/dotfiles/tests/ssh-et-config-test
 program	.local/lib/dotfiles/tests/ssh-github-443-test
 program	.local/lib/dotfiles/tests/sshn-test

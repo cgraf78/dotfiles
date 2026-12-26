@@ -28,6 +28,7 @@
 .local/lib/dotfiles/tests/shdeps-hooks-test
 .local/lib/dotfiles/tests/shell-helpers-test
 .local/lib/dotfiles/tests/shell-loader-test
+.local/lib/dotfiles/tests/shell-start-test
 .local/lib/dotfiles/tests/ssh-et-config-test
 .local/lib/dotfiles/tests/ssh-github-443-test
 .local/lib/dotfiles/tests/sshn-test
