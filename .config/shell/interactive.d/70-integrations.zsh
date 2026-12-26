@@ -48,6 +48,35 @@ zstyle ':completion:*' matcher-list 'm:{a-z}={A-Z}'
 _tool_init fzf fzf --zsh
 _tool_init ds ds init zsh
 _tool_init zoxide zoxide init zsh
+# Atuin's setup runs `atuin uuid` in every new shell, which costs about 75 ms on
+# macOS. It skips that when both variables are already set for this shell, so
+# make the same number here: UUID version 7, a time in ms and 74 random bits.
+_atuin_new_session() {
+  emulate -L zsh
+  # Without this, musl reads a byte above 127 as a character of its own.
+  setopt no_multibyte
+  local LC_ALL=C bytes char id
+  integer index=0 value
+  zmodload -F zsh/datetime p:EPOCHREALTIME 2>/dev/null || return
+  read -r -u 0 -k 10 bytes </dev/urandom 2>/dev/null && ((${#bytes} == 10)) || return
+  printf -v id '%012x' "${${EPOCHREALTIME/./}[1,13]}" || return
+  for char in "${(@s..)bytes}"; do
+    let "value = #char"
+    # The version and the variant take the high bits of bytes 1 and 3.
+    ((index == 0)) && ((value = value & 15 | 112))
+    ((index == 2)) && ((value = value & 63 | 128))
+    printf -v char '%02x' $value
+    id+=$char
+    ((index += 1))
+  done
+  ((${#id} == 32)) || return
+  export ATUIN_SESSION=$id ATUIN_SHLVL=$SHLVL
+}
+if ((${+commands[atuin]})) &&
+  [[ -z "${ATUIN_SESSION:-}" || "${ATUIN_SHLVL:-}" != "$SHLVL" ]]; then
+  _atuin_new_session || :
+fi
+unfunction _atuin_new_session
 _tool_init atuin atuin init zsh --disable-up-arrow
 _atuin_herdr_widget
 

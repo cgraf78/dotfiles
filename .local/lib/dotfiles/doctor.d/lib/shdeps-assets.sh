@@ -237,6 +237,23 @@ _dot_shdeps_dep_cache_write() {
   mv -f -- "$tmp" "$cache" 2>/dev/null || rm -f -- "$tmp"
 }
 
+# Set the caller's `asset` without a subshell when its cache entry is valid.
+# Returns 1 otherwise, leaving the resolution to dot_shdeps_dep_file. The
+# caller's REPLY and the names that the lookup sets stay untouched.
+_dot_shdeps_dep_cached() {
+  local conf_dir bin cache_dir REPLY REPLY_state REPLY_dev REPLY_install
+  _dot_shdeps_conf_dir
+  conf_dir="$REPLY"
+  _dot_shdeps_bin || return 1
+  bin="$REPLY"
+  _dot_shdeps_dep_cache_dir || return 1
+  cache_dir="$REPLY"
+  _dot_shdeps_cache_key "${1:-}" "${2:-}" "$#"
+  _dot_shdeps_dep_cache_read \
+    "$cache_dir/$REPLY" "${1:-}" "${2:-}" "$conf_dir" "$bin" || return
+  asset="$REPLY"
+}
+
 dot_shdeps_dep_file() {
   local conf_dir bin cache_dir cache key out rc=0
   _dot_shdeps_conf_dir
@@ -275,7 +292,8 @@ dot_shdeps_dep_file() {
 
 dot_shdeps_dep_source() {
   local asset
-  asset=$(dot_shdeps_dep_file "$@") || return
+  _dot_shdeps_dep_cached "$@" ||
+    asset=$(dot_shdeps_dep_file "$@") || return
   [ -n "$asset" ] || return 1
   # shellcheck disable=SC1090 # dependency asset path is resolved by shdeps.
   . "$asset"
