@@ -551,13 +551,13 @@ class LeafStyleTest(unittest.TestCase):
             "-s",
             "focus",
             "sleep",
-            "30",
+            "300",
         )
         self.server_pid = int(self.tmux("display-message", "-p", "#{pid}").stdout)
         record_server(self.socket, self.server_pid)
         self.active = self.tmux("display-message", "-p", "#{pane_id}").stdout.strip()
         self.inactive = self.tmux(
-            "split-window", "-d", "-P", "-F", "#{pane_id}", "sleep", "30"
+            "split-window", "-d", "-P", "-F", "#{pane_id}", "sleep", "300"
         ).stdout.strip()
 
     def cleanup(self) -> None:
@@ -854,7 +854,7 @@ class LeafStyleTest(unittest.TestCase):
     def pending(self, pane: str) -> str:
         return self.tmux("show-options", "-pqv", "-t", pane, "@term_notify_pending").stdout.strip()
 
-    def program_argv(self, name: str, script: str = "sleep 30; :") -> list[str]:
+    def program_argv(self, name: str, script: str = "sleep 300; :") -> list[str]:
         """Return the arguments of a program that reports as NAME.
 
         SCRIPT must keep bash itself in the foreground: the default's trailing
@@ -864,6 +864,12 @@ class LeafStyleTest(unittest.TestCase):
         through a shell. Until that shell gives way the pane is one at a shell
         prompt, where a waiting, blocked or busy mark does not show. So a test
         that marks a new pane starts it with separate arguments.
+
+        Fixture panes sleep 300 seconds, not 30: under a full parallel
+        `dot test` on a loaded host, the dozens of tmux invocations between
+        creating a marked session and asserting on it can outlast 30
+        seconds, and the pane (with its mark) then vanishes mid-test.
+        Cleanup kills the server, so the longer sleep only bounds orphans.
         """
         tools = self.root / "programs"
         tools.mkdir(exist_ok=True)
@@ -874,7 +880,7 @@ class LeafStyleTest(unittest.TestCase):
             shutil.copy2(str(bash), program)
         return [str(program), "-c", script]
 
-    def program_command(self, name: str, script: str = "sleep 30; :") -> str:
+    def program_command(self, name: str, script: str = "sleep 300; :") -> str:
         """Return program_argv as one command string, which tmux runs in a shell."""
         return shlex.join(self.program_argv(name, script))
 
@@ -1826,7 +1832,7 @@ class LeafStyleTest(unittest.TestCase):
         A PROGRAM other than sleep runs as a fake agent (see program_pane),
         so a waiting mark survives a visit.
         """
-        command = ["sleep", "30"]
+        command = ["sleep", "300"]
         if program != "sleep":
             command = self.program_argv(program)
         pane = self.tmux(
@@ -2124,6 +2130,7 @@ class LeafStyleTest(unittest.TestCase):
         found = re.findall(r"#\[fg=#8badc1\]([^#]*)#\[fg=(#[0-9a-f]{6})\]● ", shown)
         # Whole entries only: red first, then the first two yellows in
         # session order, and a 12-column name is not cut.
+        self.assertTrue(found, shown)
         self.assertEqual("#ff5370", found[0][1], shown)
         self.assertEqual({"r1", "twelve-chars", "y2"}, {name for name, _ in found}, shown)
         self.assertEqual(["#ff5370", "#ffcb6b", "#ffcb6b"], [color for _, color in found])
@@ -2164,9 +2171,24 @@ class LeafStyleTest(unittest.TestCase):
         ).stdout.strip()
         self.assertRegex(red, r"^%[0-9]+$", "tmux returned no pane id")
         self.tmux("set-option", "-p", "-t", red, "@term_notify_pending", "blocked")
-        shown = self.client_format(client, "#{E:@other_sessions_attention}")
-        found = re.findall(r"#\[fg=#8badc1\]([^#]*)#\[fg=(#[0-9a-f]{6})\]● ", shown)
-        self.assertEqual(("zz-mixed", "#ff5370"), found[0], shown)
+        # Poll instead of reading once: on a loaded host the background
+        # acknowledgement/publish hooks queued by the session churn above
+        # can still be draining when the marks are set, and a single read
+        # then sees a list with no entries at all. The expected end state
+        # is unchanged; only the wait for it is explicit.
+        shown = ""
+        found: list[tuple[str, str]] = []
+
+        def mixed_leads() -> bool:
+            nonlocal shown, found
+            shown = self.client_format(client, "#{E:@other_sessions_attention}")
+            found = re.findall(r"#\[fg=#8badc1\]([^#]*)#\[fg=(#[0-9a-f]{6})\]● ", shown)
+            return found[:1] == [("zz-mixed", "#ff5370")]
+
+        try:
+            wait_until(mixed_leads, "the mixed session leads the attention list")
+        except AssertionError:
+            self.fail(f"mixed session never led the attention list; shown={shown!r}")
         self.assertEqual(["#22da6e", "#22da6e"], [color for _, color in found[1:]], shown)
 
     def test_ctrl_shift_b_sends_the_prefix_inward(self) -> None:
