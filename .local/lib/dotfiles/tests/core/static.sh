@@ -129,8 +129,9 @@ dot_core_test_static() {
     _assert_not_contains "CI workflow: cold bootstrap stacks no frozen Dot runtime" \
       'stack-dot-runtime' "$cold_text"
   done
+  # shellcheck disable=SC2016 # Match the literal script text.
   _assert_contains "cold bootstrap: runs the published installer" \
-    'curl -fsSL https://raw.githubusercontent.com/cgraf78/dot/main/install.sh |' \
+    'github_raw_download cgraf78/dot main install.sh "$staging/install.sh"' \
     "$cold_script"
   _assert_not_contains "cold bootstrap: seeds no launcher test host" \
     'DOT_TEST_HOST_HOME=' "$cold_script"
@@ -143,7 +144,7 @@ dot_core_test_static() {
   # library, run Git through the launcher, then diagnose.
   # shellcheck disable=SC2016 # Match the literal script text.
   cold_order=(
-    'curl -fsSL https://raw.githubusercontent.com/cgraf78/dot/main/install.sh |'
+    'cat "$staging/install.sh" |'
     '  bash -s -- --init --yes --branch main "file://$origin" 2>&1 |'
     "if grep -E 'could not load launcher helper|clone failed|host Git is unavailable' \"\$log\"; then"
     '  dot init --branch main "file://$origin"'

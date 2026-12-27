@@ -62,8 +62,16 @@ export GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=5'
 # Shdeps' GitHub API lookups (hosted runners share the 60/hour
 # unauthenticated quota per IP); Git clones stay anonymous, as on a fresh host
 # with no GitHub credentials, since nothing configures a credential helper.
+#
+# The shared transport fetches the installer, because GitHub at times refuses a
+# runner for a few seconds. The pipe stays: the installer must work without a
+# script file and without a terminal on stdin, as it does behind curl.
+# shellcheck source=capability-harness/github-release.sh
+. "${BASH_SOURCE[0]%/*}/capability-harness/github-release.sh"
+github_raw_download cgraf78/dot main install.sh "$staging/install.sh" \
+  --connect-timeout 10 --max-time 60
 init_status=0
-curl -fsSL https://raw.githubusercontent.com/cgraf78/dot/main/install.sh |
+cat "$staging/install.sh" |
   bash -s -- --init --yes --branch main "file://$origin" 2>&1 |
   tee "$log" || init_status=$?
 # A first converge that breaks the client's own launchers (such as Git running

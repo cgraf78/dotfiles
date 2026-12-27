@@ -896,7 +896,7 @@ candidate_checkout=$(_tmpdir)/checkout
 git init --quiet --bare "$candidate_origin"
 git init --quiet "$candidate_seed"
 _git_set_test_identity git -C "$candidate_seed"
-mkdir -p "$candidate_seed/.local/lib/dotfiles/tests" \
+mkdir -p "$candidate_seed/.local/lib/dotfiles/tests/capability-harness" \
   "$candidate_seed/.local/lib/dotfiles/pre-sync.d"
 cp "$source_home/.local/lib/dotfiles/tests/checkout-ci-candidate" \
   "$candidate_seed/.local/lib/dotfiles/tests/checkout-ci-candidate"
@@ -904,6 +904,8 @@ cp "$source_home/.local/lib/dotfiles/tests/run-ci-candidate-home" \
   "$candidate_seed/.local/lib/dotfiles/tests/run-ci-candidate-home"
 cp "$source_home/.local/lib/dotfiles/tests/dot-runtime-resolve.sh" \
   "$candidate_seed/.local/lib/dotfiles/tests/dot-runtime-resolve.sh"
+cp "$source_home/.local/lib/dotfiles/tests/capability-harness/github-release.sh" \
+  "$candidate_seed/.local/lib/dotfiles/tests/capability-harness/github-release.sh"
 cp "$source_home/.local/lib/dotfiles/pre-sync.d/10-overlay-ssh.sh" \
   "$candidate_seed/.local/lib/dotfiles/pre-sync.d/10-overlay-ssh.sh"
 # Like the base tree, track XDG payloads but no .config/git: CI must not
@@ -915,7 +917,8 @@ git -C "$candidate_seed" add state .config/dot/fixture \
   .local/lib/dotfiles/pre-sync.d/10-overlay-ssh.sh \
   .local/lib/dotfiles/tests/checkout-ci-candidate \
   .local/lib/dotfiles/tests/run-ci-candidate-home \
-  .local/lib/dotfiles/tests/dot-runtime-resolve.sh
+  .local/lib/dotfiles/tests/dot-runtime-resolve.sh \
+  .local/lib/dotfiles/tests/capability-harness/github-release.sh
 git -C "$candidate_seed" -c core.hooksPath=/dev/null commit --quiet -m source
 printf 'start\n' >"$candidate_seed/state"
 git -C "$candidate_seed" add state

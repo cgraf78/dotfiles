@@ -76,6 +76,7 @@ _assert_file_content_exact 'failed CI stack test performs no Git transport' \
 # The live release suite skips only when a proxy refuses GitHub, and never in
 # CI. The fake curl answers the CONNECT probe with a chosen status and fails
 # every request, so a run that does not skip stops at release resolution.
+# Such a loss passes in real life, so turn the download's waits off.
 live_curl_bin=$(_tmpdir) || exit 1
 # shellcheck disable=SC2016 # The generated curl expands its own variables.
 printf '%s\n' \
@@ -91,7 +92,8 @@ _live_release_run() {
   live_status=0
   live_output=$(
     env -u DOT_STACK_RUNTIME -u GITHUB_ACTIONS -u DOT_TEST_REPORTER \
-      FAKE_CONNECT="$connect" PATH="$live_curl_bin:$PATH" "$@" \
+      FAKE_CONNECT="$connect" GITHUB_RELEASE_ROUND_WAITS='' \
+      PATH="$live_curl_bin:$PATH" "$@" \
       "$tests_root/dot-release-live-test" 2>&1
   ) || live_status=$?
 }
