@@ -740,8 +740,10 @@ EOF
   # re-entering the launcher exactly once before real Git runs.
   cat >"$_git_loop_root/redispatch/git" <<'EOF'
 #!/usr/bin/env bash
+# Bash 3.2 cannot read the inner expansion inside the outer one.
+own=${0%/*}
 PATH=":$PATH:"
-PATH=${PATH//:${0%/*}:/:}
+PATH=${PATH//:$own:/:}
 PATH=${PATH#:}
 PATH=${PATH%:}
 exec git "$@"

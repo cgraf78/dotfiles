@@ -921,6 +921,8 @@ SH
   printf '%s\n' '#!/bin/sh' 'echo "BusyBox v1.37.0 multi-call binary."; exit 1' \
     >"$doctor_timeout_bin/timeout"
   chmod +x "$doctor_timeout_bin/timeout"
+  # A Mac can have a GNU one under its other name later on PATH.
+  cp "$doctor_timeout_bin/timeout" "$doctor_timeout_bin/gtimeout"
   _assert_eq "deadline: a BusyBox timeout is rejected by the compatibility resolver" "" \
     "$(
       unset _DR_TIMEOUT_BIN
