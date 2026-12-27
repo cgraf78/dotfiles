@@ -42,6 +42,8 @@ if [[ ${GITHUB_ACTIONS:-} != true && ${DOT_STACK_RUNTIME:-0} != 1 ]]; then
   if [[ $live_connect == 403 ]]; then
     _test_skip_suite 'live Dot release: the HTTP proxy refuses GitHub (CONNECT 403)'
   fi
+  # Only CI waits minutes for GitHub; a host without a network fails soon.
+  export GITHUB_RELEASE_ROUND_WAITS=${GITHUB_RELEASE_ROUND_WAITS-2 2}
 fi
 
 LIVE_TAG="$(_dot_release_latest_tag "$LIVE_REPO")" || exit 1
