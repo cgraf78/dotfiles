@@ -166,6 +166,19 @@ _assert_eq "host runtime: cache stays suite-local" \
 _assert_eq "host runtime: state stays suite-local" \
   "/suite/state" "$(sed -n '4p' <<<"$runtime_paths")"
 
+# From the live HOME both are the same folder, and `dot test` still sets empty
+# ones, in which no installed program or plugin can be found.
+for host_runtime_set in "$source_runtime_home" ''; do
+  runtime_paths=$(
+    export HOME="$source_runtime_home" DOT_TEST_HOST_HOME="$host_runtime_set"
+    export XDG_CONFIG_HOME=/suite/config XDG_DATA_HOME=/suite/data
+    _test_use_host_runtime_dirs
+    printf '%s\n' "$XDG_CONFIG_HOME" "$XDG_DATA_HOME"
+  )
+  _assert_eq "host runtime: the live HOME replaces empty suite folders (host '${host_runtime_set:+set}')" \
+    "$source_runtime_home/.config"$'\n'"$source_runtime_home/.local/share" "$runtime_paths"
+done
+
 echo "=== Ownership inventory failures ==="
 
 _test_prefer_system_git || exit 1
