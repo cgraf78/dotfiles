@@ -50,7 +50,10 @@ places them in the provider manifest.
 `targets.d/` selects the runtime files that receive the generated aggregate.
 Each active `*.txt` file is a newline-delimited list of target files. Supported
 path forms are absolute paths, `$HOME/...`, and `~/...`; the legacy `*.conf`
-suffix remains accepted for existing overlays.
+suffix remains accepted for existing overlays. The hook fails on a line in
+another form, on a link to nothing, and when no target or no rule is found at
+all. It then keeps the rules as they are: otherwise an agent would lose its
+rules over a typing error.
 
 Use a `.replace` group for mutually exclusive machine profiles. Dotfiles
 resolves these entries to absolute `target-file` records. The provider then
