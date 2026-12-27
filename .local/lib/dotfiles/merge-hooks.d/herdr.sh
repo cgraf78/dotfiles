@@ -259,6 +259,12 @@ merge() (
     # belongs in doctor, not their update output. Shdeps reports its own
     # installation errors. A present, incompatible binary is different.
     ((status == _HERDR_MISSING)) && return 0
+    # Its config needs its answers, and so stays until Santa lets it start.
+    ((status == _HERDR_UNKNOWN)) && return 0
+    if ((status == _HERDR_REFUSED)); then
+      dot_hook_warn "  Herdr: $REPLY"
+      return 0
+    fi
     # An update from a release folder can leave an older Herdr in place on
     # purpose. Its config stays with it: the new one may not suit it.
     candidate=$REPLY

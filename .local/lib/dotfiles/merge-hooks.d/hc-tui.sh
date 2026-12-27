@@ -109,18 +109,6 @@ _hc_tui_sync_navigation() (
   dot_hook_log '  Core TUI stock navigation synchronized'
 )
 
-# Set REPLY to the program behind the command $1, which can be our launcher.
-_hc_program() {
-  local target
-  REPLY=$(type -P "$1") || return
-  target=$(readlink "$REPLY") || return 0
-  [[ -f ${target%/*}/.dotfiles-hc-build ]] || return 0
-  case $1 in
-    hc) REPLY=${target%/*}/herdr-core ;;
-    *) REPLY=${target%/*}/$1 ;;
-  esac
-}
-
 # Say which pinned program Santa does not allow, see hc-stack-install.sh: one that
 # waits beside the installed one, or the installed one itself.
 _hc_warn_refused() {

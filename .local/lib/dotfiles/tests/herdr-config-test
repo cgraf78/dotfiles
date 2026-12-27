@@ -589,6 +589,64 @@ for invalid_version in '9.8.7+' '9.8.7+.build' '9.8.7+build.' '9.8.7+one..two' '
     'build lock is missing or invalid' "$(_doctor "$invalid_version")"
 done
 
+echo '=== Santa of a Mac ==='
+# It decides about the installed Herdr too, and a refused start opens a dialog. This
+# one gives the answer in the file `answer`. The real one is never asked.
+santa=$fixture/santa
+mkdir "$santa"
+cat >"$santa/santactl" <<'EOF'
+#!/bin/sh
+cat "${0%/*}/answer"
+EOF
+chmod +x "$santa/santactl"
+cp "$pin" "$conf/hooks.d/herdr-build.lock"
+asked_herdr=$(type -P "$bin/herdr")
+mv "$asked_herdr" "$asked_herdr.saved"
+started=$fixture/started
+printf '#!/usr/bin/env bash\n: >"%s"\nexec "%s.saved" "$@"\n' "$started" "$asked_herdr" >"$asked_herdr"
+chmod +x "$asked_herdr"
+_santa_merge() ( # ANSWER VERSION
+  printf '%s\n' "$1" >"$santa/answer"
+  bin=$santa:$bin OSTYPE=darwin25
+  _merge "$2" 2>&1
+)
+before=$(cat "$config")
+refused=$(_santa_merge 'Blocked (Unknown, Lockdown mode)' "$ver")
+_assert_exit 'a refused Herdr does not fail the update' 0 "$?"
+_assert_eq 'a refused Herdr: the update names Santa' \
+  "  Herdr: $bin/herdr waits until you approve it in Santa" "$refused"
+silent=$(_santa_merge '' "$ver")
+_assert_exit 'a Santa without an answer does not fail the update' 0 "$?"
+_assert_eq 'a Santa without an answer is no news' '' "$silent"
+# From a release folder, an installed Herdr of another version may stay. Only a
+# managed one is asked for its version then.
+mv "$asked_herdr" "$managed/herdr"
+ln -s "$managed/herdr" "$asked_herdr"
+refused=$(SHDEPS_RELEASE_DIR=$kept_folder _santa_merge 'Blocked (Unknown, Lockdown mode)' 0.1.0)
+_assert_exit 'a refused Herdr does not fail an update from a release folder' 0 "$?"
+_assert_contains 'and that update names Santa' 'waits until you approve it in Santa' "$refused"
+silent=$(SHDEPS_RELEASE_DIR=$kept_folder _santa_merge '' 0.1.0)
+_assert_exit 'nor does a Santa without an answer' 0 "$?"
+_assert_eq 'and that is no news there' '' "$silent"
+for answer in 'Blocked (Unknown, Lockdown mode)' ''; do
+  printf '%s\n' "$answer" >"$santa/answer"
+  for folder in '' "$kept_folder"; do
+    _assert_contains "doctor names Santa (answer '$answer', release folder '${folder##*/}')" \
+      $'warn\tHerdr was not started' \
+      "$(SHDEPS_RELEASE_DIR=$folder bin=$santa:$bin OSTYPE=darwin25 _doctor "$ver")"
+  done
+done
+rm "$asked_herdr"
+mv "$managed/herdr" "$asked_herdr"
+_assert_file_missing 'nothing of this started Herdr' "$started"
+_assert_eq 'and its config stays' "$before" "$(cat "$config")"
+allowed=$(_santa_merge 'Allowed by rule' 0.0.0)
+_assert_exit 'an allowed Herdr of another version still fails' 1 "$?"
+_assert_contains 'an allowed Herdr of another version is named' 'must run as herdr' "$allowed"
+_assert_file_exists 'and was asked for it' "$started"
+mv -f "$asked_herdr.saved" "$asked_herdr"
+rm -r "$santa" "$started"
+
 echo '=== Shdeps verified release binary ==='
 install_hook=$source_home/.config/shdeps/hooks.d/herdr.sh
 install_root=$fixture/payloads

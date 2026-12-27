@@ -484,9 +484,10 @@ printf 'onboarding = true\n' >"$conf"
 _doctor() (
   export DOT_DOCTOR_RESULT_FILE=$fixture/doctor.tsv
   _test_load_dot_doctor_api "$source_home" || return
-  export HOME=$home XDG_CONFIG_HOME=$fixture/xdg PATH="$bin:$DOT_TEST_SYSTEM_PATH"
+  export HOME=$home XDG_CONFIG_HOME=$fixture/xdg PATH="$tools:$bin:$DOT_TEST_SYSTEM_PATH"
   unset TERMUX_VERSION ANDROID_ROOT PREFIX
   [[ ${OSTYPE:-} != linux-android* ]] || OSTYPE=linux-gnu
+  [[ -z ${TEST_HC_OSTYPE:-} ]] || OSTYPE=$TEST_HC_OSTYPE
   # Fixture commands implement no server operations.
   # shellcheck disable=SC2329
   dot_doctor_run_bounded() {
@@ -567,6 +568,8 @@ _assert_not_contains 'approved: no message' 'waits until' "$(_merge 2>&1)"
 touch "$tools/silent"
 : >"$fixture/starts"
 _assert_exit 'busy Santa: the installed one is not installed again' 0 "$(_status _new exists)"
+_assert_contains 'busy Santa: doctor says that it did not start hc' $'warn\thc was not started' "$(_doctor)"
+_assert_contains 'busy Santa: nor hc-tui' $'warn\thc-tui was not started' "$(_doctor)"
 _assert_eq 'busy Santa: nor started' '' "$(cat "$fixture/starts")"
 rm "$tools/silent"
 
@@ -576,6 +579,7 @@ printf '%s\n' "$new_sha" >"$tools/refuse"
 _assert_exit 'withdrawn: nothing to install' 0 "$(_status _new exists)"
 _assert_eq 'withdrawn: its version is known without a start' v0.1.60 "$(_new version)"
 _assert_contains 'withdrawn: the update says so' 'hc-tui 0.1.60 waits until you approve it' "$(_merge 2>&1)"
+_assert_contains 'withdrawn: doctor names Santa' $'warn\thc-tui was not started' "$(_doctor)"
 _assert_eq 'withdrawn: no start, no download' '' "$(cat "$fixture/starts" "$fixture/downloads")"
 rm "$tools/refuse"
 
