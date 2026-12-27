@@ -50,9 +50,10 @@ HC_SOCKET="$HC_TERMINAL_SOCKET" hc ls --json
 ```
 
 From outside Core, discover live sessions first: `ds --mux hc -l` (or
-`ds --mux hc -l HOST` for a remote host). `hc ls` and `hc server status`
-can start a stopped Core, so avoid using them to search for servers. Select
-the intended running server with its exact `HC_SOCKET` or `HC_SESSION`.
+`ds --mux hc -l HOST` for a remote host). `hc ls`, `hc server status` and
+`hc schema` can start a stopped Core, so avoid using them to search for
+servers. Select the intended running server with its exact `HC_SOCKET`
+or `HC_SESSION`.
 For a different session selected by name, use a subshell to avoid inherited
 socket and parent identifiers from the source terminal:
 
@@ -100,21 +101,35 @@ of the legacy configuration. The launcher refuses a symlinked or hard-linked
 legacy configuration.
 
 Dot initializes this separate client config from the Core profile shipped
-with Termnav when that asset becomes available. It leaves an existing
-file, including changes made from the hc-tui Settings interface, intact.
+with Termnav when that asset becomes available. The compatible 0.1.59
+profile refresh also migrates an exact, unmodified initial profile from the
+original Termnav asset. Customized profiles, including changes made from
+the hc-tui Settings interface, remain user-owned; merge the wanted bindings
+and settings from `termnav asset-path examples/hc-tui.toml` in that case.
 If the profile is absent the client uses its built-in defaults until the
-next update, or until Settings creates its own configuration.
+next update, or until Settings creates its own configuration. The new
+profile requires hc-tui 0.1.59 or later, so offline updates that retain an
+older client defer the profile refresh.
 
 The profile provides a Ctrl+B prefix, native directional focus, native
 tab and agent controls, native notification delivery, and scratch shell and
 lazygit popups. With the matching Termnav release, WezTerm's Ctrl+Tab and
 Alt+brace gestures reach the opted-in Core client while it is attached.
-Core shell
-prompts emit OSC 133 prompt boundaries when the shell has a native Core
+Core shell prompts emit OSC 133 prompt boundaries when the shell has a native Core
 terminal identity and owned socket. Atuin uses its normal inline search.
 The native Herdr popup integration and long-command notifications are
 legacy-specific, so the Core setup currently uses its own popup controls
 and agent status indicators.
+
+With the refreshed hc-tui profile, terminal IDs appear on pane borders and
+single-pane tabs. Prefix then Ctrl+A opens the native terminal navigator;
+prefix then `i` opens an identity popup with the focused terminal ID,
+actual hostname, session environment and exact Core socket. The native
+hostname status item appears when Core supports that capability; Core
+0.1.23 lacks it, and hc-tui does not currently render a dynamic host/session
+status command. The popup provides the exact identity on remote attachments
+as well. Both tmux-style split keys (`%` and `"`) and native (`v` and `-`)
+split aliases are available after the prefix.
 
 Live Ctrl-click links work for labeled HTTPS hyperlinks and soft-wrapped
 raw URLs in hc-tui. On reattachment, Core's replay does not preserve OSC 8

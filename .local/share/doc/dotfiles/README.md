@@ -8,6 +8,8 @@ optional overlays publish distinct files into this shared namespace.
   updating, overlays, recovery, and common workflows.
 - [Herdr TUI](herdr.md) covers installation, configuration, and attaching to
   local or remote sessions alongside the default tmux workflow.
+- [Herdr Core and hc-tui](herdr-core.md) covers the independent opt-in Core
+  runtime, exact terminal and agent controls, configuration and updates.
 - Terminal configuration work starts at the [WezTerm editing map](../../../../.config/wezterm/README.md); the [shared guide](../../../../.config/terminal/README.md) describes the common source and native profile adapters.
 - Optional overlays may add sibling documents or their own subtrees. The base
   client intentionally leaves those names unowned so composed installations do

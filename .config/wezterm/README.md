@@ -204,11 +204,11 @@ their first/last no-op, preventing movement from leaking to an ancestor. VS Code
 still has no command for reordering terminal tabs, so it safely consumes that
 terminal-boundary action.
 
-With the managed Herdr key profile and a Termnav release that detects the
+With the managed Herdr or hc-tui key profile and a Termnav release that detects the
 attachment, `Ctrl-Tab`, `Ctrl-Shift-Tab`, `Alt-Shift-[`, and `Alt-Shift-]` go
-directly to Herdr. They select or reorder Herdr tabs using its native
+directly to the attached multiplexer. They select or reorder its tabs using native
 bindings, even when an editor is open there. They are never replayed in
-WezTerm or the editor, even if Herdr has no other tab. Use `Ctrl-{` and
+WezTerm or the editor, even if the multiplexer has no other tab. Use `Ctrl-{` and
 `Ctrl-}` to select outer WezTerm tabs or drag a WezTerm tab to reorder it.
 An older Termnav without Herdr detection leaves all four keys on their
 existing paths. Herdr does not take over mouse or pane movement controls.
@@ -240,7 +240,7 @@ the image into that popup in acknowledged chunks, and the receiver saves it
 privately on that host and pastes its path into the pane. The `user-var-changed`
 handler in `wezterm.lua` passes the receiver's answers to the module.
 
-Mosh, a remote host without tmux, chains with more than one remote hop, and
+For the tmux image path, Mosh, a remote host without tmux, chains with more than one remote hop, and
 non-PNG formats are not supported; a clipboard holding both text and an image
 pastes the text. `Cmd-V` on macOS stays a plain text paste. Copied native
 Windows configs have no copy of the module, and a missing or failing module
@@ -255,6 +255,15 @@ header, never image data, so a forged answer from another pane or process
 gets nothing more. Whatever reads the focused pane's input (the real receiver,
 or an application the trigger was forwarded into) can obtain the image, which
 is equivalent to a text paste to that host.
+
+For a native hc-tui attachment, the client owns image upload and pastes the
+resulting path on the terminal host. On macOS, Termnav's image-only probe
+triggers the verified local client with an empty bracketed paste; on Linux,
+the native client's paste mechanism remains in charge. Use
+`ds --mux hc -c hc-remote HOST:SESSION` for a remote Core session so the client
+runs on the desktop that owns the clipboard. A client running on a server
+through SSH reads that server's clipboard. See the
+[Core guide](../../.local/share/doc/dotfiles/herdr-core.md).
 
 ## Routing Contracts
 

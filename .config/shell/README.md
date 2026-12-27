@@ -25,6 +25,11 @@ threshold from 30 seconds, or to 0 to turn it off. Tmux can also tell
 whether the outer terminal is focused. Herdr only reports its selected
 pane, so that pane stays silent even if the outer terminal is unfocused.
 
+Herdr Core terminals load the managed Bash preexec integration and emit
+prompt-boundary marks in Bash and Zsh. Core has native agent status and
+notifications in its clients; long-command focus-aware bells still use the
+tmux and Herdr integration described above.
+
 ## GitHub Authentication
 
 The first line of the optional local `~/.config/gh/github-pat` file is this

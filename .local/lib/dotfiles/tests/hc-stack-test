@@ -38,7 +38,7 @@ EOF
 cat >"$fixture/archive/hc-tui" <<'EOF'
 #!/usr/bin/env bash
 if [[ $* == --version ]]; then
-  printf 'hc-tui 0.1.58\n'
+  printf 'hc-tui %s\n' "${TEST_HC_TUI_VERSION:-0.1.58}"
 else
   printf '%s\n%s\n%s\n' "$HERDR_CONFIG_PATH" "$HC_TUI_NO_UPDATE_CHECK" "$*"
 fi
@@ -263,6 +263,121 @@ _assert_exit 'second merge respects client settings' 0 "$(
 )"
 _assert_eq 'client settings retained byte for byte' 'onboarding = true' "$(cat "$conf")"
 _assert_eq 'legacy configuration still unchanged' 'legacy config sentinel' "$(cat "$legacy")"
+
+# A fixed historical asset is the exact input to the one-time stock profile
+# migration; keep this fixture independent of the installed Termnav release.
+cat >"$fixture/v1.toml" <<'EOF'
+# Optional followcat/hc-tui profile for Herdr Core. Merge into a separate
+# client configuration; it uses the same native tab chords as herdr.toml.
+# termnav-hc-native-tabs-v1
+[keys]
+split_vertical = "prefix+%"
+split_horizontal = 'prefix+"'
+rename_tab = ["prefix+,", "prefix+shift+t"]
+detach = ["prefix+d", "prefix+q"]
+goto = "prefix+ctrl+a"
+new_worktree = "prefix+alt+g"
+open_worktree = "prefix+alt+o"
+previous_agent = "prefix+shift+left"
+next_agent = "prefix+shift+right"
+previous_tab = ["prefix+p", "ctrl+shift+tab"]
+next_tab = ["prefix+n", "ctrl+tab"]
+move_tab_previous = ["prefix+{", "alt+{"]
+move_tab_next = ["prefix+}", "alt+}"]
+
+# Core has no source-conditional directional focus RPC; retain the explicit
+# client-native prefix keys so bare Ctrl+h/j/k/l belong to the program.
+focus_pane_left = "prefix+h"
+focus_pane_down = "prefix+j"
+focus_pane_up = "prefix+k"
+focus_pane_right = "prefix+l"
+copy_mode = "prefix+["
+open_notification_target = "prefix+alt+n"
+
+[[keys.command]]
+key = "prefix+g"
+type = "popup"
+description = "Open a scratch shell"
+command = 'exec "${SHELL:-/bin/sh}" -l'
+width = "80%"
+height = "75%"
+persistent = false
+
+[[keys.command]]
+key = "prefix+shift+g"
+type = "popup"
+description = "Open lazygit"
+command = '''
+if command -v lazygit >/dev/null 2>&1; then
+    exec lazygit
+fi
+printf '%s\n' 'lazygit is not installed. Press Enter to close.'
+IFS= read -r _
+'''
+width = "90%"
+height = "90%"
+persistent = false
+EOF
+cat >"$fixture/v2.toml" <<'EOF'
+# termnav-hc-native-tabs-v1
+# termnav-hc-profile-v2
+ui.show_terminal_id = true
+[keys]
+detach = ["prefix+d", "prefix+q"]
+EOF
+_assert_eq 'historical profile fixture matches the v1 asset' \
+  'ebb259c0cb62125020eb3d0ca6430874686e2b5235c2d22467c5917050a811d1' \
+  "$(_sha "$fixture/v1.toml" | awk '{print $1}')"
+rm "$conf"
+cp "$fixture/v1.toml" "$fixture/profile.toml"
+_merge >/dev/null || exit 1
+cp "$conf" "$fixture/original-stock.toml"
+cp "$fixture/v2.toml" "$fixture/profile.toml"
+_merge >/dev/null || exit 1
+_assert_exit 'older client preserves stock v1 configuration' 0 "$(
+  cmp -s "$conf" "$fixture/original-stock.toml"
+  echo $?
+)"
+rm "$conf"
+_merge >/dev/null || exit 1
+_assert_file_missing 'older client defers fresh v2 seed' "$conf"
+TEST_HC_TUI_VERSION=0.1.59 _merge >/dev/null || exit 1
+_assert_contains 'new client seeds v2 profile' 'ui.show_terminal_id = true' "$(cat "$conf")"
+cp "$conf" "$fixture/expected-v2.toml"
+cp "$fixture/original-stock.toml" "$conf"
+TEST_HC_TUI_VERSION=0.1.59 _merge >/dev/null || exit 1
+_assert_exit 'new client refreshes exact stock v1 profile' 0 "$(
+  cmp -s "$conf" "$fixture/expected-v2.toml"
+  echo $?
+)"
+awk '{print} /^\[theme\]$|^\[theme.custom\]$/ {print ""}' "$fixture/original-stock.toml" >"$conf"
+awk '{print} /^\[theme\]$|^\[theme.custom\]$/ {print ""}' "$fixture/expected-v2.toml" >"$fixture/expected-reformatted.toml"
+TEST_HC_TUI_VERSION=0.1.59 _merge >/dev/null || exit 1
+_assert_exit 'refresh preserves Settings blank-line formatting outside the old profile' 0 "$(
+  cmp -s "$conf" "$fixture/expected-reformatted.toml"
+  echo $?
+)"
+cp "$fixture/expected-v2.toml" "$conf"
+TEST_HC_TUI_VERSION=0.1.60 _merge >/dev/null || exit 1
+_assert_exit 'later compatible client preserves migrated profile byte for byte' 0 "$(
+  cmp -s "$conf" "$fixture/expected-v2.toml"
+  echo $?
+)"
+sed 's/panel_bg = "#10243A"/panel_bg = "#998877"/' "$fixture/original-stock.toml" >"$conf"
+cp "$conf" "$fixture/customized.toml"
+TEST_HC_TUI_VERSION=0.1.59 _merge >/dev/null || exit 1
+_assert_exit 'custom theme retains user ownership' 0 "$(
+  cmp -s "$conf" "$fixture/customized.toml"
+  echo $?
+)"
+sed 's/prefix+g/prefix+f/' "$fixture/original-stock.toml" >"$conf"
+cp "$conf" "$fixture/customized.toml"
+TEST_HC_TUI_VERSION=0.1.59 _merge >/dev/null || exit 1
+_assert_exit 'custom key profile retains user ownership' 0 "$(
+  cmp -s "$conf" "$fixture/customized.toml"
+  echo $?
+)"
+printf 'onboarding = true\n' >"$conf"
 
 _doctor() (
   export DOT_DOCTOR_RESULT_FILE=$fixture/doctor.tsv
