@@ -85,7 +85,7 @@ _hook() (
     done
     case $dep in
       hc) [[ $url == https://releases.herdr.dev/core/0.1.23/herdr-core-linux-x86_64.tar.gz ]] || return 1 ;;
-      hc-tui) [[ $url == https://github.com/followcat/hc-tui/releases/download/v0.1.58/hc-tui-0.1.58-x86_64-unknown-linux-musl.tar.gz ]] || return 1 ;;
+      hc-tui) [[ $url == "${TEST_HC_TUI_URL:-https://github.com/followcat/hc-tui/releases/download/v0.1.58/hc-tui-0.1.58-x86_64-unknown-linux-musl.tar.gz}" ]] || return 1 ;;
     esac
     cp "$mode" "$output"
   }
@@ -136,6 +136,39 @@ for dep in hc hc-tui; do
   )"
 done
 
+cp "$hooks/hc-stack-build.lock" "$fixture/official.lock"
+sed 's/^hc-tui 0.1.58$/hc-tui 0.1.59+cgraf78.nav.1/' "$fixture/official.lock" >"$hooks/hc-stack-build.lock"
+printf 'hc-tui source cgraf78/hc-tui-builds v0.1.59-nav.1\n' >>"$hooks/hc-stack-build.lock"
+custom_url=https://github.com/cgraf78/hc-tui-builds/releases/download/v0.1.59-nav.1/hc-tui-0.1.59-x86_64-unknown-linux-musl.tar.gz
+_assert_exit 'patched client requires exact build label' 1 "$(
+  TEST_HC_TUI_URL=$custom_url _hook hc-tui "$fixture/hc-tui.tar.gz" install 2>/dev/null
+  echo $?
+)"
+_assert_exit 'custom release installs through existing payload identity' 0 "$(
+  TEST_HC_TUI_URL=$custom_url TEST_HC_TUI_VERSION=0.1.59+cgraf78.nav.1 _hook hc-tui "$fixture/hc-tui.tar.gz" install
+  echo $?
+)"
+_assert_eq 'custom release reports custom tag' 'v0.1.59-nav.1' "$(
+  TEST_HC_TUI_VERSION=0.1.59+cgraf78.nav.1 _hook hc-tui "$fixture/hc-tui.tar.gz" version
+)"
+custom_folder=$fixture/releases/cgraf78/hc-tui-builds/v0.1.59-nav.1
+mkdir -p "$custom_folder"
+cp "$fixture/hc-tui.tar.gz" "$custom_folder/hc-tui-0.1.59-x86_64-unknown-linux-musl.tar.gz"
+_assert_exit 'offline custom release uses explicit source path' 0 "$(
+  SHDEPS_RELEASE_DIR=$fixture/releases TEST_HC_TUI_VERSION=0.1.59+cgraf78.nav.1 _hook hc-tui "$fixture/corrupt" install
+  echo $?
+)"
+printf 'hc-tui source cgraf78/hc-tui-builds v0.1.59-nav.2\n' >>"$hooks/hc-stack-build.lock"
+_assert_exit 'conflicting custom source rows rejected' 1 "$(
+  TEST_HC_TUI_VERSION=0.1.59+cgraf78.nav.1 _hook hc-tui "$fixture/hc-tui.tar.gz" exists
+  echo $?
+)"
+cp "$fixture/official.lock" "$hooks/hc-stack-build.lock"
+_assert_exit 'official pin rolls back through same managed payload' 0 "$(
+  _hook hc-tui "$fixture/hc-tui.tar.gz" install
+  echo $?
+)"
+
 out=$(HOME=$home HERDR_CONFIG_PATH=$legacy XDG_CONFIG_HOME=$fixture/xdg "$bin/hc-tui" --session example)
 _assert_eq 'launcher overrides inherited legacy config and forwards session' "$conf"$'\n1\n--session example' "$out"
 out=$(HOME=$home XDG_CONFIG_HOME=relative "$bin/hc-tui" --session example)
@@ -174,6 +207,10 @@ case $* in
     [[ -f $TEST_HC_PROFILE ]] || exit 1
     printf '%s\n' "$TEST_HC_PROFILE"
     ;;
+  'asset-path examples/hc-tui-navigation.toml')
+    [[ -f $TEST_HC_NAVIGATION ]] || exit 1
+    printf '%s\n' "$TEST_HC_NAVIGATION"
+    ;;
   'asset-path lib/termnav/shell/herdr-attach.sh')
     [[ -x ${TEST_HC_HELPER:-} ]] || exit 1
     printf '%s\n' "$TEST_HC_HELPER"
@@ -184,7 +221,7 @@ EOF
 chmod +x "$bin/termnav"
 _merge() (
   export HOME=$home PATH="$bin:$DOT_TEST_SYSTEM_PATH" XDG_CONFIG_HOME=$fixture/xdg
-  export TEST_HC_PROFILE=$fixture/profile.toml
+  export TEST_HC_PROFILE=$fixture/profile.toml TEST_HC_NAVIGATION=$fixture/navigation.toml
   unset TERMUX_VERSION ANDROID_ROOT PREFIX
   [[ ${OSTYPE:-} != linux-android* ]] || OSTYPE=linux-gnu
   # shellcheck source=/dev/null
@@ -374,6 +411,46 @@ sed 's/prefix+g/prefix+f/' "$fixture/original-stock.toml" >"$conf"
 cp "$conf" "$fixture/customized.toml"
 TEST_HC_TUI_VERSION=0.1.59 _merge >/dev/null || exit 1
 _assert_exit 'custom key profile retains user ownership' 0 "$(
+  cmp -s "$conf" "$fixture/customized.toml"
+  echo $?
+)"
+cat >"$fixture/navigation.toml" <<'EOF'
+# termnav-hc-pane-navigation-v1
+[[keys.command]]
+key = "ctrl+h"
+type = "navigate"
+direction = "left"
+command = "termnav hc-client left"
+EOF
+cp "$fixture/expected-v2.toml" "$conf"
+TEST_HC_TUI_VERSION=0.1.59 _merge >/dev/null || exit 1
+_assert_exit 'official client does not gain unsupported navigation command' 0 "$(
+  cmp -s "$conf" "$fixture/expected-v2.toml"
+  echo $?
+)"
+TEST_HC_TUI_VERSION=0.1.59+cgraf78.nav.1 _merge >/dev/null || exit 1
+_assert_contains 'patched client adds the navigation snippet to stock config' 'termnav hc-client left' "$(cat "$conf")"
+cp "$conf" "$fixture/expected-navigation.toml"
+TEST_HC_TUI_VERSION=0.1.59+cgraf78.nav.1 _merge >/dev/null || exit 1
+_assert_exit 'patched client merge is idempotent' 0 "$(
+  cmp -s "$conf" "$fixture/expected-navigation.toml"
+  echo $?
+)"
+rm "$conf"
+TEST_HC_TUI_VERSION=0.1.59+cgraf78.nav.1 _merge >/dev/null || exit 1
+_assert_exit 'new patched client receives the same settings' 0 "$(
+  cmp -s "$conf" "$fixture/expected-navigation.toml"
+  echo $?
+)"
+TEST_HC_TUI_VERSION=0.1.59 _merge >/dev/null || exit 1
+_assert_exit 'official rollback removes exact added navigation from stock' 0 "$(
+  cmp -s "$conf" "$fixture/expected-v2.toml"
+  echo $?
+)"
+sed 's/panel_bg = "#10243A"/panel_bg = "#998877"/' "$fixture/expected-v2.toml" >"$conf"
+cp "$conf" "$fixture/customized.toml"
+TEST_HC_TUI_VERSION=0.1.59+cgraf78.nav.1 _merge >/dev/null || exit 1
+_assert_exit 'patched migration preserves customized v2 settings' 0 "$(
   cmp -s "$conf" "$fixture/customized.toml"
   echo $?
 )"
