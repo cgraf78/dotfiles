@@ -269,12 +269,15 @@ with subprocess.Popen(sys.argv[1:], stdin=slave, stdout=slave, stderr=slave) as 
         # Keep a slave descriptor open and drain while the child runs.
         # macOS can discard buffered PTY output when the final slave closes.
         while time.monotonic() < deadline:
+            # Ask before the look at its output: what a child writes between the
+            # two is lost if it counts as ended only after an empty look.
+            ended = child.poll() is not None
             if select.select([master], [], [], 0.05)[0]:
                 chunk = os.read(master, 4096)
                 if not chunk:
                     break
                 output.extend(chunk)
-            elif child.poll() is not None:
+            elif ended:
                 break
         child.wait(timeout=max(0.01, deadline - time.monotonic()))
     finally:

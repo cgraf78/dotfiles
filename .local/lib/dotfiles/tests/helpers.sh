@@ -567,6 +567,9 @@ if [[ -z "$_DOT_TEST_TMP_ROOT" || ! -d "$_DOT_TEST_TMP_ROOT" ]]; then
   echo "mktemp returned invalid test temp root: $_DOT_TEST_TMP_ROOT" >&2
   exit 1
 fi
+# Tools report physical paths, and on macOS both /tmp and /var are links into
+# /private. Resolve the folder once, so that each suite can compare with it.
+_DOT_TEST_TMP_ROOT=$(cd -P -- "$_DOT_TEST_TMP_ROOT" && pwd -P) || exit 1
 CLEANUP_DIRS+=("$_DOT_TEST_TMP_ROOT")
 
 # An empty fixture path (`cd "$repo"`, `git -C "$repo"`) means the current
