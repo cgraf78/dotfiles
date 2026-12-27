@@ -324,6 +324,48 @@ else
 fi
 rm -f "${target_root%/*}/90-extra.txt"
 
+# A list or link that went wrong must not take the rules away from an agent
+# either: the hook fails, keeps the manifest, and doctor says why.
+_assert_bad_source_keeps_rules() { # _assert_bad_source_keeps_rules WHAT WARNING
+  local status=0 output
+  : >"$call_log"
+  output=$(_run_merge "$mock_bin:$DOT_TEST_SYSTEM_PATH" 2>&1) || status=$?
+  _assert_exit "agent rules adapter: $1 fails the hook" 2 "$status"
+  _assert_contains "agent rules adapter: $1 is named" "$2" "$output"
+  _assert_file_content "agent rules adapter: $1 keeps the manifest" \
+    "$(cat "$work/before-bad.tsv")" "$manifest"
+  _assert_file_content "agent rules adapter: $1 launches no provider" "" "$call_log"
+  # This part of the suite runs under errexit, and the check fails here.
+  _check_with 0 2>/dev/null || :
+  _assert_exit "agent rules adapter: $1 fails the installed check" 1 "$check_status"
+  _assert_eq "agent rules adapter: the installed check names $1" \
+    "source-selection-failed" "$check_reply"
+}
+cp "$manifest" "$work/before-bad.tsv"
+cp "$target_root/50-native.txt" "$work/targets.good"
+printf 'HOME/.claude/CLAUDE.md\n' >>"$target_root/50-native.txt"
+_assert_bad_source_keeps_rules "a target that is no absolute path" "not an absolute path: HOME/.claude"
+printf '# none\n' >"$target_root/50-native.txt"
+_assert_bad_source_keeps_rules "an empty target list" "no agent rule target is listed"
+cp "$work/targets.good" "$target_root/50-native.txt"
+for bad_link in "$target_root/60-overlay.txt" "${target_root%/*}/90-overlay.conf" \
+  "$rule_root/800-overlay.md" "$rule_root/900-one.replace/50-overlay.md"; do
+  mkdir -p "${bad_link%/*}"
+  ln -s "$work/no-such-file" "$bad_link"
+  _assert_bad_source_keeps_rules "a dangling ${bad_link#"$fixture_home"/.config/}" \
+    "link to nothing: $bad_link"
+  rm -f "$bad_link"
+done
+rmdir "$rule_root/900-one.replace"
+mv "$rule_root" "$work/rules.away"
+_assert_bad_source_keeps_rules "a missing rule folder" "no agent rule is found"
+mkdir "$rule_root"
+_assert_bad_source_keeps_rules "an empty rule folder" "no agent rule is found"
+rmdir "$rule_root"
+mv "$work/rules.away" "$rule_root"
+_check_with 0
+_assert_eq "agent rules adapter: repaired sources match the manifest again" "current" "$check_reply"
+
 # A failed trust/discovery pass must neither replace the last good manifest nor
 # launch the provider with a partial policy view.
 last_good=$(_tmpfile)
@@ -439,6 +481,12 @@ _assert_contains "agent rules doctor: a stale manifest is a failing row" \
   $'fail\tgenerated policy manifest is stale' "$doctor_rows"
 sed -i.bak '$d' "$target_root/50-native.txt"
 rm -f "$target_root/50-native.txt.bak"
+cp "$target_root/50-native.txt" "$work/targets.good"
+printf 'no/absolute/path\n' >>"$target_root/50-native.txt"
+_doctor_with 0
+_assert_contains "agent rules doctor: a bad target list is a failing row" \
+  $'fail\tagent rule source selection failed' "$doctor_rows"
+cp "$work/targets.good" "$target_root/50-native.txt"
 mv "$manifest" "$manifest.away"
 _doctor_with 0
 _assert_contains "agent rules doctor: a missing manifest is a failing row" \

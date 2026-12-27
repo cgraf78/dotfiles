@@ -25,13 +25,29 @@ _dot_agent_rules_expand_target() {
     "$tilde_ref"/*) printf '%s/%s\n' "$HOME" "${target#"$tilde_ref"/}" ;;
     /*) printf '%s\n' "$target" ;;
     *)
-      dot_hook_warn "    warning: skipping relative agent rule target: $target"
+      dot_hook_warn "    warning: agent rule target is not an absolute path: $target"
       return 1
       ;;
   esac
 }
 
+# Fail when a file that FOLDER should give is a link to nothing. The family
+# helpers list only files that exist, so without this the rule or the target
+# list of an overlay would vanish without a word. Args: folder, suffix...
+_dot_agent_rules_links_resolve() {
+  local folder="$1" suffix file
+  shift
+  for suffix in "$@"; do
+    for file in "$folder"/*."$suffix" "$folder"/*.replace/*."$suffix"; do
+      [[ -L "$file" && ! -e "$file" ]] || continue
+      dot_hook_warn "    warning: agent rule source is a link to nothing: $file"
+      return 1
+    done
+  done
+}
+
 _dot_agent_rules_sources() {
+  _dot_agent_rules_links_resolve "$HOME/.config/agent-rules/rules.d" md || return 1
   # The prose has a first-class config home; only target-profile selection
   # remains merge-hook config. The generic family helper still provides the
   # established numeric ordering and .replace semantics at this new root.
@@ -42,6 +58,8 @@ _dot_agent_rules_sources() {
 }
 
 _dot_agent_rules_target_confs() {
+  _dot_agent_rules_links_resolve \
+    "$HOME/.config/dot/merge-hooks.d/agent-rules/targets.d" txt conf || return 1
   dot_hook_family_files_matching \
     agent-rules/targets.d \
     '*.txt' '*.replace/*.txt' \
@@ -59,9 +77,15 @@ _dot_agent_rules_manifest_field_valid() {
     "$field" != *$'\r'* ]]
 }
 
+# A folder that is gone or cannot be read gives an empty listing, and a target
+# without rules is a target whose rules the provider removes.
 _dot_agent_rules_emit_rules() {
   local listing source
   listing=$(_dot_agent_rules_sources) || return 1
+  if [[ -z "$listing" ]]; then
+    dot_hook_warn "    warning: no agent rule is found in ~/.config/agent-rules/rules.d"
+    return 1
+  fi
   while IFS= read -r source; do
     [[ -n "$source" ]] || continue
     _dot_agent_rules_manifest_field_valid "$source" || return 1
@@ -180,6 +204,9 @@ _dot_agent_rules_target_wanted() {
   return 1
 }
 
+# The provider removes the rules from every target that the manifest no longer
+# names. So a line that cannot be read, or a list without any target, fails
+# rather than taking the rules away from an agent.
 _dot_agent_rules_emit_targets() {
   local installed="$1" mode="$2" listing conf line target
   local -A seen=()
@@ -194,7 +221,7 @@ _dot_agent_rules_emit_targets() {
       line=$(printf '%s\n' "$line" |
         sed 's/[[:space:]]*#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//')
       [[ -n "$line" ]] || continue
-      target=$(_dot_agent_rules_expand_target "$line") || continue
+      target=$(_dot_agent_rules_expand_target "$line") || return 1
       _dot_agent_rules_manifest_field_valid "$target" || return 1
       [[ -n "${seen[$target]+x}" ]] && continue
       seen[$target]=1
@@ -202,6 +229,10 @@ _dot_agent_rules_emit_targets() {
       printf 'target-file\t%s\n' "$target"
     done <"$conf" || return 1
   done <<<"$listing"
+  if ((${#seen[@]} == 0)); then
+    dot_hook_warn "    warning: no agent rule target is listed"
+    return 1
+  fi
 }
 
 # Args: $1 = destination, $2 = installed manifest, $3 = update or check

@@ -82,6 +82,10 @@ _assert_contains "agent rules: scope directs edits to source fragments" \
   "$SCOPE_RULES_TEXT"
 _assert_contains "agent rules: scope avoids generated target edits" \
   "generated runtime target" "$SCOPE_RULES_TEXT"
+for native_target in '$HOME/.claude/CLAUDE.md' '$HOME/.codex/AGENTS.md'; do
+  _assert_contains "agent rules: native profile includes $native_target" \
+    "$native_target" "$(cat "$NATIVE_TARGETS")"
+done
 # OpenCode can fall back to Claude's global file today, but that compatibility
 # path is optional runtime behavior. A native target keeps the shared rules
 # available if compatibility is disabled and makes ownership visible to doctor
