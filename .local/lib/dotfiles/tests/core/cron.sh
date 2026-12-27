@@ -860,10 +860,12 @@ SH
   cron_flaky_output=$(
     DOT_TEST_CRONTAB=$cron_flaky_bin/crontab-refused CRON_FLAKY_LOG=$cron_flaky_log
     export DOT_TEST_CRONTAB CRON_FLAKY_LOG
-    _run_cron_merge 2>&1
+    _run_cron_merge 2>"$cron_flaky_bin/refused.err"
   )
   cron_flaky_rc=$?
   _assert_exit "refused listing: the merge succeeds" 0 "$cron_flaky_rc"
+  _assert_eq "refused listing: the merge does not warn" \
+    "" "$(<"$cron_flaky_bin/refused.err")"
   _assert_eq "refused listing: no install is attempted" "" "$(<"$cron_flaky_log")"
   _assert_contains "refused listing: the skip names crontab's reason" \
     "skipped: this host does not let you use crontab (You (tester) are not allowed to use this program (crontab)); scheduled jobs cannot be installed or changed here" \
