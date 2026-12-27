@@ -23,6 +23,10 @@ mkdir -p "$conf/hooks.d" "$bin" "$xdg" "${appearance%/*}"
 cp "$source_home/.config/terminal/settings.json" "$appearance"
 _test_load_dot_merge_api || exit 1
 
+# A Mac's own Santa refuses the stand-in for Herdr below. So it is never asked.
+printf '#!/bin/sh\necho "Allowed by rule"\n' >"$bin/santactl"
+chmod +x "$bin/santactl"
+
 cat >"$bin/herdr" <<'EOF'
 #!/usr/bin/env bash
 case "$*" in
@@ -591,7 +595,7 @@ done
 
 echo '=== Santa of a Mac ==='
 # It decides about the installed Herdr too, and a refused start opens a dialog. This
-# one gives the answer in the file `answer`. The real one is never asked.
+# one gives the answer in the file `answer`.
 santa=$fixture/santa
 mkdir "$santa"
 cat >"$santa/santactl" <<'EOF'

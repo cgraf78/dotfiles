@@ -19,6 +19,8 @@ source_home=${DOT_TEST_SOURCE_HOME:-$HOME}
 . "$source_home/.local/lib/dotfiles/tests/helpers.sh" || exit 1
 # shellcheck source=dot-runtime-resolve.sh
 . "$source_home/.local/lib/dotfiles/tests/dot-runtime-resolve.sh"
+# shellcheck source=../santa.sh
+. "$source_home/.local/lib/dotfiles/santa.sh"
 
 tests_dir=$source_home/.local/lib/dotfiles/tests
 stack_runtime=$tests_dir/stack-dot-runtime
@@ -91,6 +93,20 @@ done
 echo ""
 echo "=== Live harness resolution ==="
 
+# On a Mac, Santa allows a new release only some time after it is out. To start it
+# before that opens a dialog each time, so ask about a copy that never starts.
+if _santa_tool >/dev/null; then
+  asked=$(_tmpdir)/asked
+  mkdir -p "$asked"
+  platform=$(_dot_runtime_release_platform) || exit 1
+  _dot_release_fetch "$LIVE_BASE/$LIVE_REPO" dot "$LIVE_TAG" "$platform" "$asked" || exit 1
+  if ! _santa_allows "$asked/dot"; then
+    # A missing asset above still counts. Else say that the release was not proven.
+    ((FAIL == 0)) || _test_summary
+    _test_skip_suite "Santa has not allowed Dot $LIVE_TAG on this Mac, so it was not started"
+  fi
+fi
+
 rc=0
 live_output=
 # shellcheck disable=SC2016 # The child shell expands these at exec time.
@@ -101,6 +117,7 @@ live_output=$(DOT_STACK_DOT_RELEASE_TAG="$LIVE_TAG" \
   bash -c 'printf "sha=%s\nbin=%s\n" "$DOT_STACK_DOT_SHA" "$("$DOT_STACK_DOT_BIN" version)"' \
   2>&1) || rc=$?
 _assert_exit 'stack runtime resolves the live release' 0 "$rc"
+((rc == 0)) || printf '%s\n' "$live_output"
 live_sha=$(printf '%s\n' "$live_output" | sed -n 's/^sha=//p' | head -n 1)
 live_version=$(printf '%s\n' "$live_output" | sed -n 's/^bin=//p' | head -n 1)
 if [[ $live_sha =~ ^[0-9a-f]{40}$ ]]; then
