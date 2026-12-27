@@ -19,7 +19,7 @@ _hc_tui_profile_supported() {
   grep -Fqx -- '# termnav-hc-profile-v2' "$1" || return 0
   local reported
   reported=$(command hc-tui --version 2>/dev/null) || return 1
-  [[ $reported =~ ^hc-tui\ (0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || return 1
+  [[ $reported =~ ^hc-tui\ (0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\+cgraf78\.nav\.[1-9][0-9]*)?$ ]] || return 1
   ((BASH_REMATCH[1] > 0 || BASH_REMATCH[2] > 1 || (BASH_REMATCH[2] == 1 && BASH_REMATCH[3] >= 59)))
 }
 
@@ -66,19 +66,71 @@ _hc_tui_upgrade_initial_profile() (
   dot_hook_log '  Core TUI stock profile refreshed'
 )
 
+_hc_tui_navigation_supported() {
+  local reported
+  reported=$(command hc-tui --version 2>/dev/null) || return 1
+  [[ $reported =~ ^hc-tui\ [0-9]+\.[0-9]+\.[0-9]+\+cgraf78\.nav\.[1-9][0-9]*$ ]]
+}
+
+_hc_tui_sync_navigation() (
+  local config=$1 profile=$2 navigation=$3 enabled=$4
+  local generation contents stock keys prefix suffix temporary
+  [[ -f $config && -O $config && ! -L $config && ! -L ${config%/*} ]] || return 0
+  [[ ! $config -ef ${config%/*/*}/herdr/config.toml ]] || return 0
+  generation=$(dot_file_generation "$config") || return
+  # Match the complete stock profile, not a comment that a user may have
+  # retained in a customized config. Preserve the exact UI and theme bytes.
+  if IFS= read -r -d '' contents <"$config" ||
+    IFS= read -r -d '' stock <"$profile" ||
+    IFS= read -r -d '' keys <"$navigation"; then
+    return 0
+  fi
+  [[ -n $stock && -n $keys && $contents == *"$stock"* ]] || return 0
+  prefix=${contents%%"$stock"*}
+  suffix=${contents#"$prefix$stock"}
+  if [[ $suffix == "$keys"* ]]; then
+    [[ $enabled == false ]] || return 0
+    suffix=${suffix#"$keys"}
+  else
+    [[ $enabled == true ]] || return 0
+  fi
+  [[ $(printf '%s' "$prefix" | sed '/^[[:space:]]*$/d') == "$(_hc_tui_initial_ui | sed '/^[[:space:]]*$/d')" &&
+    $(printf '%s' "$suffix" | sed '/^[[:space:]]*$/d') == "$(_hc_tui_initial_theme | sed '/^[[:space:]]*$/d')" ]] || return 0
+  umask 077
+  dot_sibling_tmp_for "$config" || return
+  temporary=$REPLY
+  trap 'rm -f -- "$temporary"' EXIT
+  printf '%s' "$prefix$stock" >"$temporary" || return
+  if [[ $enabled == true ]]; then
+    printf '%s' "$keys" >>"$temporary" || return
+  fi
+  printf '%s' "$suffix" >>"$temporary" || return
+  dot_commit_tmp_if_generation "$temporary" "$config" "$generation" || return
+  dot_hook_log '  Core TUI stock navigation synchronized'
+)
+
 merge() (
   _herdr_target || return 0
   command -v hc-tui >/dev/null 2>&1 || return 0
-  local config profile generation temporary
+  local config profile navigation='' enabled=false generation temporary
   dot_xdg_path config hc-tui/config.toml || return
   config=$REPLY
   profile=$(command termnav asset-path examples/hc-tui.toml 2>/dev/null) || return 0
   [[ $profile == /* && -f $profile && -s $profile ]] || return 1
   _hc_tui_profile_supported "$profile" || return 0
+  navigation=$(command termnav asset-path examples/hc-tui-navigation.toml 2>/dev/null) || navigation=''
+  if [[ $navigation != /* || ! -f $navigation ]] || ! grep -Fqx '# termnav-hc-pane-navigation-v1' "$navigation"; then
+    navigation=''
+  elif _hc_tui_navigation_supported; then
+    enabled=true
+  fi
   # A seeded stock profile is eligible for a one-time compatible upgrade.
   # Settings owns every other existing file.
   if [[ -e $config || -L $config ]]; then
-    _hc_tui_upgrade_initial_profile "$config" "$profile"
+    _hc_tui_upgrade_initial_profile "$config" "$profile" || return
+    if [[ -n $navigation ]]; then
+      _hc_tui_sync_navigation "$config" "$profile" "$navigation" "$enabled" || return
+    fi
     return
   fi
   [[ ! -L ${config%/*} ]] || return 1
@@ -92,6 +144,9 @@ merge() (
   # This is a complete initial profile, with no legacy dispatch or plugins.
   _hc_tui_initial_ui >"$temporary" || return
   cat -- "$profile" >>"$temporary" || return
+  if [[ $enabled == true ]]; then
+    cat -- "$navigation" >>"$temporary" || return
+  fi
   _hc_tui_initial_theme >>"$temporary" || return
   dot_commit_tmp_if_generation "$temporary" "$config" "$generation" || return
   dot_hook_log '  Core TUI configuration initialized'

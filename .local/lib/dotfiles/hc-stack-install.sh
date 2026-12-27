@@ -31,28 +31,42 @@ _hc_locations() {
 }
 
 _hc_prepare() {
-  local target=$2 triple
+  local target=$2 triple version source extra
   _hc_locations "$1" || return
   HC_PIN=$(awk -v name="$HC_NAME" '$1 == name && NF == 2 {print $2}' "$_HC_LOCK") || return
-  [[ $HC_PIN =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+  version=${HC_PIN%%+*}
+  [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+  HC_SOURCE_REPO=$HC_REPO
   read -r HC_ARCHIVE_SHA HC_BINARY_SHA <<<"$(awk -v name="$HC_NAME" -v target="$target" \
     '$1 == name && $2 == target && NF == 4 {print $3, $4}' "$_HC_LOCK")" || return
   [[ $HC_ARCHIVE_SHA =~ ^[0-9a-f]{64}$ && $HC_BINARY_SHA =~ ^[0-9a-f]{64}$ ]] || return 1
   case $HC_NAME in
     hc)
+      [[ $HC_PIN == "$version" ]] || return 1
       HC_TAG=$HC_PIN
       HC_ASSET="herdr-core-$target.tar.gz"
       HC_URL="https://releases.herdr.dev/core/$HC_TAG/$HC_ASSET"
       ;;
     hc-tui)
-      HC_TAG=v$HC_PIN
+      # Keep the managed install identity independent of the release source.
+      # A patched client uses upstream archive names with its own version and tag.
+      source=$(awk '$1 == "hc-tui" && $2 == "source" {if (NF != 4) exit 1; print $3, $4}' "$_HC_LOCK") || return
+      if [[ $HC_PIN == "$version" ]]; then
+        [[ -z $source ]] || return 1
+        HC_TAG=v$version
+      else
+        [[ $HC_PIN =~ ^[0-9]+\.[0-9]+\.[0-9]+\+cgraf78\.nav\.[1-9][0-9]*$ && $source != *$'\n'* ]] || return 1
+        read -r HC_SOURCE_REPO HC_TAG extra <<<"$source" || return
+        [[ $HC_SOURCE_REPO =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$ &&
+          $HC_TAG == "v$version-nav.${HC_PIN##*.}" && -z $extra ]] || return 1
+      fi
       case $target in
         linux-*) triple="${target#linux-}-unknown-linux-musl" ;;
         macos-*) triple="${target#macos-}-apple-darwin" ;;
         *) return 1 ;;
       esac
-      HC_ASSET="hc-tui-$HC_PIN-$triple.tar.gz"
-      HC_URL="https://github.com/$HC_REPO/releases/download/$HC_TAG/$HC_ASSET"
+      HC_ASSET="hc-tui-$version-$triple.tar.gz"
+      HC_URL="https://github.com/$HC_SOURCE_REPO/releases/download/$HC_TAG/$HC_ASSET"
       ;;
   esac
 }
@@ -94,7 +108,7 @@ _hc_current() {
 
 _hc_folder_asset() {
   [[ -n ${SHDEPS_RELEASE_DIR:-} ]] || return 1
-  REPLY=${SHDEPS_RELEASE_DIR%/}/$HC_REPO/$HC_TAG/$HC_ASSET
+  REPLY=${SHDEPS_RELEASE_DIR%/}/$HC_SOURCE_REPO/$HC_TAG/$HC_ASSET
 }
 
 _hc_kept() {

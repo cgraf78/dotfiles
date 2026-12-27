@@ -27,6 +27,43 @@ socket, use the exact `HC_SOCKET` for that server in each command.
 A Core terminal gets `HC_TERMINAL_ID` and `HC_TERMINAL_SOCKET` from the
 runtime. Keep those native identifiers with their correct server.
 
+## Detach, stop, and update a session
+
+Ctrl+B then `d` or `q` detaches the TUI and leaves the Core and its programs
+running. Exiting the final terminal normally creates a replacement workspace.
+In hc-tui 0.1.59, repeatedly exiting a newly created shell within two seconds
+can trigger the client's startup-loop guard and leave an empty view. Ctrl+B
+then Shift+N creates a new workspace from that view.
+
+To stop the named Core session, detach and run the following from an outer
+shell:
+
+```bash
+ds --mux hc -k --target lab
+ds --mux hc -l
+```
+
+For a remote session, use `ds --mux hc -k nas:lab` and check
+`ds --mux hc -l nas`. When the name disappears from the running-session
+inventory, the Core server has stopped. A subsequent explicit attach starts
+it with the installed Core binary. Stopping ends its active programs and
+retains persisted session state for reuse. A frontend that reconnects with
+`hc connect` can start the stopped Core again. Stop that reconnecting
+frontend first when planning downtime.
+
+After updating hc-tui, detach and attach again to load the new client
+binary. Updating Core itself requires stopping the intended server when its
+programs can be interrupted, then starting it again. With a remote
+attachment, update the client on the machine running hc-tui and Core on the
+machine hosting the session. Probe installed versions using `hc-tui
+--version` and `hc --version`.
+
+From a live Core terminal, the running server version can be checked with
+`HC_SOCKET="$HC_TERMINAL_SOCKET" hc server status --json` (the `version`
+field). Core also supports `hc server restart` for a planned restart with
+running programs retained. Discover the active session and explicitly select
+its socket before sending that request.
+
 ## Operate terminals and agents
 
 Read `hc --skill` for the manual that matches the installed binary, followed
@@ -111,6 +148,20 @@ next update, or until Settings creates its own configuration. The new
 profile requires hc-tui 0.1.59 or later, so offline updates that retain an
 older client defer the profile refresh.
 
+With the managed navigation build of hc-tui and the matching Termnav
+release installed, Dot also adds the separate
+`termnav asset-path examples/hc-tui-navigation.toml` snippet to stock
+profiles. Ctrl+H/J/K/L navigate directly in the attached Core client.
+From Neovim, the shortcut first moves between editor splits, then moves
+to the adjacent Core pane at a split boundary. The command consults the
+focused terminal on its own machine, including remote attachments, and
+each client owns its own pane focus. Prefix then H/J/K/L also remains
+available as native focus control. For customized configuration, merge
+the navigation snippet into the existing TOML in the desired location.
+Detach and reattach the client to load new bindings. The terminal's host
+also needs the matching Termnav release and newly started Neovim instances
+load its split-navigation callback.
+
 The profile provides a Ctrl+B prefix, native directional focus, native
 tab and agent controls, native notification delivery, and scratch shell and
 lazygit popups. With the matching Termnav release, WezTerm's Ctrl+Tab and
@@ -141,7 +192,13 @@ Historical command boundaries are likewise unavailable after that replay.
 
 Both release pins are in
 [hc-stack-build.lock](../../../../.config/shdeps/hooks.d/hc-stack-build.lock).
-Each row records the SHA-256 of the upstream archive and the executable
+The `hc-tui` navigation build comes from
+[hc-tui Builds](https://github.com/cgraf78/hc-tui-builds). When adopting a
+new verified immutable release, take its reported version, release tag and
+four platform digests from the published `snapshot.lock` and update them
+together in the Dotfiles lock. Prefer an official release once upstream
+provides equivalent directional navigation. Each platform row records the
+SHA-256 of the archive and the executable
 inside it. Shdeps checks both digests and the program's reported version
 before installing the executable. A command or payload directory owned
 outside Shdeps is preserved.
@@ -155,7 +212,18 @@ session is ready for the new version.
 
 For an offline update, the Shdeps release folder uses
 `herdrdev/herdr-core/<version>/<asset>` and
-`followcat/hc-tui/v<version>/<asset>` within `SHDEPS_RELEASE_DIR`.
+`<source-repo>/<source-tag>/<asset>` (as recorded in the lock) within
+`SHDEPS_RELEASE_DIR` for hc-tui. The official followcat pin uses
+`followcat/hc-tui/v<version>/<asset>`.
 A managed installed program remains usable when its archive is omitted
 from the folder. Check installation and the independent configuration with
 `dot doctor`.
+
+To roll back the client to the official 0.1.59 or later release, restore its version and four
+platform checksums in the lock, remove the `hc-tui source` row, and run
+`dot update -f`. Dot removes the exact navigation snippet from an otherwise
+stock config when the installed client reports an official version and the
+matching Termnav snippet is still installed. For a customized config or a
+rollback without that Termnav asset, remove the navigate bindings from the
+file before attaching with the official client. An older client also needs
+the profile matching its supported settings.
