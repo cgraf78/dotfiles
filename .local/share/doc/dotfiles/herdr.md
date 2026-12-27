@@ -195,6 +195,10 @@ Detach with `Ctrl+B` then `d` in the managed profile, or `Ctrl+B` then `q` in
 stock Herdr. Detaching leaves agents and shells running. `herdr --session
 NAME server stop` is different. It ends processes in that named session, so
 use it only when you're done with them.
+Exiting the final pane creates a default workspace. To stop the server from
+an outer shell, use `ds --mux herdr -k --target NAME`. Check the running
+session inventory with `ds --mux herdr -l` before starting it again with an
+updated binary.
 
 On a Moshi-connected host with hooks installed, launch the agent directly in a
 Herdr pane. Reconnect to the same host in Moshi, choose the named session in its
