@@ -1478,6 +1478,53 @@ done
 unset -f mark_run
 
 echo ""
+echo "=== prompt: Bash preexec integration ownership ==="
+
+# Exercise the real integration fragment independently of optional tool
+# discovery. A Bash preexec marker lets us distinguish an actual source
+# from registering a preexec hook that would never be invoked.
+preexec_home=$(_tmpdir)
+printf 'loaded_preexec=1\n' >"$preexec_home/.bash-preexec.sh"
+preexec_run() {
+  # POSIX mode skips distro completion files; tool initialization is stubbed.
+  # shellcheck disable=SC2016 # Expansions are for the shell under test.
+  "${DOT_TEST_ENV_CLEAN[@]}" PATH="$DOT_TEST_SYSTEM_PATH" HOME="$preexec_home" NVIM=fixture \
+    _UNAME="$1" TERM_PROGRAM="$2" TMUX="$3" HERDR_PANE_ID="$4" \
+    HC_TERMINAL_ID="$5" HC_TERMINAL_SOCKET="$6" \
+    bash --noprofile --norc --posix -c '
+      _tool_init() { :; }
+      _atuin_herdr_widget() { :; }
+      . "$1/59-prompt.sh"
+      . "$1/70-integrations.bash"
+      printf "%s" "${loaded_preexec:-0}"' _ "$PROMPT_SHELL_DIR"
+}
+_assert_eq "preexec: ordinary Linux terminal keeps the fallback" 0 \
+  "$(preexec_run Linux ghostty '' '' '' '')"
+_assert_eq "preexec: Linux tmux retains the existing integration" 1 \
+  "$(preexec_run Linux tmux /tmp/mark-test '' '' '')"
+_assert_eq "preexec: Linux Herdr retains the existing integration" 1 \
+  "$(preexec_run Linux herdr '' pane-1 '' '')"
+_assert_eq "preexec: non-Linux retains the existing integration" 1 \
+  "$(preexec_run Darwin ghostty '' '' '' '')"
+if [[ -n ${core_socket:-} && -S $core_socket ]]; then
+  _assert_eq "preexec: Linux Core loads the hook implementation" 1 \
+    "$(preexec_run Linux ghostty '' '' t1 "$core_socket")"
+  _assert_eq "preexec: Core with a stale Herdr pane id still loads hooks" 1 \
+    "$(preexec_run Linux ghostty '' pane-1 t1 "$core_socket")"
+  _assert_eq "preexec: Core socket alone does not establish ownership" 0 \
+    "$(preexec_run Linux ghostty '' '' '' "$core_socket")"
+  _assert_eq "preexec: stale Core socket keeps the Linux fallback" 0 \
+    "$(preexec_run Linux ghostty '' '' t1 "$core_socket.missing")"
+  _assert_eq "preexec: a regular file cannot identify a Core terminal" 0 \
+    "$(preexec_run Linux ghostty '' '' t1 "$preexec_home/.bash-preexec.sh")"
+  _assert_eq "preexec: leaked Core and Herdr IDs in another terminal keep the fallback" 0 \
+    "$(preexec_run Linux vscode '' pane-1 t1 "$core_socket")"
+  _assert_eq "preexec: a leaked TMUX retains existing activation behavior" 1 \
+    "$(preexec_run Linux vscode /tmp/mark-test pane-1 t1 "$core_socket")"
+fi
+unset -f preexec_run
+
+echo ""
 echo "=== prompt: long-command notification ==="
 
 # A finished command notifies when it ran for the threshold and ended on its
