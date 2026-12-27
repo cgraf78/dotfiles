@@ -28,6 +28,8 @@ _hc_locations() {
   HC_ROOT=${payloads%/}/$HC_REPO
   HC_PUBLIC=${public_bin%/}/$HC_NAME
   HC_BINARY=$HC_ROOT/${HC_MEMBER##*/}
+  # The pinned program while Santa does not allow it. The installed one goes on.
+  HC_WAITING=$HC_ROOT/waiting
 }
 
 _hc_prepare() {
@@ -99,7 +101,10 @@ _hc_reports_version() {
 
 _hc_current() {
   _hc_owned_root && _hc_owned_link && [[ -f $HC_BINARY && ! -L $HC_BINARY && -x $HC_BINARY ]] &&
-    _hc_sha_matches "$HC_BINARY" "$HC_BINARY_SHA" && _hc_reports_version "$HC_BINARY" || return
+    _hc_sha_matches "$HC_BINARY" "$HC_BINARY_SHA" || return
+  # One that Santa does not allow is still the right one, so do not start it.
+  # Another download would change nothing.
+  ! _santa_allows "$HC_BINARY" || _hc_reports_version "$HC_BINARY" || return
   if [[ $HC_NAME == hc-tui ]]; then
     [[ -f $HC_ROOT/launch && ! -L $HC_ROOT/launch && -x $HC_ROOT/launch ]] &&
       cmp -s "$_HC_LAUNCHER" "$HC_ROOT/launch"
@@ -114,21 +119,48 @@ _hc_folder_asset() {
 _hc_kept() {
   _hc_folder_asset && [[ ! -e $REPLY ]] && _hc_owned_root && _hc_owned_link &&
     [[ -f $HC_BINARY && ! -L $HC_BINARY && -x $HC_BINARY ]] &&
-    "$HC_PUBLIC" --version >/dev/null 2>&1
+    { ! _santa_allows "$HC_BINARY" || "$HC_PUBLIC" --version >/dev/null 2>&1; }
+}
+
+# Whether the pinned program was downloaded and checked before.
+_hc_downloaded() {
+  _hc_owned_root && [[ -f $HC_WAITING && ! -L $HC_WAITING ]] && _hc_sha_matches "$HC_WAITING" "$HC_BINARY_SHA"
+}
+
+# Whether another version is installed that stays in use.
+_hc_installed() {
+  _hc_owned_root && _hc_owned_link && [[ -f $HC_BINARY && ! -L $HC_BINARY && -x $HC_BINARY ]]
+}
+
+# Whether there is nothing to do but wait until the user approves the pinned
+# program. The merge hook hc-tui.sh says so at every update.
+_hc_waits() {
+  _hc_installed && _hc_downloaded && ! _santa_allows "$HC_WAITING"
 }
 
 exists() {
   _herdr_target || return 0
-  _hc_prepare "$1" "$REPLY" && { _hc_current || _hc_kept; }
+  _hc_prepare "$1" "$REPLY" && { _hc_current || _hc_kept || _hc_waits; }
 }
 
 version() {
   _herdr_target && _hc_prepare "$1" "$REPLY" || return 1
   if _hc_current; then
     printf '%s\n' "$HC_TAG"
-  elif _hc_kept; then
-    "$HC_PUBLIC" --version
+  elif _hc_kept || _hc_waits; then
+    _santa_allows "$HC_BINARY" && "$HC_PUBLIC" --version
   else
+    return 1
+  fi
+}
+
+# Create the folder of this tool, if it is not there, with the mark that it is ours.
+_hc_own_root() {
+  _hc_owned_root && return
+  mkdir -m 0700 -- "$HC_ROOT" || return
+  if ! printf '%s\n' "$HC_NAME" >"$HC_ROOT/.dotfiles-hc-build"; then
+    rm -f -- "$HC_ROOT/.dotfiles-hc-build"
+    rmdir -- "$HC_ROOT" 2>/dev/null || :
     return 1
   fi
 }
@@ -150,14 +182,16 @@ install() (
     return 1
   fi
 
-  local parent=${HC_ROOT%/*} stage executable archive
+  local parent=${HC_ROOT%/*} stage executable archive allowed=0
   umask 077
   mkdir -p -- "$parent" || return
   stage=$(mktemp -d "$parent/.hc-download.XXXXXX") || return
   trap 'rm -rf -- "$stage"' EXIT
   executable=$stage/program
   archive=$stage/release.tar.gz
-  if _hc_folder_asset; then
+  if _hc_downloaded; then
+    cp -- "$HC_WAITING" "$executable" || return
+  elif _hc_folder_asset; then
     if ! cp -- "$REPLY" "$archive" 2>/dev/null; then
       # A forced offline update should also preserve an existing build
       # when its archive was deliberately omitted.
@@ -169,18 +203,33 @@ install() (
     curl --proto '=https' --proto-redir '=https' --fail --location --silent --show-error \
       --retry 2 --max-time 120 --output "$archive" "$HC_URL" || return
   fi
-  if ! _hc_sha_matches "$archive" "$HC_ARCHIVE_SHA"; then
-    shdeps_warn "  $HC_NAME: pinned archive checksum mismatch"
-    return 1
+  if [[ -e $archive ]]; then
+    if ! _hc_sha_matches "$archive" "$HC_ARCHIVE_SHA"; then
+      shdeps_warn "  $HC_NAME: pinned archive checksum mismatch"
+      return 1
+    fi
+    # Stream only the pinned executable member. No archive path, link or
+    # permission is materialized in the filesystem.
+    tar -xOzf "$archive" "$HC_MEMBER" >"$executable" || return
   fi
-  # Stream only the pinned executable member. No archive path, link or
-  # permission is materialized in the filesystem.
-  tar -xOzf "$archive" "$HC_MEMBER" >"$executable" || return
   if ! _hc_sha_matches "$executable" "$HC_BINARY_SHA"; then
     shdeps_warn "  $HC_NAME: pinned executable checksum mismatch"
     return 1
   fi
   chmod 0755 "$executable" || return
+  _santa_allows "$executable" || allowed=$?
+  if ((allowed)); then
+    # Shdeps shows a warning only without a plus sign, so name the tag.
+    _hc_own_root && [[ ! -d $HC_WAITING ]] && mv -f -- "$executable" "$HC_WAITING" || return
+    if ((allowed == 2)); then
+      shdeps_warn "  $HC_NAME $HC_TAG waits until you approve it in Santa: SHA-256 $HC_BINARY_SHA"
+    elif ! _hc_installed; then
+      shdeps_warn "  $HC_NAME $HC_TAG waits, since Santa gave no answer. The next update asks again"
+    fi
+    # Without an installed one, the tool is missing until then.
+    _hc_installed
+    return
+  fi
   if ! _hc_reports_version "$executable"; then
     shdeps_warn "  $HC_NAME: downloaded executable does not run as $HC_NAME $HC_PIN"
     return 1
@@ -189,20 +238,14 @@ install() (
     cp -- "$_HC_LAUNCHER" "$stage/launch" &&
       chmod 0755 "$stage/launch" || return
   fi
-  if ! _hc_owned_root; then
-    mkdir -m 0700 -- "$HC_ROOT" || return
-    if ! printf '%s\n' "$HC_NAME" >"$HC_ROOT/.dotfiles-hc-build"; then
-      rm -f -- "$HC_ROOT/.dotfiles-hc-build"
-      rmdir -- "$HC_ROOT" 2>/dev/null || :
-      return 1
-    fi
-  fi
+  _hc_own_root || return
   [[ ! -d $HC_BINARY && ! -L $HC_BINARY ]] || return 1
   if [[ $HC_NAME == hc-tui ]]; then
     [[ ! -d $HC_ROOT/launch && ! -L $HC_ROOT/launch ]] || return 1
     mv -f -- "$stage/launch" "$HC_ROOT/launch" || return
   fi
   mv -f -- "$executable" "$HC_BINARY" || return
+  rm -f -- "$HC_WAITING"
   _hc_owned_link && return 0
   mkdir -p -- "${HC_PUBLIC%/*}" || return
   [[ ! -e $HC_PUBLIC && ! -L $HC_PUBLIC ]] || return 1
@@ -216,7 +259,7 @@ uninstall() {
   if _hc_owned_link; then
     rm -f -- "$HC_PUBLIC" || return
   fi
-  rm -f -- "$HC_BINARY" "$HC_ROOT/.dotfiles-hc-build" || return
+  rm -f -- "$HC_BINARY" "$HC_WAITING" "$HC_ROOT/.dotfiles-hc-build" || return
   if [[ $HC_NAME == hc-tui ]]; then
     rm -f -- "$HC_ROOT/launch" || return
   fi

@@ -28,6 +28,7 @@ from collections.abc import Callable
 from unittest.mock import Mock, patch
 
 import tmux_version
+from copied_bash import copy_bash
 from tmux_paths import short_temporary_parent
 from tmux_workers import interrupt, record_server, run_workers
 
@@ -875,9 +876,7 @@ class LeafStyleTest(unittest.TestCase):
         tools.mkdir(exist_ok=True)
         program = tools / name
         if not program.exists():
-            bash = shutil.which("bash")
-            self.assertIsNotNone(bash, "bash is required for fake programs")
-            shutil.copy2(str(bash), program)
+            copy_bash(program)
         return [str(program), "-c", script]
 
     def program_command(self, name: str, script: str = "sleep 300; :") -> str:
@@ -2519,8 +2518,7 @@ class LeafStyleTest(unittest.TestCase):
         )
         source.chmod(0o755)
         agent_program = stub / "codex"
-        shutil.copy(shutil.which("bash") or "/bin/bash", agent_program)
-        agent_program.chmod(0o755)
+        copy_bash(agent_program)
         recorder = self.root / "recorder"
         recorder.write_text(
             "printf '\\033[?2004h'\n"
@@ -2623,7 +2621,7 @@ class LeafStyleTest(unittest.TestCase):
         source.write_text("#!/bin/sh\nprintf '%s' \"$TMUX_PANE\"\n")
         source.chmod(0o755)
         agent_program = tools / "codex"
-        shutil.copy(shutil.which("bash") or "/bin/bash", agent_program)
+        copy_bash(agent_program)
         recorder = self.root / "recorder"
         recorder.write_text(
             "printf '\\033[?2004h'\n"
@@ -2710,7 +2708,7 @@ class LeafStyleTest(unittest.TestCase):
         source.write_text("#!/bin/sh\nprintf '%s' output\n")
         source.chmod(0o755)
         agent_program = tools / "codex"
-        shutil.copy(shutil.which("bash") or "/bin/bash", agent_program)
+        copy_bash(agent_program)
         agent = self.tmux(
             "new-window",
             "-P",
@@ -3501,7 +3499,7 @@ class LeafStyleTest(unittest.TestCase):
         tools.mkdir(exist_ok=True)
         program = tools / name
         if not program.exists():
-            shutil.copy2(shutil.which("bash") or "/bin/bash", program)
+            copy_bash(program)
         script = self.root / f"{name}-recorder"
         script.write_text(
             ("printf '\\033[?1000h\\033[?1006h'\n" if mouse else "")

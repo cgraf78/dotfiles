@@ -17,7 +17,7 @@ conf=$fixture/xdg/hc-tui/config.toml
 legacy=$fixture/xdg/herdr/config.toml
 mkdir -p "$hooks" "$home/.local/lib/dotfiles" "$bin" "${legacy%/*}" "$fixture/archive"
 cp "$source_home/.config/shdeps/hooks.d/"{hc,hc-tui}.sh "$hooks/"
-cp "$source_home/.local/lib/dotfiles/"{herdr.sh,hc-stack-install.sh,hc-tui-launch} "$home/.local/lib/dotfiles/"
+cp "$source_home/.local/lib/dotfiles/"{herdr.sh,santa.sh,hc-stack-install.sh,hc-tui-launch} "$home/.local/lib/dotfiles/"
 printf 'legacy config sentinel\n' >"$legacy"
 
 _sha() {
@@ -27,6 +27,24 @@ _sha() {
     shasum -a 256 <"$1"
   fi
 }
+
+# A Santa that allows everything but the programs whose checksum is in `refuse`,
+# and that says nothing while there is a file `silent`. The real one of a Mac is
+# never asked.
+tools=$fixture/tools
+mkdir "$tools"
+cat >"$tools/santactl" <<'EOF'
+#!/usr/bin/env bash
+[[ "$1 $2 $3" == 'fileinfo --key Expected Decision' ]] || exit 1
+[[ ! -e ${0%/*}/silent ]] || exit 0
+if command -v sha256sum >/dev/null 2>&1; then sha=$(sha256sum <"$4"); else sha=$(shasum -a 256 <"$4"); fi
+if grep -qF "${sha%% *}" "${0%/*}/refuse" 2>/dev/null; then
+  echo 'Blocked (Unknown, Lockdown mode)'
+else
+  echo 'Allowed by rule'
+fi
+EOF
+chmod +x "$tools/santactl"
 
 # Both mock programs verify version independently of the launcher, which
 # records the environment only on a normal user invocation.
@@ -38,6 +56,7 @@ EOF
 cat >"$fixture/archive/hc-tui" <<'EOF'
 #!/usr/bin/env bash
 if [[ $* == --version ]]; then
+  [[ -z ${TEST_HC_STARTS:-} ]] || echo old >>"$TEST_HC_STARTS"
   printf 'hc-tui %s\n' "${TEST_HC_TUI_VERSION:-0.1.58}"
 else
   printf '%s\n%s\n%s\n' "$HERDR_CONFIG_PATH" "$HC_TUI_NO_UPDATE_CHECK" "$*"
@@ -54,9 +73,10 @@ EOF
 printf 'corrupt\n' >"$fixture/corrupt"
 
 _hook() (
-  export HOME=$home XDG_CONFIG_HOME=$fixture/xdg PATH="$bin:$DOT_TEST_SYSTEM_PATH"
+  export HOME=$home XDG_CONFIG_HOME=$fixture/xdg PATH="$tools:$bin:$DOT_TEST_SYSTEM_PATH"
   unset ANDROID_ROOT TERMUX_VERSION PREFIX
   [[ ${OSTYPE:-} != linux-android* ]] || OSTYPE=linux-gnu
+  [[ -z ${TEST_HC_OSTYPE:-} ]] || OSTYPE=$TEST_HC_OSTYPE
   local dep=$1 mode=$2
   shift 2
   # shellcheck disable=SC2329
@@ -76,6 +96,7 @@ _hook() (
   # shellcheck disable=SC2329
   curl() {
     local url=${!#} output=''
+    printf '%s\n' "$url" >>"$fixture/downloads"
     while (($#)); do
       if [[ $1 == --output ]]; then
         output=$2
@@ -220,10 +241,11 @@ esac
 EOF
 chmod +x "$bin/termnav"
 _merge() (
-  export HOME=$home PATH="$bin:$DOT_TEST_SYSTEM_PATH" XDG_CONFIG_HOME=$fixture/xdg
+  export HOME=$home PATH="$tools:$bin:$DOT_TEST_SYSTEM_PATH" XDG_CONFIG_HOME=$fixture/xdg
   export TEST_HC_PROFILE=$fixture/profile.toml TEST_HC_NAVIGATION=$fixture/navigation.toml
   unset TERMUX_VERSION ANDROID_ROOT PREFIX
   [[ ${OSTYPE:-} != linux-android* ]] || OSTYPE=linux-gnu
+  [[ -z ${TEST_HC_OSTYPE:-} ]] || OSTYPE=$TEST_HC_OSTYPE
   # shellcheck source=/dev/null
   . "$source_home/.local/lib/dotfiles/merge-hooks.d/hc-tui.sh" || return
   merge
@@ -462,9 +484,10 @@ printf 'onboarding = true\n' >"$conf"
 _doctor() (
   export DOT_DOCTOR_RESULT_FILE=$fixture/doctor.tsv
   _test_load_dot_doctor_api "$source_home" || return
-  export HOME=$home XDG_CONFIG_HOME=$fixture/xdg PATH="$bin:$DOT_TEST_SYSTEM_PATH"
+  export HOME=$home XDG_CONFIG_HOME=$fixture/xdg PATH="$tools:$bin:$DOT_TEST_SYSTEM_PATH"
   unset TERMUX_VERSION ANDROID_ROOT PREFIX
   [[ ${OSTYPE:-} != linux-android* ]] || OSTYPE=linux-gnu
+  [[ -z ${TEST_HC_OSTYPE:-} ]] || OSTYPE=$TEST_HC_OSTYPE
   # Fixture commands implement no server operations.
   # shellcheck disable=SC2329
   dot_doctor_run_bounded() {
@@ -490,6 +513,120 @@ if [[ $hardlinks == true ]]; then
   _assert_contains 'doctor detects a hard link to legacy configuration' 'Core TUI config is linked' "$(_doctor)"
   rm "$conf"
 fi
+
+# A new version that Santa does not allow yet. Each start of a program is recorded,
+# since a start is what opens the dialog.
+echo '=== a Mac: the new version waits for its approval ==='
+export TEST_HC_OSTYPE=darwin25
+payload=$fixture_payloads/followcat/hc-tui
+_state() { printf '%s %s' "$("$payload/hc-tui" --version)" "$([[ -e $payload/waiting ]] && echo waits || echo -)"; }
+_new_release() { # VERSION: archive and lock file of a program that records its starts
+  mkdir -p "$fixture/next"
+  printf '#!/usr/bin/env bash\necho %s >>"%s/starts"\necho "hc-tui %s"\n' "$1" "$fixture" "$1" >"$fixture/next/hc-tui"
+  tar -czf "$fixture/next.tar.gz" -C "$fixture/next" ./hc-tui || exit 1
+  new_sha=$(_sha "$fixture/next/hc-tui" | awk '{print $1}')
+  sed "s/^hc-tui 0.1.58$/hc-tui $1/; s/^hc-tui linux-x86_64 .*/hc-tui linux-x86_64 $(_sha "$fixture/next.tar.gz" | awk '{print $1}') $new_sha/" \
+    "$fixture/official.lock" >"$hooks/hc-stack-build.lock"
+  export TEST_HC_TUI_URL=https://github.com/followcat/hc-tui/releases/download/v$1/hc-tui-$1-x86_64-unknown-linux-musl.tar.gz
+}
+_new() { _hook hc-tui "$fixture/next.tar.gz" "$1"; } # FUNCTION
+_status() {
+  "$@" >/dev/null 2>&1
+  echo $?
+}
+_new_release 0.1.60
+printf '%s\n' "$new_sha" >"$tools/refuse"
+: >"$fixture/starts"
+: >"$fixture/downloads"
+output=$(_new install 2>&1)
+_assert_exit 'refused: the installed one is good enough' 0 "$?"
+_assert_eq 'refused: one line says what to approve' \
+  "  hc-tui v0.1.60 waits until you approve it in Santa: SHA-256 $new_sha" "$output"
+_assert_exit 'refused: Shdeps would show that line' 0 \
+  "$([[ ${#output} -le 256 && $output =~ ^[A-Za-z0-9\ _.:,()-]+$ ]] && echo 0 || echo 1)"
+_assert_eq 'refused: the old version stays, the new one waits' 'hc-tui 0.1.58 waits' "$(_state)"
+_assert_exit 'refused: the next update has nothing to install' 0 "$(_status _new exists)"
+_assert_eq 'refused: the version is the one in use' 'hc-tui 0.1.58' "$(_new version)"
+_assert_exit 'refused: also a forced one' 0 "$(_status _new install)"
+_assert_eq 'refused: one download' 1 "$(wc -l <"$fixture/downloads" | tr -d ' ')"
+_assert_contains 'refused: doctor names Santa' 'If hc-tui 0.1.60 waits, approve it in Santa.' \
+  "$(_doctor)"
+_assert_contains 'refused: the update says so each time' \
+  "hc-tui 0.1.60 waits until you approve it in Santa (SHA-256 $new_sha)" "$(_merge 2>&1)"
+touch "$tools/silent"
+_assert_exit 'busy Santa: it goes on waiting' 0 "$(_status _new exists)"
+_assert_not_contains 'busy Santa: no message' 'waits until' "$(_merge 2>&1)"
+rm "$tools/silent"
+_assert_eq 'refused: the new program was never started' '' "$(cat "$fixture/starts")"
+rm "$tools/refuse"
+_assert_exit 'approved: the next update installs it' 1 "$(_status _new exists)"
+_assert_exit 'approved: it installs' 0 "$(_status _new install)"
+_assert_eq 'approved: it is in use, and nothing waits' 'hc-tui 0.1.60 -' "$(_state)"
+_assert_eq 'approved: without another download' 1 "$(wc -l <"$fixture/downloads" | tr -d ' ')"
+_assert_exit 'approved: installed' 0 "$(_status _new exists)"
+_assert_not_contains 'approved: no message' 'waits until' "$(_merge 2>&1)"
+touch "$tools/silent"
+: >"$fixture/starts"
+_assert_exit 'busy Santa: the installed one is not installed again' 0 "$(_status _new exists)"
+_assert_contains 'busy Santa: doctor says that it did not start hc' $'warn\thc was not started' "$(_doctor)"
+_assert_contains 'busy Santa: nor hc-tui' $'warn\thc-tui was not started' "$(_doctor)"
+_assert_eq 'busy Santa: nor started' '' "$(cat "$fixture/starts")"
+rm "$tools/silent"
+
+# Santa stops to allow the installed one: it is not started or downloaded again.
+printf '%s\n' "$new_sha" >"$tools/refuse"
+: >"$fixture/downloads"
+_assert_exit 'withdrawn: nothing to install' 0 "$(_status _new exists)"
+_assert_eq 'withdrawn: its version is known without a start' v0.1.60 "$(_new version)"
+_assert_contains 'withdrawn: the update says so' 'hc-tui 0.1.60 waits until you approve it' "$(_merge 2>&1)"
+_assert_contains 'withdrawn: doctor names Santa' $'warn\thc-tui was not started' "$(_doctor)"
+_assert_eq 'withdrawn: no start, no download' '' "$(cat "$fixture/starts" "$fixture/downloads")"
+rm "$tools/refuse"
+
+# A newer version comes while one waits, and then the pin goes back.
+_new_release 0.1.61
+printf '%s\n' "$new_sha" >"$tools/refuse"
+_new install >/dev/null 2>&1
+_new_release 0.1.62
+printf '%s\n' "$new_sha" >>"$tools/refuse"
+_assert_exit 'newer pin: the one that waits does not count' 1 "$(_status _new exists)"
+_new install >/dev/null 2>&1
+_assert_eq 'newer pin: it waits instead' "$new_sha" "$(_sha "$payload/waiting" | awk '{print $1}')"
+# Neither the installed one nor the new one may start.
+old_sha=$(_sha "$payload/hc-tui" | awk '{print $1}')
+printf '%s\n' "$old_sha" >>"$tools/refuse"
+: >"$fixture/starts"
+_assert_exit 'both refused: it waits' 0 "$(_status _new exists)"
+_assert_eq 'both refused: no version' "" "$(_new version)"
+_merge >/dev/null 2>&1
+_assert_exit 'both refused: an offline update keeps it' 0 "$(SHDEPS_RELEASE_DIR=$fixture/none _status _new exists)"
+_assert_eq 'both refused: none was started' '' "$(cat "$fixture/starts")"
+printf '%s\n' "$new_sha" >"$tools/refuse"
+_new_release 0.1.60
+_assert_exit 'pin goes back: the installed one is right' 0 "$(_status _new exists)"
+_assert_not_contains 'pin goes back: no message about the withdrawn one' 'waits until' "$(_merge 2>&1)"
+
+# A Mac without any.
+_hook hc-tui "$fixture/next.tar.gz" uninstall
+_assert_file_missing 'removal: nothing stays' "$payload"
+_new_release 0.1.63
+printf '%s\n' "$new_sha" >"$tools/refuse"
+: >"$fixture/downloads"
+: >"$fixture/starts"
+_assert_exit 'new Mac, refused: it is missing' 1 "$(_status _new install)"
+_assert_exit 'new Mac, refused: the next update tries again' 1 "$(_status _new exists)"
+_assert_exit 'new Mac, refused: still missing' 1 "$(_status _new install)"
+_assert_file_missing 'new Mac, refused: no command' "$bin/hc-tui"
+_assert_eq 'new Mac, refused: one download, no start' '1 0' \
+  "$(wc -l <"$fixture/downloads" | tr -d ' ') $(wc -l <"$fixture/starts" | tr -d ' ')"
+touch "$tools/silent"
+_assert_contains 'new Mac, busy Santa: it says so' 'Santa gave no answer' "$(_new install 2>&1)"
+rm "$tools/silent"
+rm "$tools/refuse"
+_assert_exit 'new Mac, approved: it installs' 0 "$(_status _new install)"
+_assert_eq 'new Mac, approved: it is in use' 'hc-tui 0.1.63 -' "$(_state)"
+unset TEST_HC_OSTYPE TEST_HC_TUI_URL
+cp "$fixture/official.lock" "$hooks/hc-stack-build.lock"
 
 for dep in hc hc-tui; do
   _assert_exit "$dep: remove owns only its payload" 0 "$(

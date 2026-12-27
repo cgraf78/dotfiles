@@ -1,8 +1,13 @@
 # shellcheck shell=bash
 # Shared policy for the Shdeps hook, Dot merge, and Dot doctor.
 
+# shellcheck source=santa.sh
+. "${BASH_SOURCE[0]%/*}/santa.sh" || return
+
 _HERDR_CONFIG_MARKER='# dot-managed:herdr'
 _HERDR_MISSING=2
+_HERDR_REFUSED=3
+_HERDR_UNKNOWN=4
 
 # Shdeps filters the manifest by OS and account. These checks share the exact
 # upstream build support with the config and doctor hooks. WSL uses Linux
@@ -46,6 +51,7 @@ _herdr_pin() {
   HERDR_RELEASE_TAG=$tag
 }
 
+# Start program $2 for its version, so ask _santa_allows about it first.
 _herdr_version_matches() {
   local expected=$1 binary=$2 reported
   shift 2
@@ -55,10 +61,11 @@ _herdr_version_matches() {
 
 # Resolve the effective executable so a different PATH entry doesn't silently
 # use an incompatible runtime. Return a distinct status when tools are absent
-# so optional dependency providers can leave config unchanged. REPLY explains
-# the result without starting a server.
+# so optional dependency providers can leave config unchanged, and others when
+# Santa refuses Herdr or gives no answer about it: then it was not started.
+# REPLY explains the result without starting a server.
 _herdr_probe() {
-  local expected
+  local expected allowed=0
   HERDR_BINARY=$(type -P herdr) || {
     REPLY='the Herdr executable is missing from PATH'
     return "$_HERDR_MISSING"
@@ -68,13 +75,21 @@ _herdr_probe() {
     return 1
   }
   expected=$REPLY
+  _santa_allows "$HERDR_BINARY" || allowed=$?
+  if ((allowed == 2)); then
+    REPLY="$HERDR_BINARY waits until you approve it in Santa"
+    return "$_HERDR_REFUSED"
+  elif ((allowed)); then
+    REPLY="Santa gave no answer about $HERDR_BINARY"
+    return "$_HERDR_UNKNOWN"
+  fi
   if ! _herdr_version_matches "$expected" "$HERDR_BINARY" "$@"; then
     REPLY="$HERDR_BINARY must run as herdr ${expected#v}"
     return 1
   fi
 }
 
-# Whether the Herdr that _herdr_probe found and refused is one that an update
+# Whether the Herdr whose version _herdr_probe did not accept is one that an update
 # from a release folder (SHDEPS_RELEASE_DIR, see the Shdeps hook) left in place:
 # this repository's own install, still able to start, with no pinned build in
 # the folder. Needs the results of _herdr_probe. Sets REPLY to its version.
@@ -88,6 +103,18 @@ _herdr_left_in_place() {
   _herdr_pin || return 1
   [[ ! -e ${SHDEPS_RELEASE_DIR%/}/$HERDR_RELEASE_REPO/$HERDR_RELEASE_TAG/herdr-$target ]] || return 1
   REPLY=$("$@" "$HERDR_BINARY" --version 2>/dev/null)
+}
+
+# Set REPLY to the program behind the command $1, `hc` or `hc-tui`, which can be our launcher.
+_hc_program() {
+  local target
+  REPLY=$(type -P "$1") || return
+  target=$(readlink "$REPLY") || return 0
+  [[ -f ${target%/*}/.dotfiles-hc-build ]] || return 0
+  case $1 in
+    hc) REPLY=${target%/*}/herdr-core ;;
+    *) REPLY=${target%/*}/$1 ;;
+  esac
 }
 
 # Resolve the key profile and CLI from one installed Termnav release. An

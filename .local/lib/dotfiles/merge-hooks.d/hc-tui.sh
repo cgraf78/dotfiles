@@ -109,9 +109,42 @@ _hc_tui_sync_navigation() (
   dot_hook_log '  Core TUI stock navigation synchronized'
 )
 
+# Say which pinned program Santa does not allow, see hc-stack-install.sh: one that
+# waits beside the installed one, or the installed one itself.
+_hc_warn_refused() {
+  local tool program version sha allowed
+  local lock=$HOME/.config/shdeps/hooks.d/hc-stack-build.lock
+  for tool in hc hc-tui; do
+    _hc_program "$tool" || continue
+    for program in "${REPLY%/*}/waiting" "$REPLY"; do
+      [[ -f ${program%/*}/.dotfiles-hc-build && -f $program ]] || continue
+      allowed=0
+      _santa_allows "$program" || allowed=$?
+      ((allowed == 2)) || continue
+      if command -v sha256sum >/dev/null 2>&1; then
+        sha=$(sha256sum <"$program") || continue
+      else
+        sha=$(shasum -a 256 <"$program") || continue
+      fi
+      sha=${sha%%[[:space:]]*}
+      # The pin may have gone on to another version since.
+      version=$(awk -v name="$tool" -v sha="$sha" '
+        $1 == name && NF == 2 {version = $2}
+        $1 == name && $4 == sha {found = 1}
+        END {if (found) print version}' "$lock") || continue
+      [[ -n $version ]] || continue
+      dot_hook_warn "$tool $version waits until you approve it in Santa (SHA-256 $sha)"
+      break
+    done
+  done
+}
+
 merge() (
   _herdr_target || return 0
-  command -v hc-tui >/dev/null 2>&1 || return 0
+  _hc_warn_refused
+  _hc_program hc-tui || return 0
+  # The configuration depends on its version, and asking it starts it.
+  _santa_allows "$REPLY" || return 0
   local config profile navigation='' enabled=false generation temporary
   dot_xdg_path config hc-tui/config.toml || return
   config=$REPLY
