@@ -28,7 +28,7 @@ _herdr_folder_asset() {
 # one: whoever filled it left Herdr out, for example since its server runs.
 _herdr_kept() {
   _herdr_folder_asset && [[ ! -e $REPLY ]] && _herdr_owned_root && _herdr_owned_link &&
-    "$HERDR_PUBLIC" --version >/dev/null 2>&1
+    { ! _santa_allows "$HERDR_PUBLIC" || "$HERDR_PUBLIC" --version >/dev/null 2>&1; }
 }
 
 _herdr_sha_matches() {
@@ -63,8 +63,9 @@ _herdr_owned_link() {
 }
 
 _herdr_current() {
+  # One that Santa does not allow is still the right one, so do not start it.
   [[ -f $HERDR_PUBLIC && -x $HERDR_PUBLIC ]] && _herdr_sha_matches "$HERDR_PUBLIC" &&
-    _herdr_version_matches "$HERDR_PIN" "$HERDR_PUBLIC"
+    { ! _santa_allows "$HERDR_PUBLIC" || _herdr_version_matches "$HERDR_PIN" "$HERDR_PUBLIC"; }
 }
 
 exists() {
@@ -77,7 +78,7 @@ version() {
   if _herdr_current; then
     printf '%s\n' "$HERDR_RELEASE_TAG"
   elif _herdr_kept; then
-    "$HERDR_PUBLIC" --version
+    _santa_allows "$HERDR_PUBLIC" && "$HERDR_PUBLIC" --version
   else
     return 1
   fi
@@ -101,7 +102,7 @@ install() (
     return 1
   fi
 
-  local parent=${HERDR_INSTALL_ROOT%/*} staged
+  local parent=${HERDR_INSTALL_ROOT%/*} staged allowed=0
   umask 077
   mkdir -p -- "$parent" || return
   staged=$(mktemp "$parent/.herdr-download.XXXXXX") || return
@@ -120,6 +121,16 @@ install() (
     return 1
   fi
   chmod 0755 "$staged" || return
+  _santa_allows "$staged" || allowed=$?
+  if ((allowed)); then
+    # Shdeps shows a warning only without a plus sign, so name no version.
+    if ((allowed == 2)); then
+      shdeps_warn "  Herdr: the pinned build waits until you approve it in Santa: SHA-256 $HERDR_SHA"
+    else
+      shdeps_warn '  Herdr: Santa gave no answer about the pinned build. The next update asks again'
+    fi
+    return 1
+  fi
   if ! _herdr_version_matches "$HERDR_PIN" "$staged"; then
     shdeps_warn "  Herdr: downloaded executable does not run as herdr ${HERDR_PIN#v}"
     return 1

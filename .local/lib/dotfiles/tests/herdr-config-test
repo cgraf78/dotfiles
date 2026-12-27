@@ -595,7 +595,15 @@ install_root=$fixture/payloads
 fixture_public_bin=$fixture/public
 download=$fixture/download
 mkdir -p "$fixture_public_bin" "$home/.local/lib/dotfiles"
-cp "$source_home/.local/lib/dotfiles/herdr.sh" "$home/.local/lib/dotfiles/herdr.sh"
+cp "$source_home/.local/lib/dotfiles/"{herdr,santa}.sh "$home/.local/lib/dotfiles/"
+# A Mac's own Santa is never asked. This one refuses all while there is a file `refuse`.
+santa=$fixture/santa
+mkdir "$santa"
+cat >"$santa/santactl" <<'EOF'
+#!/bin/sh
+if [ -e "${0%/*}/refuse" ]; then echo 'Blocked (Unknown, Lockdown mode)'; else echo 'Allowed by rule'; fi
+EOF
+chmod +x "$santa/santactl"
 
 cat >"$download" <<'EOF'
 #!/usr/bin/env bash
@@ -615,10 +623,11 @@ stock_url=https://github.com/herdrdev/herdr/releases/download/v9.8.7/herdr-linux
 # Exercise the real Shdeps hook. Only the download, platform probe and Shdeps
 # API roots are doubled. Native archive transport is exercised separately.
 _install() (
-  export HOME=$home PATH="$bin:$DOT_TEST_SYSTEM_PATH"
+  export HOME=$home PATH="$santa:$bin:$DOT_TEST_SYSTEM_PATH"
   export PREFIX=${TEST_FIXTURE_PREFIX:-}
   unset TERMUX_VERSION ANDROID_ROOT
   [[ ${OSTYPE:-} != linux-android* ]] || OSTYPE=linux-gnu
+  [[ -z ${TEST_FIXTURE_OSTYPE:-} ]] || OSTYPE=$TEST_FIXTURE_OSTYPE
   local mode=$1
   shift
   # The real sourced hook invokes these Shdeps API stubs and the curl double.
@@ -671,6 +680,22 @@ _assert_exit 'an unsupported architecture does not require a binary' 0 "$(
 )"
 _assert_file_missing 'an unsupported architecture does not install' "$fixture_public_bin/herdr"
 
+# Santa of a Mac refuses the new program: it must not start, since that opens a dialog.
+started=$fixture/started
+printf '#!/usr/bin/env bash\n: >"%s"\nprintf "herdr 9.8.7\\n"\n' "$started" >"$fixture/refused"
+cp "$conf/hooks.d/herdr-build.lock" "$fixture/lock"
+refused_sha=$(sha256sum "$fixture/refused" 2>/dev/null || shasum -a 256 "$fixture/refused")
+refused_sha=${refused_sha%% *}
+sed "s/^linux-x86_64 .*/linux-x86_64 $refused_sha/" "$fixture/lock" >"$conf/hooks.d/herdr-build.lock"
+touch "$santa/refuse"
+refused=$(TEST_FIXTURE_OSTYPE=darwin25 _install "$fixture/refused" install herdr 2>&1)
+_assert_exit 'a program that Santa refuses is not installed' 1 "$?"
+_assert_eq 'one line says what to approve' \
+  "  Herdr: the pinned build waits until you approve it in Santa: SHA-256 $refused_sha" "$refused"
+_assert_file_missing 'and it was not started' "$started"
+rm "$santa/refuse"
+cp "$fixture/lock" "$conf/hooks.d/herdr-build.lock"
+
 _assert_exit 'the pinned release publishes an executable' 0 "$(
   _install "$download" install herdr
   echo $?
@@ -680,6 +705,23 @@ _assert_exit 'the installed binary satisfies Shdeps' 0 "$(
   _install "$download" exists herdr
   echo $?
 )"
+# Santa of a Mac stops to allow the installed one: it is not started for its version.
+touch "$santa/refuse"
+installed=$install_root/herdrdev/herdr/herdr
+mv "$installed" "$fixture/allowed"
+cp "$fixture/refused" "$installed"
+chmod +x "$installed"
+sed "s/^linux-x86_64 .*/linux-x86_64 $refused_sha/" "$fixture/lock" >"$conf/hooks.d/herdr-build.lock"
+_assert_exit 'an installed program that Santa refuses needs no download' 0 "$(
+  TEST_FIXTURE_OSTYPE=darwin25 _install "$fixture/corrupt" exists herdr
+  echo $?
+)"
+_assert_eq 'its version is known without a start' v9.8.7-pr123.1 \
+  "$(TEST_FIXTURE_OSTYPE=darwin25 _install "$fixture/corrupt" version herdr)"
+_assert_file_missing 'so it was not started' "$started"
+rm "$santa/refuse"
+mv -f "$fixture/allowed" "$installed"
+cp "$fixture/lock" "$conf/hooks.d/herdr-build.lock"
 _assert_eq 'Shdeps reports the release tag separately from the embedded version' \
   'v9.8.7-pr123.1' "$(_install "$download" version herdr)"
 

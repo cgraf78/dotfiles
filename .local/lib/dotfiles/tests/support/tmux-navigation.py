@@ -11,7 +11,6 @@ import pty
 import re
 import select
 import shlex
-import shutil
 import signal
 import struct
 import subprocess
@@ -22,6 +21,7 @@ import time
 import unittest
 
 import tmux_version
+from copied_bash import copy_bash
 from tmux_paths import short_temporary_parent
 
 
@@ -472,12 +472,10 @@ class AppRoutingFixture(unittest.TestCase):
         termnav.chmod(0o755)
         (self.bin / "zsh").write_text(SHELL_STUB)
         (self.bin / "zsh").chmod(0o755)
-        bash = shutil.which("bash")
-        assert bash, "bash is required"
         for name in ("claude", "nvim", "ssh", "sh-shell"):
-            shutil.copy(bash, self.bin / name)
+            copy_bash(self.bin / name)
         for name in ("et", "mosh-client", "tmux"):
-            shutil.copy(bash, self.apps / name)
+            copy_bash(self.apps / name)
         self.environment = {
             key: value
             for key, value in os.environ.items()

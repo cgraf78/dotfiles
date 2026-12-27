@@ -1244,7 +1244,7 @@ if $tmux_usable; then
     # truncates a real muse-bin-1.4.3-R5018.1.
     for app_name in agentx ssh zsh muse-bin-1.4.3- muse-bin-R6001 \
       muse-bin museum opencode pi pip; do
-      cp "$(command -v bash)" "$labels_dir/bin/$app_name"
+      cp "$(_test_bash_to_copy)" "$labels_dir/bin/$app_name"
     done
     cat >"$labels_dir/app" <<'SH'
 #!/bin/sh

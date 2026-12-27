@@ -702,6 +702,18 @@ _tmpfile() {
   echo "$f"
 }
 
+# Print the bash that a test may copy to start it under another name. On a Mac,
+# Santa can allow Homebrew's bash only at its own path. It then refuses the
+# copy, with a dialog on the user's screen. It knows Apple's bash by signature,
+# wherever that is. support/copied_bash.py is the same for Python.
+_test_bash_to_copy() {
+  if [[ $OSTYPE == darwin* ]]; then
+    echo /bin/bash
+  else
+    type -P bash
+  fi
+}
+
 # Print a tmux socket path short enough for the ~107-byte Unix socket
 # limit. The runner overrides TMPDIR with a deep per-suite root, so sockets
 # live one level below the pre-override DOT_TEST_SYSTEM_TMPDIR instead.

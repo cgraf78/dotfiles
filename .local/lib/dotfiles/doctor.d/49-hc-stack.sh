@@ -14,13 +14,15 @@ doctor() {
     expected=$(awk -v name="$tool" '$1 == name && NF == 2 {print $2}' \
       "$HOME/.config/shdeps/hooks.d/hc-stack-build.lock") || return
     actual=$(_dr_run_bounded 5 "$executable" --version 2>/dev/null) || actual=''
+    root=$(readlink "$executable") || root=''
     if [[ $actual == "$tool $expected" ]]; then
       _dr_ok "$tool executable" "$(_dr_tilde "$executable")"
+    elif [[ -n $root && -f ${root%/*}/waiting ]]; then
+      _dr_hint_row warn "$tool version differs from the pin" "$actual" "Run dot update. If $tool $expected waits, approve it in Santa."
     else
       _dr_hint_row warn "$tool version differs from the pin" "$actual" 'Run dot update when the pinned release is available.'
     fi
     if [[ $tool == hc-tui ]]; then
-      root=$(readlink "$executable") || root=''
       if [[ $root != /* || ${root##*/} != launch ]] ||
         ! cmp -s "$root" "$HOME/.local/lib/dotfiles/hc-tui-launch"; then
         _dr_hint_row warn 'hc-tui is missing the managed configuration launcher' '' 'Check the unmanaged command before running dot update.'

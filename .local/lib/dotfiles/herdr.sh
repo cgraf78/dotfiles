@@ -1,6 +1,9 @@
 # shellcheck shell=bash
 # Shared policy for the Shdeps hook, Dot merge, and Dot doctor.
 
+# shellcheck source=santa.sh
+. "${BASH_SOURCE[0]%/*}/santa.sh" || return
+
 _HERDR_CONFIG_MARKER='# dot-managed:herdr'
 _HERDR_MISSING=2
 
@@ -49,6 +52,7 @@ _herdr_pin() {
 _herdr_version_matches() {
   local expected=$1 binary=$2 reported
   shift 2
+  _santa_allows "$binary" || return 1
   reported=$("$@" "$binary" --version 2>/dev/null) || return 1
   [[ $reported == "herdr ${expected#v}" ]]
 }
