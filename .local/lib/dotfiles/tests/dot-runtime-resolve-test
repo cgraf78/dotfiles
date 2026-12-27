@@ -99,8 +99,10 @@ latest_for() (
   shift 2
   # These cases stub the anonymous redirect; a caller credential would
   # select the authenticated REST lookup instead (covered by the provider
-  # harness test), so keep the environment hermetic.
+  # harness test), so keep the environment hermetic. One attempt is enough:
+  # that test covers the waits, too.
   unset GH_TOKEN GITHUB_TOKEN
+  export GITHUB_RELEASE_ROUND_WAITS=
   # shellcheck disable=SC2329 # The latest-release resolver calls this seam.
   curl() {
     case " $* " in

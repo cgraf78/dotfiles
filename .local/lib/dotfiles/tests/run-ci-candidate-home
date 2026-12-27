@@ -13,6 +13,8 @@ candidate_sha=${DOTFILES_CANDIDATE_SHA:-}
 
 # shellcheck source=dot-runtime-resolve.sh
 . "$root/.local/lib/dotfiles/tests/dot-runtime-resolve.sh"
+# shellcheck source=capability-harness/github-release.sh
+. "$root/.local/lib/dotfiles/tests/capability-harness/github-release.sh"
 
 clean_git_env=(
   env
@@ -276,9 +278,9 @@ prepare_shdeps() {
 
   # Release archives omit the private support tree. Restore the exact trust
   # anchor the release was built from: the lock at the immutable resolved
-  # commit. raw.githubusercontent.com is the same uncounted, tokenless host
-  # the installer download below already uses, and installing the lock lets
-  # the native binary read its own anchor from its source root.
+  # commit. Both raw downloads below use the shared transport, which waits out
+  # refusals of raw.githubusercontent.com and falls back to the API. Installing
+  # the lock lets the native binary read its own anchor from its source root.
   # DOT_RELEASE_RAW_BASE honors the same file:// fixture override as the
   # archive download base so unit tests restore the anchor offline.
   if [[ ! -f $lock || -L $lock ]] &&
@@ -287,17 +289,19 @@ prepare_shdeps() {
       printf 'run-ci-candidate-home: curl is required for Shdeps setup\n' >&2
       return 1
     }
-    lock_base=${DOT_RELEASE_RAW_BASE:-https://raw.githubusercontent.com}
+    lock_base=${DOT_RELEASE_RAW_BASE:-}
     lock_repo=${DOT_STACK_DOT_RELEASE_REPO:-cgraf78/dot}
     mkdir -p "${lock%/*}"
-    curl --fail --silent --show-error --location \
-      --connect-timeout 10 --max-time 30 \
-      --retry 2 --retry-delay 2 --retry-max-time 65 --retry-all-errors \
-      "$lock_base/$lock_repo/$DOT_STACK_DOT_SHA/support/shdeps.lock" \
-      -o "$lock" || {
-        printf 'run-ci-candidate-home: could not fetch Dot Shdeps trust anchor\n' >&2
-        return 1
-      }
+    if [[ -n $lock_base ]]; then
+      curl -q --fail --silent --show-error --max-time 30 -o "$lock" \
+        "$lock_base/$lock_repo/$DOT_STACK_DOT_SHA/support/shdeps.lock"
+    else
+      github_raw_download "$lock_repo" "$DOT_STACK_DOT_SHA" support/shdeps.lock \
+        "$lock" --connect-timeout 10 --max-time 30
+    fi || {
+      printf 'run-ci-candidate-home: could not fetch Dot Shdeps trust anchor\n' >&2
+      return 1
+    }
   fi
   [[ -f $lock && ! -L $lock ]] || {
     printf 'run-ci-candidate-home: missing Dot Shdeps trust anchor: %s\n' \
@@ -328,12 +332,8 @@ prepare_shdeps() {
       printf 'run-ci-candidate-home: curl is required for Shdeps setup\n' >&2
       return 1
     }
-    curl --fail --silent --show-error --location \
-      --connect-timeout 10 --max-time 30 \
-      --retry 2 --retry-delay 2 --retry-max-time 65 --retry-all-errors \
-      --speed-limit 1024 --speed-time 15 \
-      "https://raw.githubusercontent.com/cgraf78/shdeps/$revision/install.sh" \
-      -o "$installer"
+    github_raw_download cgraf78/shdeps "$revision" install.sh "$installer" \
+      --connect-timeout 10 --max-time 30 --speed-limit 1024 --speed-time 15
     if command -v sha256sum >/dev/null 2>&1; then
       actual_digest=$(sha256sum "$installer" | awk '{print $1}')
     elif command -v shasum >/dev/null 2>&1; then
@@ -348,8 +348,15 @@ prepare_shdeps() {
     }
     # The installer is pinned by Dot's trust anchor, while this client opts into
     # Shdeps' latest-release policy. Do not forward workflow credentials into
-    # the public release download path.
+    # the public release download path. The installer downloads each file once,
+    # as it does for a user; a private curl configuration, which only this
+    # process reads, lets it outlast an outage. Without --retry-all-errors, so
+    # that a missing file still fails at once.
+    mkdir -p "$staging/curl"
+    printf '%s\n' 'retry = 7' 'retry-max-time = 180' 'connect-timeout = 10' \
+      'max-time = 120' >"$staging/curl/.curlrc"
     env -u GH_TOKEN -u GITHUB_TOKEN -u SHDEPS_GITHUB_TOKEN_FILE HOME="$home" \
+      CURL_HOME="$staging/curl" \
       SHDEPS_DIR="$install" \
       SHDEPS_BIN="$home/.local/bin/shdeps" \
       SHDEPS_LUA_DIR="$home/.local/lib/shdeps" \
