@@ -96,8 +96,14 @@ if [[ "${TEST_ENV_CLEAN_PID:-}" != "$$" ]]; then
   _clean_env_options=$-
   _clean_env_options=${_clean_env_options//[!eux]/}
   _clean_env_collect || exit 1
+  # A suite loads its files from beside itself, also after it has changed the
+  # directory. So a relative path would end here with files that are missing.
+  _clean_env_suite=$0
+  [[ $0 == /* || ! -f $PWD/$0 ]] || _clean_env_suite=$PWD/$0
   exec env -i "${_clean_env[@]}" "$BASH" \
-    ${_clean_env_options:+"-$_clean_env_options"} "$0" "$@" || exit
+    ${_clean_env_options:+"-$_clean_env_options"} "$_clean_env_suite" "$@" || exit
 fi
+# helpers.sh leaves this HOME. Whether a suite did so itself, it sees by this.
+_TEST_CALLER_HOME=$HOME
 unset TEST_ENV_CLEAN_PID _clean_env _clean_env_names _clean_env_more
 unset -f _clean_env_collect

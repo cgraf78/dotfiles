@@ -9,7 +9,7 @@
 . "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 
 # shellcheck disable=SC1090 # function-under-test lives under HOME.
-. "$HOME/.config/shell/interactive.d/54-tool-init.sh"
+. "$REAL_HOME/.config/shell/interactive.d/54-tool-init.sh"
 
 REAL_FIND=$(command -v find)
 REAL_STAT=$(command -v stat)
@@ -322,7 +322,7 @@ if command -v jq >/dev/null; then
   export TERM_PROGRAM=herdr HERDR_ENV=1 HERDR_PANE_ID=w1:p2
   export HERDR_SOCKET_PATH="$TEST_TMPDIR/named.sock"
   export ATUIN_TEST_LOG="$TEST_TMPDIR/atuin.log"
-  export ATUIN_TEST_PLUGIN="$HOME/.local/lib/dotfiles/herdr-atuin"
+  export ATUIN_TEST_PLUGIN="$REAL_HOME/.local/lib/dotfiles/herdr-atuin"
   export ATUIN_SESSION=origin
   export READLINE_LINE=$'two words\nwith a quote: \x27'
   cat >"$BIN/herdr" <<'EOF'
@@ -353,7 +353,7 @@ printf '__atuin_accept__:echo picked\n' >&2
 EOF
   chmod +x "$BIN/herdr" "$BIN/atuin"
   # shellcheck disable=SC1090 # function-under-test lives under HOME.
-  . "$HOME/.config/shell/interactive.d/65-atuin-herdr.sh"
+  . "$REAL_HOME/.config/shell/interactive.d/65-atuin-herdr.sh"
   __atuin_search_cmd() { printf 'stock\n'; }
   _atuin_herdr_widget
   _assert_eq "Atuin popup: returns native accept token to its caller" \

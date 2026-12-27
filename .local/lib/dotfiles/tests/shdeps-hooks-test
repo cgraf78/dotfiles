@@ -8,7 +8,6 @@ export NO_COLOR=1
 # shellcheck source=helpers.sh disable=SC1091
 . "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 
-REAL_HOME=$HOME
 _test_prefer_system_git || exit 1
 
 echo "=== base Shdeps ownership ==="

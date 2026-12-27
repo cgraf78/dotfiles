@@ -30,7 +30,7 @@ DEPENDENCY_HOME="${DOT_TEST_HOST_HOME:-$REAL_HOME}"
 . "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 _test_prefer_system_git || exit 1
 # shellcheck source=fixtures.sh
-. "$HOME/.local/lib/dotfiles/tests/fixtures.sh"
+. "$REAL_HOME/.local/lib/dotfiles/tests/fixtures.sh"
 
 _test_prepare_shdeps_snapshot "$REAL_HOME" "$DEPENDENCY_HOME" || exit 1
 
@@ -74,7 +74,7 @@ case "$_core_shard" in
     ;;
 esac
 
-CORE_TEST_MODULE_DIR="$HOME/.local/lib/dotfiles/tests/core"
+CORE_TEST_MODULE_DIR="$REAL_HOME/.local/lib/dotfiles/tests/core"
 # shellcheck source=core/static.sh
 . "$CORE_TEST_MODULE_DIR/static.sh"
 # shellcheck source=core/merges.sh
