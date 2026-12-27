@@ -8,8 +8,9 @@ debugging, review-fix, and other repo-modifying work so multiple agents can
 work in the same repository without colliding.
 
 - Before modifying a Git repo, check whether the current checkout is already an
-  isolated worktree by comparing `git rev-parse --git-dir` and
-  `git rev-parse --git-common-dir`; also check
+  isolated worktree by comparing the output of
+  `git rev-parse --path-format=absolute --git-dir` and
+  `git rev-parse --path-format=absolute --git-common-dir`; also check
   `git rev-parse --show-superproject-working-tree` so submodules are not
   mistaken for worktrees.
 - If already in a linked worktree, continue there. Do not create nested or

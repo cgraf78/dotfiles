@@ -3,9 +3,15 @@
 <!-- agent-rule-id: dotfiles-testing-worktree-test-command -->
 <!-- agent-rule-trigger: Changing or testing dotfiles -->
 
-For dotfiles test work, run `dot test` from the checkout under test and let the
+For base dotfiles, run `dot test` from the checkout under test and let the
 runner auto-detect the source tree, whether that checkout is the live `$HOME` or
 a linked git worktree.
+
+An overlay checkout is not detected. There, run
+`DOT_TEST_TESTS_DIR=<checkout>/home/.local/lib/dotfiles/tests dot test <suite>`.
+Suites that find their code through `DOT_TEST_SOURCE_HOME` still test the
+installed code; the overlay's own `test/run`, where it has one, covers them.
+Start suites only through the runner, never directly with Bash.
 
 - Do not require callers to set `HOME` to the worktree for ordinary test runs.
 - Do not add suite-specific schemes for source-home discovery; use the
