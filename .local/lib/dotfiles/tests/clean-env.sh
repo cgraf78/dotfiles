@@ -119,5 +119,7 @@ export DOT_TEST_SOURCE_HOME="${DOT_TEST_SOURCE_HOME:-${HOME:-}}"
 export DOT_TEST_HOST_HOME="${DOT_TEST_HOST_HOME:-${HOME:-}}"
 export HOME=/dev/null
 # Nor does it stay in the directory of its caller, which can be that HOME: a
-# fixture path that is empty by mistake means the current directory.
+# fixture path that is empty by mistake means the current directory. Without
+# OLDPWD, a `cd -` does not lead back there either.
 cd / || exit 1
+unset OLDPWD

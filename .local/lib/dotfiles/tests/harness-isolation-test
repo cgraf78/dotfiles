@@ -124,13 +124,14 @@ echo 'beside=loaded' >"$own_tests/beside.sh"
 cat >"$own_tests/own-test" <<'SUITE'
 #!/usr/bin/env bash
 . "$(dirname "$0")/clean-env.sh" || exit 1
+came_from=${OLDPWD:-nowhere}
 [[ ${1:-} != chosen ]] || export HOME="$2"
 . "${BASH_SOURCE[0]%/*}/setup.sh"
 no_such_step_that_leaves_home
 mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}" "$HOME/git"
 : >"$HOME/written"
 : >written-here
-printf '%s\n' "${beside:-missing}" "$DOT_TEST_SOURCE_HOME" "$DOT_TEST_HOST_HOME" "$HOME"
+printf '%s\n' "${beside:-missing} $came_from" "$DOT_TEST_SOURCE_HOME" "$DOT_TEST_HOST_HOME" "$HOME"
 SUITE
 cat >"$own_tests/setup.sh" <<'SUITE'
 . "${BASH_SOURCE[0]%/*}/helpers.sh"
@@ -148,7 +149,7 @@ for own_start in "/ $own_tests/own-test" "$own_caller/tree tests/own-test" "$own
   "$own_tests ./own-test"; do
   own_seen=$(_own_suite "${own_start%% *}" "${own_start#* }")
   _assert_eq "own HOME: a suite started as ${own_start#* } finds its files and the caller's" \
-    "loaded"$'\n'"$own_seen_caller" "${own_seen%$'\n'*}"
+    "loaded nowhere"$'\n'"$own_seen_caller" "${own_seen%$'\n'*}"
   _assert_eq "own HOME: started as ${own_start#* }, it has a folder of its own" \
     home "$(basename "${own_seen##*$'\n'}")"
 done
@@ -159,9 +160,33 @@ _assert_eq "own HOME: one that the suite chose before stays" "$own_chosen" \
   "$(_own_suite / "$own_tests/own-test" chosen "$own_chosen" | tail -n 1)"
 mv "$own_tests/setup.sh" "$own_tests/setup.saved"
 _assert_eq "own HOME: without its setup file, a suite has none that it can write to" \
-  "missing"$'\n'"$own_seen_caller"$'\n'/dev/null "$(_own_suite "$own_caller" "$own_tests/own-test")"
+  "missing nowhere"$'\n'"$own_seen_caller"$'\n'/dev/null "$(_own_suite "$own_caller" "$own_tests/own-test")"
 mv "$own_tests/setup.saved" "$own_tests/setup.sh"
 _assert_eq "own HOME: the caller's stays as it was" "$own_before" "$(cd "$own_caller" && find . | sort)"
+
+echo "=== A temporary folder behind a link ==="
+
+# As on macOS, where /tmp and /var are links: a tool names the physical path.
+linked=$(_tmpdir)
+mkdir "$linked/real"
+ln -s real "$linked/link"
+cat >"$linked/linked-test" <<'SUITE'
+# Without a template, mktemp ignores TMPDIR on macOS.
+mktemp() {
+  [[ "$*" != -d ]] || set -- -d "$TMPDIR/tmp.XXXXXX"
+  command mktemp "$@"
+}
+. "$1"
+d=$(_tmpdir)
+printf '%s\n' "$(cd "$d" && pwd -P)" "$d"
+SUITE
+linked_seen=$(TMPDIR=$linked/link "$BASH" "$linked/linked-test" \
+  "$SOURCE_HOME/.local/lib/dotfiles/tests/helpers.sh" 2>/dev/null)
+linked_dir=${linked_seen##*$'\n'}
+_assert_eq "linked TMPDIR: a suite gets the path that tools report" \
+  "$linked_dir"$'\n'"$linked_dir" "$linked_seen"
+_assert_contains "linked TMPDIR: it is below the real folder" "$linked/real/" "$linked_dir"
+_assert_eq "linked TMPDIR: the suite leaves nothing there" "" "$(ls -A "$linked/real")"
 
 # These use the network for real, so they keep the caller's proxy and login.
 clean_live_suites=" dot-release-live-test "
