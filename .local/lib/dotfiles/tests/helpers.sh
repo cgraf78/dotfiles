@@ -5,7 +5,8 @@
 # temp directory management, and a summary reporter.
 #
 # Usage:
-#   . "$HOME/.local/lib/dotfiles/tests/helpers.sh"
+#   . "$(dirname "$0")/clean-env.sh" || exit 1
+#   . "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 #   _assert_eq "description" "expected" "actual"
 #   ...
 #   _test_summary  # prints results, exits 0 or 1
@@ -587,6 +588,13 @@ DOT_TEST_ENV_CLEAN+=("GIT_CEILING_DIRECTORIES=$GIT_CEILING_DIRECTORIES")
 # start with that file, so do its part for them as well.
 export DOT_TEST_SOURCE_HOME="${DOT_TEST_SOURCE_HOME:-${HOME:-}}"
 export DOT_TEST_HOST_HOME="${DOT_TEST_HOST_HOME:-${HOME:-}}"
+if [[ ${HOME:-} != /dev/null ]]; then
+  for _dot_test_name in XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME XDG_RUNTIME_DIR; do
+    _dot_test_tmp=${TMPDIR:-/tmp}
+    [[ ${!_dot_test_name:-} == "${_dot_test_tmp%/}"/* ]] || unset "$_dot_test_name"
+  done
+  unset _dot_test_name _dot_test_tmp
+fi
 case ${HOME:-} in
   '' | /dev/null | "$DOT_TEST_SOURCE_HOME" | "$DOT_TEST_HOST_HOME")
     export HOME="$_DOT_TEST_TMP_ROOT/home"

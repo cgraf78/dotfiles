@@ -64,7 +64,7 @@ _clean_env_names+=(${_clean_env_more[@]+"${_clean_env_more[@]}"})
 
 # Collects `NAME=value` arguments for `env -i` in _clean_env.
 _clean_env_collect() {
-  local exported name preload preloads=${LD_PRELOAD:-}
+  local exported name preload preloads=${LD_PRELOAD:-} temporary=${TMPDIR:-/tmp}
 
   exported=$'\n'$(compgen -e)$'\n' || return
   _clean_env=("TEST_ENV_CLEAN_PID=$$")
@@ -76,9 +76,9 @@ _clean_env_collect() {
         ;;
     esac
     [[ "$exported" == *$'\n'"$name"$'\n'* ]] || continue
-    # `dot test` gives each suite folders of its own by these. From a shell, they
-    # can name those of its user.
-    [[ $name != XDG_* || ${DOT_TEST:-} == 1 ]] || continue
+    # `dot test` gives each suite folders of its own by these, in its temporary
+    # one. From a shell, they can name those of its user.
+    [[ $name != XDG_* || ${!name} == "${temporary%/}"/* ]] || continue
     _clean_env[${#_clean_env[@]}]="$name=${!name}"
   done
   # Termux starts programs through this library. Keep it, but no other preload.
@@ -118,3 +118,6 @@ unset -f _clean_env_collect
 export DOT_TEST_SOURCE_HOME="${DOT_TEST_SOURCE_HOME:-${HOME:-}}"
 export DOT_TEST_HOST_HOME="${DOT_TEST_HOST_HOME:-${HOME:-}}"
 export HOME=/dev/null
+# Nor does it stay in the directory of its caller, which can be that HOME: a
+# fixture path that is empty by mistake means the current directory.
+cd / || exit 1

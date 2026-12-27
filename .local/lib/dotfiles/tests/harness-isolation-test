@@ -116,6 +116,7 @@ echo "=== A HOME of its own ==="
 # the directory, as the shared setup of many suites does, and it goes on after a
 # step that fails.
 own_caller=$(_tmpdir)
+own_tmp=$(_tmpdir)
 own_tests=$own_caller/tree/tests
 mkdir -p "$own_tests"
 cp "$SOURCE_HOME/.local/lib/dotfiles/tests/"{helpers,clean-env}.sh "$own_tests/"
@@ -128,6 +129,7 @@ cat >"$own_tests/own-test" <<'SUITE'
 no_such_step_that_leaves_home
 mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}" "$HOME/git"
 : >"$HOME/written"
+: >written-here
 printf '%s\n' "${beside:-missing}" "$DOT_TEST_SOURCE_HOME" "$DOT_TEST_HOST_HOME" "$HOME"
 SUITE
 cat >"$own_tests/setup.sh" <<'SUITE'
@@ -137,8 +139,8 @@ SUITE
 sed '/clean-env/d' "$own_tests/own-test" >"$own_tests/bare-test"
 _own_suite() { # DIRECTORY SUITE [ARGUMENT...]
   (cd "$1" && shift &&
-    env -u DOT_TEST -u DOT_TEST_SOURCE_HOME -u DOT_TEST_HOST_HOME HOME="$own_caller" \
-      XDG_CONFIG_HOME="$own_caller/.config" "$BASH" "$@" 2>/dev/null)
+    env -u DOT_TEST_SOURCE_HOME -u DOT_TEST_HOST_HOME DOT_TEST=1 HOME="$own_caller" \
+      TMPDIR="$own_tmp" XDG_CONFIG_HOME="$own_caller/.config" "$BASH" "$@" 2>/dev/null)
 }
 own_seen_caller=$own_caller$'\n'$own_caller
 own_before=$(cd "$own_caller" && find . | sort)
@@ -150,14 +152,14 @@ for own_start in "/ $own_tests/own-test" "$own_caller/tree tests/own-test" "$own
   _assert_eq "own HOME: started as ${own_start#* }, it has a folder of its own" \
     home "$(basename "${own_seen##*$'\n'}")"
 done
-_assert_contains "own HOME: a suite without clean-env.sh has one too" /home \
-  "$(env -u XDG_CONFIG_HOME bash -c 'cd / && env -u DOT_TEST_SOURCE_HOME -u DOT_TEST_HOST_HOME -u XDG_CONFIG_HOME HOME="$1" "$BASH" "$2" 2>/dev/null | tail -n 1' _ "$own_caller" "$own_tests/bare-test")"
+own_bare=$(_own_suite "$own_caller" "$own_tests/bare-test")
+_assert_eq "own HOME: a suite without clean-env.sh has one too" home "$(basename "${own_bare##*$'\n'}")"
 own_chosen=$(_tmpdir)
 _assert_eq "own HOME: one that the suite chose before stays" "$own_chosen" \
   "$(_own_suite / "$own_tests/own-test" chosen "$own_chosen" | tail -n 1)"
 mv "$own_tests/setup.sh" "$own_tests/setup.saved"
 _assert_eq "own HOME: without its setup file, a suite has none that it can write to" \
-  "missing"$'\n'"$own_seen_caller"$'\n'/dev/null "$(_own_suite / "$own_tests/own-test")"
+  "missing"$'\n'"$own_seen_caller"$'\n'/dev/null "$(_own_suite "$own_caller" "$own_tests/own-test")"
 mv "$own_tests/setup.saved" "$own_tests/setup.sh"
 _assert_eq "own HOME: the caller's stays as it was" "$own_before" "$(cd "$own_caller" && find . | sort)"
 
