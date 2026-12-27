@@ -8,7 +8,7 @@
 set -o pipefail
 export NO_COLOR=1
 
-SOURCE_HOME="$HOME"
+SOURCE_HOME=$DOT_TEST_SOURCE_HOME
 SOURCE_RESIDUE_CANDIDATES=(
   .cache/dot/git-real
   .cache/edenscm/hgrc.dynamic
@@ -108,6 +108,61 @@ sed 's/^_clean_env_names=($/&FAKE_API_TOKEN/' "$SOURCE_HOME/.local/lib/dotfiles/
 "$BASH" "$clean_probe.list" >/dev/null 2>&1 || refused=$?
 _assert_eq "clean start: a credential on the list is refused" 1 "$refused"
 
+echo "=== A HOME of its own ==="
+
+# A suite must not reach the HOME of its caller, however it is started and
+# whichever of its own files is missing. A folder stands for that live account
+# here. The suite loads a file from beside itself after the helpers have changed
+# the directory, as the shared setup of many suites does, and it goes on after a
+# step that fails.
+own_caller=$(_tmpdir)
+own_tmp=$(_tmpdir)
+own_tests=$own_caller/tree/tests
+mkdir -p "$own_tests"
+cp "$SOURCE_HOME/.local/lib/dotfiles/tests/"{helpers,clean-env}.sh "$own_tests/"
+echo 'beside=loaded' >"$own_tests/beside.sh"
+cat >"$own_tests/own-test" <<'SUITE'
+#!/usr/bin/env bash
+. "$(dirname "$0")/clean-env.sh" || exit 1
+[[ ${1:-} != chosen ]] || export HOME="$2"
+. "${BASH_SOURCE[0]%/*}/setup.sh"
+no_such_step_that_leaves_home
+mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}" "$HOME/git"
+: >"$HOME/written"
+: >written-here
+printf '%s\n' "${beside:-missing}" "$DOT_TEST_SOURCE_HOME" "$DOT_TEST_HOST_HOME" "$HOME"
+SUITE
+cat >"$own_tests/setup.sh" <<'SUITE'
+. "${BASH_SOURCE[0]%/*}/helpers.sh"
+. "${BASH_SOURCE[0]%/*}/beside.sh"
+SUITE
+sed '/clean-env/d' "$own_tests/own-test" >"$own_tests/bare-test"
+_own_suite() { # DIRECTORY SUITE [ARGUMENT...]
+  (cd "$1" && shift &&
+    env -u DOT_TEST_SOURCE_HOME -u DOT_TEST_HOST_HOME DOT_TEST=1 HOME="$own_caller" \
+      TMPDIR="$own_tmp" XDG_CONFIG_HOME="$own_caller/.config" "$BASH" "$@" 2>/dev/null)
+}
+own_seen_caller=$own_caller$'\n'$own_caller
+own_before=$(cd "$own_caller" && find . | sort)
+for own_start in "/ $own_tests/own-test" "$own_caller/tree tests/own-test" "$own_tests own-test" \
+  "$own_tests ./own-test"; do
+  own_seen=$(_own_suite "${own_start%% *}" "${own_start#* }")
+  _assert_eq "own HOME: a suite started as ${own_start#* } finds its files and the caller's" \
+    "loaded"$'\n'"$own_seen_caller" "${own_seen%$'\n'*}"
+  _assert_eq "own HOME: started as ${own_start#* }, it has a folder of its own" \
+    home "$(basename "${own_seen##*$'\n'}")"
+done
+own_bare=$(_own_suite "$own_caller" "$own_tests/bare-test")
+_assert_eq "own HOME: a suite without clean-env.sh has one too" home "$(basename "${own_bare##*$'\n'}")"
+own_chosen=$(_tmpdir)
+_assert_eq "own HOME: one that the suite chose before stays" "$own_chosen" \
+  "$(_own_suite / "$own_tests/own-test" chosen "$own_chosen" | tail -n 1)"
+mv "$own_tests/setup.sh" "$own_tests/setup.saved"
+_assert_eq "own HOME: without its setup file, a suite has none that it can write to" \
+  "missing"$'\n'"$own_seen_caller"$'\n'/dev/null "$(_own_suite "$own_caller" "$own_tests/own-test")"
+mv "$own_tests/setup.saved" "$own_tests/setup.sh"
+_assert_eq "own HOME: the caller's stays as it was" "$own_before" "$(cd "$own_caller" && find . | sort)"
+
 # These use the network for real, so they keep the caller's proxy and login.
 clean_live_suites=" dot-release-live-test "
 clean_missing=""
@@ -146,11 +201,11 @@ host_runtime_home=$(_tmpdir)
 source_runtime_home=$(_tmpdir)
 runtime_paths_file=$(_tmpfile)
 (
-  HOME="$source_runtime_home"
+  DOT_TEST_SOURCE_HOME="$source_runtime_home"
   DOT_TEST_HOST_HOME="$host_runtime_home"
   XDG_CACHE_HOME=/suite/cache
   XDG_STATE_HOME=/suite/state
-  export HOME DOT_TEST_HOST_HOME XDG_CACHE_HOME XDG_STATE_HOME
+  export DOT_TEST_HOST_HOME XDG_CACHE_HOME XDG_STATE_HOME
   _test_use_host_runtime_dirs
   printf '%s\n' \
     "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME" \
@@ -170,7 +225,7 @@ _assert_eq "host runtime: state stays suite-local" \
 # ones, in which no installed program or plugin can be found.
 for host_runtime_set in "$source_runtime_home" ''; do
   runtime_paths=$(
-    export HOME="$source_runtime_home" DOT_TEST_HOST_HOME="$host_runtime_set"
+    export DOT_TEST_SOURCE_HOME="$source_runtime_home" DOT_TEST_HOST_HOME="$host_runtime_set"
     export XDG_CONFIG_HOME=/suite/config XDG_DATA_HOME=/suite/data
     _test_use_host_runtime_dirs
     printf '%s\n' "$XDG_CONFIG_HOME" "$XDG_DATA_HOME"

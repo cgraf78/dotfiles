@@ -5,7 +5,8 @@
 # temp directory management, and a summary reporter.
 #
 # Usage:
-#   . "$HOME/.local/lib/dotfiles/tests/helpers.sh"
+#   . "$(dirname "$0")/clean-env.sh" || exit 1
+#   . "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 #   _assert_eq "description" "expected" "actual"
 #   ...
 #   _test_summary  # prints results, exits 0 or 1
@@ -145,8 +146,8 @@ _test_realpath() {
 # Writable cache/state roots remain suite-local when dot test supplies them;
 # this prevents editor smoke tests from modifying either checkout.
 _test_use_host_runtime_dirs() {
-  XDG_CONFIG_HOME="$HOME/.config"
-  XDG_DATA_HOME="${DOT_TEST_HOST_HOME:-$HOME}/.local/share"
+  XDG_CONFIG_HOME="$DOT_TEST_SOURCE_HOME/.config"
+  XDG_DATA_HOME="${DOT_TEST_HOST_HOME:-$DOT_TEST_SOURCE_HOME}/.local/share"
   export XDG_CONFIG_HOME XDG_DATA_HOME
 }
 
@@ -155,7 +156,7 @@ _test_use_host_runtime_dirs() {
 # shdeps from dot test globally: several low-level tests intentionally provide
 # fixture SHDEPS_DIR/SHDEPS_GIT_DEV_DIR values and must not be overridden.
 _test_use_host_shdeps() {
-  local dependency_home="${DOT_TEST_HOST_HOME:-$HOME}"
+  local dependency_home="${DOT_TEST_HOST_HOME:-$DOT_TEST_SOURCE_HOME}"
 
   [[ -n "$dependency_home" ]] || return 0
   SHDEPS_CONF_DIR="$dependency_home/.config/shdeps"
@@ -179,7 +180,7 @@ _test_use_host_shdeps() {
 }
 
 _test_dot_root() {
-  local host_home=${DOT_TEST_HOST_HOME:-$HOME} candidate
+  local host_home=${DOT_TEST_HOST_HOME:-$DOT_TEST_SOURCE_HOME} candidate
 
   for candidate in \
     "${DOT_TEST_DOT_ROOT:-}" \
@@ -582,6 +583,28 @@ unset OLDPWD
 export GIT_CEILING_DIRECTORIES="$_DOT_TEST_TMP_ROOT:${_DOT_TEST_TMP_ROOT%/*}"
 DOT_TEST_ENV_CLEAN+=("GIT_CEILING_DIRECTORIES=$GIT_CEILING_DIRECTORIES")
 
+# clean-env.sh explains why no suite keeps the HOME of its caller. This gives it an
+# empty one, unless the suite has chosen its own before. A few suites do not
+# start with that file, so do its part for them as well.
+export DOT_TEST_SOURCE_HOME="${DOT_TEST_SOURCE_HOME:-${HOME:-}}"
+export DOT_TEST_HOST_HOME="${DOT_TEST_HOST_HOME:-${HOME:-}}"
+if [[ ${HOME:-} != /dev/null ]]; then
+  for _dot_test_name in XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME XDG_RUNTIME_DIR; do
+    _dot_test_tmp=${TMPDIR:-/tmp}
+    [[ ${!_dot_test_name:-} == "${_dot_test_tmp%/}"/* ]] || unset "$_dot_test_name"
+  done
+  unset _dot_test_name _dot_test_tmp
+fi
+case ${HOME:-} in
+  '' | /dev/null | "$DOT_TEST_SOURCE_HOME" | "$DOT_TEST_HOST_HOME")
+    export HOME="$_DOT_TEST_TMP_ROOT/home"
+    mkdir "$HOME" || exit 1
+    ;;
+esac
+# A shorter name for the tree with the sources.
+# shellcheck disable=SC2034 # read by the suites
+REAL_HOME=$DOT_TEST_SOURCE_HOME
+
 # The shell that sourced this file: the suite _dot_test_abort stops. Recorded
 # here, not read from $$, so helpers sourced inside some script's subshell
 # stop only that subshell's suite. Bash 3.2 has no BASHPID; there
@@ -857,10 +880,8 @@ export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$_DOT_TEST_TMP_ROOT/gitconfig"
 # Common test setup
 # ---------------------------------------------------------------------------
 
-# Create a mock HOME, saving the original. Sets TEST_HOME, REAL_HOME, HOME.
+# Create a mock HOME without the settings of the caller. Sets TEST_HOME and HOME.
 _mock_home() {
-  # shellcheck disable=SC2034  # REAL_HOME is used by callers
-  REAL_HOME="$HOME"
   TEST_HOME=$(_tmpdir) || return 1
   export HOME="$TEST_HOME"
   # Clear caller-owned absolute roots so every tool uses its standard HOME

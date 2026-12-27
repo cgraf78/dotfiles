@@ -8,7 +8,7 @@ export NO_COLOR=1
 # shellcheck source=helpers.sh
 . "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 
-clip="$HOME/.local/bin/clip"
+clip="$REAL_HOME/.local/bin/clip"
 test_root=$(_tmpdir)
 backend_bin="$test_root/bin"
 runtime_bin=$(_mock_bin)

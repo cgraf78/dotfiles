@@ -36,7 +36,7 @@ brew_checks() {
   local fragment=$work/55-homebrew.sh brew_root=$work/homebrew log=$work/brew.log
   local cache=$work/cache/shell/brew-shellenv.zsh want before changed
   local base_path=$DOT_TEST_SYSTEM_PATH
-  sed "s#/opt/homebrew#$brew_root#g" "$HOME/.config/shell/env.d/55-homebrew.sh" \
+  sed "s#/opt/homebrew#$brew_root#g" "$REAL_HOME/.config/shell/env.d/55-homebrew.sh" \
     >"$fragment"
   mkdir -p "$brew_root/bin" "$brew_root/Library/Homebrew/cmd"
   touch "$brew_root/Library/Homebrew/brew.sh" \
@@ -162,7 +162,7 @@ fi
 # that behaves like the installed one.
 atuin_part=$work/atuin.zsh
 sed -n '/^_atuin_new_session() {/,/^_tool_init atuin /p' \
-  "$HOME/.config/shell/interactive.d/70-integrations.zsh" >"$atuin_part"
+  "$REAL_HOME/.config/shell/interactive.d/70-integrations.zsh" >"$atuin_part"
 mkdir -p "$work/bin"
 cat >"$work/bin/atuin" <<ATUIN
 #!/bin/sh
@@ -225,9 +225,9 @@ _assert_eq 'atuin: without atuin nothing is set' '|0|0|' "$(session)"
 # they find their file from where they are. The stand-ins need a python3.
 exit_part=$work/tree/.config/shell/interactive.d/exit.zsh
 mkdir -p "${exit_part%/*}" "$work/tree/.local/lib"
-ln -s "$HOME/.local/lib/dotfiles" "$work/tree/.local/lib/dotfiles"
+ln -s "$REAL_HOME/.local/lib/dotfiles" "$work/tree/.local/lib/dotfiles"
 sed -n '/^_tool_init atuin /,/zsh-atuin-exit\.zsh"$/p' \
-  "$HOME/.config/shell/interactive.d/70-integrations.zsh" >"$exit_part"
+  "$REAL_HOME/.config/shell/interactive.d/70-integrations.zsh" >"$exit_part"
 finished=no
 while IFS=$'\t' read -r result name; do
   case $result in

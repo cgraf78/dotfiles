@@ -8,22 +8,22 @@ export NO_COLOR=1
 # shellcheck source=helpers.sh
 . "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 
-real_home="${DOT_TEST_HOST_HOME:-$HOME}"
-appearance_fixture="$HOME/.config/terminal/settings.json"
-config="$HOME/.config/wezterm/wezterm.lua"
-link_routes="$HOME/.config/wezterm/link-routes.lua"
-public_link_rules="$HOME/.config/wezterm/public-link-rules.lua"
-paste_image="$HOME/.config/wezterm/paste-image.lua"
-termnav_module="$HOME/.config/wezterm/termnav-module.lua"
-attention_module="$HOME/.config/wezterm/attention.lua"
+host_home="${DOT_TEST_HOST_HOME:-$REAL_HOME}"
+appearance_fixture="$REAL_HOME/.config/terminal/settings.json"
+config="$REAL_HOME/.config/wezterm/wezterm.lua"
+link_routes="$REAL_HOME/.config/wezterm/link-routes.lua"
+public_link_rules="$REAL_HOME/.config/wezterm/public-link-rules.lua"
+paste_image="$REAL_HOME/.config/wezterm/paste-image.lua"
+termnav_module="$REAL_HOME/.config/wezterm/termnav-module.lua"
+attention_module="$REAL_HOME/.config/wezterm/attention.lua"
 content=$(cat "$config")
 route_wrapper=$(cat "$link_routes")
 public_rule_wrapper=$(cat "$public_link_rules")
 paste_image_wrapper=$(cat "$paste_image")
 termnav_wrapper=$(cat "$termnav_module")
-alias_content=$(cat "$HOME/.config/shell/interactive.d/50-aliases.sh")
-ripgrep_content=$(cat "$HOME/.config/ripgrep/config")
-termnav_shell="$HOME/.config/shell/interactive.d/53-termnav.sh"
+alias_content=$(cat "$REAL_HOME/.config/shell/interactive.d/50-aliases.sh")
+ripgrep_content=$(cat "$REAL_HOME/.config/ripgrep/config")
+termnav_shell="$REAL_HOME/.config/shell/interactive.d/53-termnav.sh"
 termnav_shell_content=$(cat "$termnav_shell")
 
 _wezterm_lua_supports_hex_escapes() {
@@ -89,7 +89,7 @@ _wezterm_working_nvim() {
   local candidate
 
   for candidate in \
-    "$real_home/.local/share/neovim/neovim/bin/nvim" \
+    "$host_home/.local/share/neovim/neovim/bin/nvim" \
     "$(command -v nvim 2>/dev/null || true)"; do
     [[ -n "$candidate" && -x "$candidate" ]] || continue
 
@@ -122,8 +122,8 @@ _assert_not_contains "shell integration does not publish raw tmux protocol state
 _assert_not_contains "shell integration carries no obsolete WezTerm cleanup" \
   "_dot_wezterm_retire_legacy_tmux_context" "$termnav_shell_content"
 
-shell_integration="$HOME/.config/wezterm/shell-integration.sh"
-shell_prompt_common="$HOME/.config/shell/interactive.d/59-prompt.sh"
+shell_integration="$REAL_HOME/.config/wezterm/shell-integration.sh"
+shell_prompt_common="$REAL_HOME/.config/shell/interactive.d/59-prompt.sh"
 shell_home=$(_tmpdir)
 shell_resources="$shell_home/Applications/WezTerm.app/Contents/Resources"
 mkdir -p "$shell_resources"
@@ -1559,7 +1559,7 @@ _probe_command() {
       source "$1"
       shift
       "$@"
-    ' _ "$HOME/.config/shell/interactive.d/50-aliases.sh" "$command_name" fixture
+    ' _ "$REAL_HOME/.config/shell/interactive.d/50-aliases.sh" "$command_name" fixture
 }
 
 _probe_prealiased_command() {
@@ -1572,7 +1572,7 @@ _probe_prealiased_command() {
     source "$1"
     shift
     "$@"
-  ' _ "$HOME/.config/shell/interactive.d/50-aliases.sh" "$command_name" fixture
+  ' _ "$REAL_HOME/.config/shell/interactive.d/50-aliases.sh" "$command_name" fixture
 }
 
 rich_ls_probe=$(_probe_command rich ls)
@@ -1584,7 +1584,7 @@ prealiased_rg_probe=$(_probe_prealiased_command rg)
 missing_provider_ls_probe=$(
   # shellcheck disable=SC2016 # The inner shell expands its own source path.
   _env_clean HOME="$HOME" PATH="$alias_probe_bin:$DOT_TEST_SYSTEM_PATH" bash -c \
-    'source "$1"; ls fixture' _ "$HOME/.config/shell/interactive.d/50-aliases.sh"
+    'source "$1"; ls fixture' _ "$REAL_HOME/.config/shell/interactive.d/50-aliases.sh"
 )
 explicit_vscode_ls_probe=$(_probe_command rich ls DOT_VSCODE_TERMINAL=1)
 explicit_vscode_rg_probe=$(_probe_command rich rg DOT_VSCODE_TERMINAL=1)
@@ -1595,7 +1595,7 @@ explicit_vscode_marker=$(
       termnav_file_links_need_plain_output() { return 1; }
       source "$1"
       printf "%s\n" "${TERMNAV_FILE_LINKS_PLAIN:-missing}"
-    ' _ "$HOME/.config/shell/interactive.d/50-aliases.sh"
+    ' _ "$REAL_HOME/.config/shell/interactive.d/50-aliases.sh"
 )
 
 _assert_eq "eza functions use Termnav links for rich output" \
