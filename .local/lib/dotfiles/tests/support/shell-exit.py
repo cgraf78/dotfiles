@@ -29,8 +29,12 @@ FORM = WORK / "form"
 PROMPT = b"READY> "
 # Lines that leave a status other than 0 when the shell stays.
 RESULTS = {"logout": 1}
+# The same `sh` as the code under test. On Android, /bin/sh is another shell. It
+# opens the terminal on its own, and when it does so before the zsh is gone, the
+# terminal never ends while the stand-in waits for the gate.
+SH = shutil.which("sh")
 
-ATUIN = f"""#!/bin/sh
+ATUIN = f"""#!{SH}
 case "$1 $2" in
   "history start") ;;
   "history end") echo "end $4" >>'{LOG}'; exit ;;
