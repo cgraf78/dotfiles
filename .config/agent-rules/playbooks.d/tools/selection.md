@@ -149,10 +149,11 @@ interfaces.
 - `sysup`: cross-platform system upgrade and post-upgrade health checks. Treat
   package and service mutations as operational work requiring appropriate
   authorization.
-- `ds`: project and named-session launcher for tmux and Herdr TUI. The
-  machine that holds the session chooses (`DOTFILES_MUX` there, tmux if not
-  set); `--mux` overrides it. See `~/.local/share/doc/dotfiles/herdr.md` for
-  the supported transports.
+- `ds`: project and named-session launcher for tmux, Herdr TUI, and Herdr
+  Core. The machine that holds the session chooses (`DOTFILES_MUX` there, tmux if not
+  set); `--mux` overrides it. Use `ds --mux hc -l [HOST]` to discover running
+  Core sessions without starting one. See `~/.local/share/doc/dotfiles/herdr.md`
+  and `~/.local/share/doc/dotfiles/herdr-core.md` for supported transports.
 - `herdr`: optional multiplexer at runtime, installed by normal Dot updates
   on supported user hosts. Inspect named TUI sessions with `herdr session list`
   and use native `herdr --session NAME pane` or `agent` commands against an
@@ -160,8 +161,18 @@ interfaces.
   the focused pane. Detach or reload for ordinary maintenance. Stopping a
   server ends its processes. See `~/.local/share/doc/dotfiles/herdr.md` for
   exact-pane recipes, config ownership, and Moshi discovery.
+- `hc`: the optional Herdr Core runtime, with independent named sessions
+  and `hc-tui` or GUI clients. Read `hc --skill` for its current command
+  and agent lifecycle semantics, and `hc-tui --skill` for client placement.
+  Use the actual `HC_TERMINAL_SOCKET` from a Core terminal as `HC_SOCKET`,
+  or select the intended running session explicitly. Address terminals by
+  exact ID (including a machine qualifier when present), never implicit
+  focus. Inventory commands can start a stopped server; discover running
+  sessions through `ds` first. See `~/.local/share/doc/dotfiles/herdr-core.md`
+  for exact-target recipes and safe interaction boundaries.
 - `termnav`: Shdeps-managed navigation and editor integration for tmux
-  and Herdr TUI. The Herdr directional adapter stops at its own pane boundary.
+  and Herdr TUI, with Core tab and editor integration. The Herdr directional
+  adapter stops at its own pane boundary; Core uses native prefixed focus keys.
   For exact public entry points, use `termnav navigate --help` and
   `termnav nvim open --help`.
 - `tmux-agent-picker`: interactive tmux-tools popup (`prefix C-a`) for a human

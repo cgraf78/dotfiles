@@ -27,27 +27,67 @@ socket, use the exact `HC_SOCKET` for that server in each command.
 A Core terminal gets `HC_TERMINAL_ID` and `HC_TERMINAL_SOCKET` from the
 runtime. Keep those native identifiers with their correct server.
 
+## Operate terminals and agents
+
+Read `hc --skill` for the manual that matches the installed binary, followed
+by `hc-tui --skill` when arranging terminals in the TUI. Use the current
+command help for exact arguments and the user's existing rules for approvals,
+delegation and worktree ownership.
+
 Core sessions have their own terminal IDs such as `t1` and `t2`. They are
 distinct from native Herdr pane IDs, including the IDs shown by the Pane
-Identity plugin. List terminals from the intended Core session before
-targeting one. For example:
+Identity plugin. IDs can be reused on different Core servers. In the immediate
+Core terminal (`TERM_PROGRAM=ghostty`, a nonempty `HC_TERMINAL_ID` and an
+absolute, user-owned `HC_TERMINAL_SOCKET` Unix socket), the native identity
+takes precedence over inherited `TMUX`, `TMUX_PANE` or `HERDR_*` variables.
+A nested terminal or unrelated shell can inherit those values too. From an
+actual Core terminal, select its own socket explicitly before addressing a
+terminal on that server:
 
 ```bash
-export HC_SESSION=lab
-hc ls --json
-hc get t1
-hc read t1 --lines 80
-hc send t1 'run the test suite'
-hc keys t1 ctrl+c
-hc wait t1
+HC_SOCKET="$HC_TERMINAL_SOCKET" hc get --json "$HC_TERMINAL_ID"
+HC_SOCKET="$HC_TERMINAL_SOCKET" hc ls --json
 ```
 
-`hc send` pastes text and submits it. Use `hc keys` for individual keys or
-interrupts. The `hc wait` command follows the program's state so a caller
-can wait for work to finish. Any exported session selection applies to the
-current shell. Use an explicit per-command `HC_SESSION=lab` when working
-with more than one Core server. Core also has a native `hc server status`
-and `hc server stop`; specify the desired session for either operation.
+From outside Core, discover live sessions first: `ds --mux hc -l` (or
+`ds --mux hc -l HOST` for a remote host). `hc ls` and `hc server status`
+can start a stopped Core, so avoid using them to search for servers. Select
+the intended running server with its exact `HC_SOCKET` or `HC_SESSION`.
+For a different session selected by name, use a subshell to avoid inherited
+socket and parent identifiers from the source terminal:
+
+```bash
+(
+  unset HC_SOCKET HC_TERMINAL_SOCKET HC_TERMINAL_ID
+  export HC_SESSION=lab
+  hc ls --json
+  hc get t1
+  hc read t1 --lines 80
+  hc send t1 'run the test suite'
+  hc wait t1
+)
+```
+
+Use the actual ID returned by the inventory, including the machine prefix
+for a terminal on an added Core machine. `hc send` pastes text and submits
+it. Use `hc keys` for individual keys, or `hc interrupt` to interrupt a turn.
+Use `hc wait` or `hc send --wait` for agent turns, and read the terminal
+before retrying uncertain delivery. Programs without native OSC 7501 agent
+reports may have no status. A blocked state or visible approval prompt needs
+the user's decision; do not override it with forced delivery. Stop or remove
+only the exact temporary terminals you own when their work is finished.
+Stopping or restarting a Core server affects its whole session.
+
+For authorized agent launches, use `hc run --bg` with a task, the intended
+cwd and a template or interactive agent command. The new terminal is normally
+a child of the calling Core terminal; use `--outlive-parent` only when the
+user wants an independently persistent terminal. For a new tab or split in
+the same workspace, read the caller's exact `herdr.space` and `herdr.tab`
+labels and follow `hc-tui --skill` for placement. Preserve opaque workspace
+IDs verbatim. Check the returned terminal ID and the `first_message.sent`
+result when a launch includes an initial task. Avoid writing client layout
+documents or broadcasting a focus request to every viewer just to inspect
+or interact with an agent.
 
 ## Configuration and interaction
 
