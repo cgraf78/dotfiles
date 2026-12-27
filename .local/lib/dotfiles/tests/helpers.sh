@@ -145,8 +145,8 @@ _test_realpath() {
 # Writable cache/state roots remain suite-local when dot test supplies them;
 # this prevents editor smoke tests from modifying either checkout.
 _test_use_host_runtime_dirs() {
-  XDG_CONFIG_HOME="$REAL_HOME/.config"
-  XDG_DATA_HOME="${DOT_TEST_HOST_HOME:-$REAL_HOME}/.local/share"
+  XDG_CONFIG_HOME="$DOT_TEST_SOURCE_HOME/.config"
+  XDG_DATA_HOME="${DOT_TEST_HOST_HOME:-$DOT_TEST_SOURCE_HOME}/.local/share"
   export XDG_CONFIG_HOME XDG_DATA_HOME
 }
 
@@ -155,7 +155,7 @@ _test_use_host_runtime_dirs() {
 # shdeps from dot test globally: several low-level tests intentionally provide
 # fixture SHDEPS_DIR/SHDEPS_GIT_DEV_DIR values and must not be overridden.
 _test_use_host_shdeps() {
-  local dependency_home="${DOT_TEST_HOST_HOME:-$REAL_HOME}"
+  local dependency_home="${DOT_TEST_HOST_HOME:-$DOT_TEST_SOURCE_HOME}"
 
   [[ -n "$dependency_home" ]] || return 0
   SHDEPS_CONF_DIR="$dependency_home/.config/shdeps"
@@ -179,7 +179,7 @@ _test_use_host_shdeps() {
 }
 
 _test_dot_root() {
-  local host_home=${DOT_TEST_HOST_HOME:-$REAL_HOME} candidate
+  local host_home=${DOT_TEST_HOST_HOME:-$DOT_TEST_SOURCE_HOME} candidate
 
   for candidate in \
     "${DOT_TEST_DOT_ROOT:-}" \
@@ -582,19 +582,20 @@ unset OLDPWD
 export GIT_CEILING_DIRECTORIES="$_DOT_TEST_TMP_ROOT:${_DOT_TEST_TMP_ROOT%/*}"
 DOT_TEST_ENV_CLEAN+=("GIT_CEILING_DIRECTORIES=$GIT_CEILING_DIRECTORIES")
 
-# A suite never works in the HOME of its caller, whether `dot test` or somebody's
-# shell started it. When each suite left that HOME by itself, one whose step for
-# it failed went on there, and wrote its fixtures into a live account. So HOME is
-# an empty folder from here on. A suite reads the caller's through REAL_HOME, and
-# keeps a HOME that it has chosen before it loads this file.
+# clean-env.sh explains why no suite keeps the HOME of its caller. This gives it an
+# empty one, unless the suite has chosen its own before. A few suites do not
+# start with that file, so do its part for them as well.
+export DOT_TEST_SOURCE_HOME="${DOT_TEST_SOURCE_HOME:-${HOME:-}}"
+export DOT_TEST_HOST_HOME="${DOT_TEST_HOST_HOME:-${HOME:-}}"
+case ${HOME:-} in
+  '' | /dev/null | "$DOT_TEST_SOURCE_HOME" | "$DOT_TEST_HOST_HOME")
+    export HOME="$_DOT_TEST_TMP_ROOT/home"
+    mkdir "$HOME" || exit 1
+    ;;
+esac
+# A shorter name for the tree with the sources.
 # shellcheck disable=SC2034 # read by the suites
-REAL_HOME=${_TEST_CALLER_HOME:-$HOME}
-export DOT_TEST_SOURCE_HOME="${DOT_TEST_SOURCE_HOME:-$REAL_HOME}"
-export DOT_TEST_HOST_HOME="${DOT_TEST_HOST_HOME:-$REAL_HOME}"
-if [[ $HOME == "$REAL_HOME" ]]; then
-  export HOME="$_DOT_TEST_TMP_ROOT/home"
-  mkdir "$HOME" || exit 1
-fi
+REAL_HOME=$DOT_TEST_SOURCE_HOME
 
 # The shell that sourced this file: the suite _dot_test_abort stops. Recorded
 # here, not read from $$, so helpers sourced inside some script's subshell

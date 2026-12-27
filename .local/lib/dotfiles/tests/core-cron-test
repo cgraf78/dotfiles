@@ -2,4 +2,4 @@
 # core-cron-test — cron merge/filter coverage split from core-test.
 
 . "$(dirname "$0")/clean-env.sh" || exit 1
-DOT_CORE_SHARD=cron-config exec "$HOME/.local/lib/dotfiles/tests/core-test"
+DOT_CORE_SHARD=cron-config exec "$DOT_TEST_SOURCE_HOME/.local/lib/dotfiles/tests/core-test"

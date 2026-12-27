@@ -2,4 +2,4 @@
 # core-doctor-test — dot doctor coverage split from core-test.
 
 . "$(dirname "$0")/clean-env.sh" || exit 1
-DOT_CORE_SHARD=doctor exec "$HOME/.local/lib/dotfiles/tests/core-test"
+DOT_CORE_SHARD=doctor exec "$DOT_TEST_SOURCE_HOME/.local/lib/dotfiles/tests/core-test"

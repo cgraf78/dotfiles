@@ -318,7 +318,9 @@ printf '\n=== Atuin history in Herdr ===\n'
 # Keep the fake server and history isolated even if dot test was launched in
 # Herdr. A request that lacks an explicit socket must never reach this fake.
 if command -v jq >/dev/null; then
-  HOME=$DOT_TEST_SOURCE_HOME
+  HOME=$TEST_TMPDIR/atuin-home
+  mkdir -p "$HOME/.local/lib"
+  ln -s "$REAL_HOME/.local/lib/dotfiles" "$HOME/.local/lib/dotfiles"
   export TERM_PROGRAM=herdr HERDR_ENV=1 HERDR_PANE_ID=w1:p2
   export HERDR_SOCKET_PATH="$TEST_TMPDIR/named.sock"
   export ATUIN_TEST_LOG="$TEST_TMPDIR/atuin.log"

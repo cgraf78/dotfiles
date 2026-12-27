@@ -13,8 +13,8 @@
 # TEST_ENV_CLEAN_PID proves that this very process was started clean, and the
 # mark of a parent never counts.
 #
-# HOME is passed on and names a directory that can hold a login. A test that
-# starts a program which looks for one there needs a HOME of its own.
+# HOME names a directory that can hold a login, and a live account. So no suite
+# keeps it, see the end of this file.
 #
 # To let a test switch through, add its exact name. Never add a prefix: a new
 # setting that names a credential would come with it. Keep this file compatible
@@ -76,6 +76,9 @@ _clean_env_collect() {
         ;;
     esac
     [[ "$exported" == *$'\n'"$name"$'\n'* ]] || continue
+    # `dot test` gives each suite folders of its own by these. From a shell, they
+    # can name those of its user.
+    [[ $name != XDG_* || ${DOT_TEST:-} == 1 ]] || continue
     _clean_env[${#_clean_env[@]}]="$name=${!name}"
   done
   # Termux starts programs through this library. Keep it, but no other preload.
@@ -103,7 +106,15 @@ if [[ "${TEST_ENV_CLEAN_PID:-}" != "$$" ]]; then
   exec env -i "${_clean_env[@]}" "$BASH" \
     ${_clean_env_options:+"-$_clean_env_options"} "$_clean_env_suite" "$@" || exit
 fi
-# helpers.sh leaves this HOME. Whether a suite did so itself, it sees by this.
-_TEST_CALLER_HOME=$HOME
 unset TEST_ENV_CLEAN_PID _clean_env _clean_env_names _clean_env_more
 unset -f _clean_env_collect
+
+# No suite works in the HOME of its caller, by `dot test` or by hand. When each
+# suite left that HOME by itself, one that had lost its setup file went on there,
+# and wrote its fixtures into a live account. So from its first command on, a
+# suite has a HOME below which nothing can exist, and helpers.sh replaces it with
+# an empty folder. A suite reads the caller's files through these two, as `dot
+# test` names them: the tree with the sources, and the home with what is installed.
+export DOT_TEST_SOURCE_HOME="${DOT_TEST_SOURCE_HOME:-${HOME:-}}"
+export DOT_TEST_HOST_HOME="${DOT_TEST_HOST_HOME:-${HOME:-}}"
+export HOME=/dev/null

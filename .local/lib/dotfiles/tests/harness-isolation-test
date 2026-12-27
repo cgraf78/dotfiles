@@ -8,7 +8,7 @@
 set -o pipefail
 export NO_COLOR=1
 
-SOURCE_HOME="$HOME"
+SOURCE_HOME=$DOT_TEST_SOURCE_HOME
 SOURCE_RESIDUE_CANDIDATES=(
   .cache/dot/git-real
   .cache/edenscm/hgrc.dynamic
@@ -110,10 +110,11 @@ _assert_eq "clean start: a credential on the list is refused" 1 "$refused"
 
 echo "=== A HOME of its own ==="
 
-# A suite that writes to HOME must never reach the caller's, however it is
-# started and whatever fails before. The folder of the caller stands in for a
-# live account here. The suite loads a file from beside itself after the
-# helpers have changed the directory, as the shared setup of many suites does.
+# A suite must not reach the HOME of its caller, however it is started and
+# whichever of its own files is missing. A folder stands for that live account
+# here. The suite loads a file from beside itself after the helpers have changed
+# the directory, as the shared setup of many suites does, and it goes on after a
+# step that fails.
 own_caller=$(_tmpdir)
 own_tests=$own_caller/tree/tests
 mkdir -p "$own_tests"
@@ -124,32 +125,41 @@ cat >"$own_tests/own-test" <<'SUITE'
 . "$(dirname "$0")/clean-env.sh" || exit 1
 [[ ${1:-} != chosen ]] || export HOME="$2"
 . "${BASH_SOURCE[0]%/*}/setup.sh"
+no_such_step_that_leaves_home
+mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}" "$HOME/git"
+: >"$HOME/written"
+printf '%s\n' "${beside:-missing}" "$DOT_TEST_SOURCE_HOME" "$DOT_TEST_HOST_HOME" "$HOME"
 SUITE
 cat >"$own_tests/setup.sh" <<'SUITE'
 . "${BASH_SOURCE[0]%/*}/helpers.sh"
 . "${BASH_SOURCE[0]%/*}/beside.sh"
-no_such_step_that_leaves_home
-: >"$HOME/written"
-[[ -e $HOME/written ]] && written=$HOME
-printf '%s\n' "$beside" "$REAL_HOME" "$DOT_TEST_SOURCE_HOME" "$DOT_TEST_HOST_HOME" "$written"
 SUITE
+sed '/clean-env/d' "$own_tests/own-test" >"$own_tests/bare-test"
 _own_suite() { # DIRECTORY SUITE [ARGUMENT...]
   (cd "$1" && shift &&
-    env -u DOT_TEST_SOURCE_HOME -u DOT_TEST_HOST_HOME HOME="$own_caller" "$BASH" "$@" 2>/dev/null)
+    env -u DOT_TEST -u DOT_TEST_SOURCE_HOME -u DOT_TEST_HOST_HOME HOME="$own_caller" \
+      XDG_CONFIG_HOME="$own_caller/.config" "$BASH" "$@" 2>/dev/null)
 }
+own_seen_caller=$own_caller$'\n'$own_caller
 own_before=$(cd "$own_caller" && find . | sort)
 for own_start in "/ $own_tests/own-test" "$own_caller/tree tests/own-test" "$own_tests own-test" \
   "$own_tests ./own-test"; do
   own_seen=$(_own_suite "${own_start%% *}" "${own_start#* }")
-  _assert_eq "own HOME: a suite started as ${own_start#* } finds its files and the caller's HOME" \
-    "loaded"$'\n'"$own_caller"$'\n'"$own_caller"$'\n'"$own_caller" "${own_seen%$'\n'*}"
-  own_written=${own_seen##*$'\n'}
-  _assert_eq "own HOME: started as ${own_start#* }, it writes elsewhere" home "${own_written##*/}"
+  _assert_eq "own HOME: a suite started as ${own_start#* } finds its files and the caller's" \
+    "loaded"$'\n'"$own_seen_caller" "${own_seen%$'\n'*}"
+  _assert_eq "own HOME: started as ${own_start#* }, it has a folder of its own" \
+    home "$(basename "${own_seen##*$'\n'}")"
 done
-_assert_eq "own HOME: the caller's stays as it was" "$own_before" "$(cd "$own_caller" && find . | sort)"
+_assert_contains "own HOME: a suite without clean-env.sh has one too" /home \
+  "$(env -u XDG_CONFIG_HOME bash -c 'cd / && env -u DOT_TEST_SOURCE_HOME -u DOT_TEST_HOST_HOME -u XDG_CONFIG_HOME HOME="$1" "$BASH" "$2" 2>/dev/null | tail -n 1' _ "$own_caller" "$own_tests/bare-test")"
 own_chosen=$(_tmpdir)
 _assert_eq "own HOME: one that the suite chose before stays" "$own_chosen" \
   "$(_own_suite / "$own_tests/own-test" chosen "$own_chosen" | tail -n 1)"
+mv "$own_tests/setup.sh" "$own_tests/setup.saved"
+_assert_eq "own HOME: without its setup file, a suite has none that it can write to" \
+  "missing"$'\n'"$own_seen_caller"$'\n'/dev/null "$(_own_suite / "$own_tests/own-test")"
+mv "$own_tests/setup.saved" "$own_tests/setup.sh"
+_assert_eq "own HOME: the caller's stays as it was" "$own_before" "$(cd "$own_caller" && find . | sort)"
 
 # These use the network for real, so they keep the caller's proxy and login.
 clean_live_suites=" dot-release-live-test "
@@ -189,7 +199,7 @@ host_runtime_home=$(_tmpdir)
 source_runtime_home=$(_tmpdir)
 runtime_paths_file=$(_tmpfile)
 (
-  REAL_HOME="$source_runtime_home"
+  DOT_TEST_SOURCE_HOME="$source_runtime_home"
   DOT_TEST_HOST_HOME="$host_runtime_home"
   XDG_CACHE_HOME=/suite/cache
   XDG_STATE_HOME=/suite/state
@@ -213,9 +223,7 @@ _assert_eq "host runtime: state stays suite-local" \
 # ones, in which no installed program or plugin can be found.
 for host_runtime_set in "$source_runtime_home" ''; do
   runtime_paths=$(
-    # shellcheck disable=SC2034 # read by the function under test
-    REAL_HOME="$source_runtime_home"
-    export DOT_TEST_HOST_HOME="$host_runtime_set"
+    export DOT_TEST_SOURCE_HOME="$source_runtime_home" DOT_TEST_HOST_HOME="$host_runtime_set"
     export XDG_CONFIG_HOME=/suite/config XDG_DATA_HOME=/suite/data
     _test_use_host_runtime_dirs
     printf '%s\n' "$XDG_CONFIG_HOME" "$XDG_DATA_HOME"
@@ -253,7 +261,7 @@ for ownership_suite in base-profile-boundary shdeps-hooks; do
   ownership_output=$(
     # Report the nested suite only through the assertions below.
     unset DOT_TEST_REPORTER
-    HOME="$SOURCE_HOME" PATH="$ownership_mock_bin:$PATH" DOT_TEST_SYSTEM_GIT="$ownership_mock_bin/git" \
+    PATH="$ownership_mock_bin:$PATH" DOT_TEST_SYSTEM_GIT="$ownership_mock_bin/git" \
       bash "$SOURCE_HOME/.local/lib/dotfiles/tests/$ownership_suite-test" 2>&1
   ) || ownership_status=$?
   _assert_exit "ownership inventory: $ownership_suite fails on incomplete Git output" 1 "$ownership_status"

@@ -20,10 +20,10 @@
 set -o pipefail
 export NO_COLOR=1
 
+REAL_HOME=$DOT_TEST_SOURCE_HOME
 # shellcheck disable=SC2034
 # Sourced core modules use BIN_DIR to exercise the PATH-visible launchers.
-BIN_DIR="${HOME}/.local/bin"
-REAL_HOME="$HOME"
+BIN_DIR="$REAL_HOME/.local/bin"
 DEPENDENCY_HOME="${DOT_TEST_HOST_HOME:-$REAL_HOME}"
 
 # shellcheck source=helpers.sh
