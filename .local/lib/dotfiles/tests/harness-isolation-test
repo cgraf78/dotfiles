@@ -771,6 +771,7 @@ export XDG_DATA_HOME=/outside/data
 export XDG_STATE_HOME=/outside/state
 export XDG_CACHE_HOME=/outside/cache
 export MISE_DATA_DIR=/outside/mise-data
+export MISE_CONFIG_DIR=/outside/mise-config
 export MISE_STATE_DIR=/outside/mise-state
 export MISE_CACHE_DIR=/outside/mise-cache
 export SHDEPS_CONF_DIR=/outside/shdeps-config
@@ -808,6 +809,7 @@ _assert_eq "mock HOME: clears external XDG data" "" "${XDG_DATA_HOME:-}"
 _assert_eq "mock HOME: clears external XDG state" "" "${XDG_STATE_HOME:-}"
 _assert_eq "mock HOME: clears external XDG cache" "" "${XDG_CACHE_HOME:-}"
 _assert_eq "mock HOME: clears external Mise data" "" "${MISE_DATA_DIR:-}"
+_assert_eq "mock HOME: clears external Mise config" "" "${MISE_CONFIG_DIR:-}"
 _assert_eq "mock HOME: clears external Mise state" "" "${MISE_STATE_DIR:-}"
 _assert_eq "mock HOME: clears external Mise cache" "" "${MISE_CACHE_DIR:-}"
 _assert_eq "mock HOME: clears external shdeps config" "" "${SHDEPS_CONF_DIR:-}"
