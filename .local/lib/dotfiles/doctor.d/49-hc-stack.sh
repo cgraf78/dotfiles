@@ -5,7 +5,7 @@ dot_doctor_source herdr.sh || return
 doctor() {
   _herdr_target || return 0
   _dr_section 'Herdr Core'
-  local tool executable expected actual allowed config root
+  local tool executable expected actual allowed config root remote_command
   for tool in hc hc-tui; do
     executable=$(type -P "$tool") || {
       _dr_hint_row warn "$tool is unavailable" '' 'Run dot update.'
@@ -27,7 +27,15 @@ doctor() {
     else
       _dr_hint_row warn "$tool version differs from the pin" "$actual" 'Run dot update when the pinned release is available.'
     fi
-    if [[ $tool == hc-tui ]]; then
+    if [[ $tool == hc ]]; then
+      remote_command=$(type -P herdr-core) || remote_command=''
+      if [[ -n $remote_command && $remote_command -ef $executable &&
+        ${executable%/*}/herdr-core -ef $executable ]]; then
+        _dr_ok 'herdr-core remote command' "$(_dr_tilde "$remote_command")"
+      else
+        _dr_hint_row warn 'herdr-core remote command does not match hc' '' 'Run dot update and check for a conflicting unmanaged executable.'
+      fi
+    elif [[ $tool == hc-tui ]]; then
       if [[ $root != /* || ${root##*/} != launch ]] ||
         ! cmp -s "$root" "$HOME/.local/lib/dotfiles/hc-tui-launch"; then
         _dr_hint_row warn 'hc-tui is missing the managed configuration launcher' '' 'Check the unmanaged command before running dot update.'

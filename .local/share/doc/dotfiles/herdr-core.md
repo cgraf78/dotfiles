@@ -3,6 +3,8 @@
 The managed Core server and followcat hc-tui are available alongside Herdr
 and tmux. On supported non-root Linux, WSL and macOS accounts, `dot update`
 installs the pinned `hc` and `hc-tui` commands without starting a server.
+The same managed Core executable is also available as `herdr-core`, which
+native Core-to-Core SSH connections discover on the remote host.
 Existing multiplexer defaults, services and sessions remain in use.
 
 Use a separate name for your Core session:
@@ -26,6 +28,21 @@ for the named session by default. Where a deployment supplies an explicit
 socket, use the exact `HC_SOCKET` for that server in each command.
 A Core terminal gets `HC_TERMINAL_ID` and `HC_TERMINAL_SOCKET` from the
 runtime. Keep those native identifiers with their correct server.
+
+The official Herdr desktop app attaches to a local Core and can add a
+remote named Core session over SSH. From an outer shell on the desktop
+host, discover the intended remote session and add it to the app's Core:
+
+```bash
+ds --mux hc -l nas
+hc machine add nas --session lab
+```
+
+Use the session name from the inventory. `hc machine add` defaults to the
+remote Core's `default` session if no name is supplied. Its SSH probe looks
+for `herdr-core` in PATH or `~/.local/bin/herdr-core`; run `dot update` on
+the destination if the managed alias is missing. The Core connection uses
+SSH, and the Ovis HTTPS site is a separate web frontend.
 
 ## Detach, stop, and update a session
 

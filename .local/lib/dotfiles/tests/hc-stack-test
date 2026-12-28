@@ -124,6 +124,10 @@ for dep in hc hc-tui; do
   _assert_exit "$dep: wrong checksum rejected" 1 "$rc"
   _assert_contains "$dep: checksum diagnostic" 'checksum mismatch' "$output"
   _assert_file_missing "$dep: no command on failed installation" "$bin/$dep"
+  if [[ $dep == hc ]]; then
+    _assert_eq 'hc: no remote alias on failed installation' missing \
+      "$([[ ! -e $bin/herdr-core && ! -L $bin/herdr-core ]] && echo missing || echo present)"
+  fi
 
   printf 'unmanaged command\n' >"$bin/$dep"
   rc=0
@@ -159,6 +163,73 @@ for dep in hc hc-tui; do
     echo $?
   )"
 done
+
+echo '=== native Core remote command ==='
+alias_target=$fixture_payloads/herdrdev/herdr-core/herdr-core
+_assert_eq 'hc: official remote name links to the same payload' "$alias_target" "$(readlink "$bin/herdr-core")"
+_assert_eq 'hc: remote executable reports the same version' 'hc 0.1.23' "$("$bin/herdr-core" --version)"
+rm "$bin/herdr-core"
+downloads=$(cat "$fixture/downloads")
+_assert_exit 'hc: missing remote name requires convergence' 1 "$(
+  _hook hc "$fixture/corrupt" exists
+  echo $?
+)"
+_assert_eq 'hc: primary version remains valid' '0.1.23' "$(_hook hc "$fixture/corrupt" version)"
+_assert_exit 'hc: repairs existing install without archive' 0 "$(
+  _hook hc "$fixture/corrupt" install
+  echo $?
+)"
+_assert_eq 'hc: repair did not download' "$downloads" "$(cat "$fixture/downloads")"
+_assert_eq 'hc: repaired link targets the same executable' "$alias_target" "$(readlink "$bin/herdr-core")"
+
+# A missing archive must not prevent converging the alias to the kept binary.
+rm "$bin/herdr-core"
+cp "$hooks/hc-stack-build.lock" "$fixture/core-alias.lock"
+sed 's/^hc 0.1.23$/hc 0.1.24/' "$fixture/core-alias.lock" >"$hooks/hc-stack-build.lock"
+_assert_exit 'hc: older offline install still repairs the remote name' 0 "$(
+  SHDEPS_RELEASE_DIR=$fixture/absent _hook hc "$fixture/corrupt" install
+  echo $?
+)"
+_assert_eq 'hc: offline alias keeps the installed version' 'hc 0.1.23' "$("$bin/herdr-core" --version)"
+_assert_eq 'hc: offline repair did not download' "$downloads" "$(cat "$fixture/downloads")"
+cp "$fixture/core-alias.lock" "$hooks/hc-stack-build.lock"
+
+# A second program may already own the upstream name. Keep both the primary
+# installation and that program usable, including on a fresh install.
+rm "$bin/herdr-core"
+printf 'user-owned remote command\n' >"$bin/herdr-core"
+_assert_exit 'hc: removes primary but preserves unmanaged remote name' 0 "$(
+  _hook hc "$fixture/hc.tar.gz" uninstall
+  echo $?
+)"
+_assert_file_content 'hc: unmanaged alias survives uninstall' 'user-owned remote command' "$bin/herdr-core"
+output=$(_hook hc "$fixture/hc.tar.gz" install 2>&1)
+_assert_exit 'hc: alias collision does not block fresh primary installation' 0 "$?"
+_assert_contains 'hc: alias collision is reported' 'preserving unmanaged herdr-core command' "$output"
+_assert_file_content 'hc: user command untouched' 'user-owned remote command' "$bin/herdr-core"
+_assert_exit 'hc: collision does not trigger repeated installation' 0 "$(
+  _hook hc "$fixture/hc.tar.gz" exists
+  echo $?
+)"
+rm "$bin/herdr-core"
+ln -s "$fixture/missing-command" "$bin/herdr-core"
+_assert_exit 'hc: dangling alias collision is harmless' 0 "$(
+  _hook hc "$fixture/hc.tar.gz" install 2>/dev/null
+  echo $?
+)"
+_assert_eq 'hc: dangling alias preserved' "$fixture/missing-command" "$(readlink "$bin/herdr-core")"
+rm "$bin/herdr-core"
+mkdir "$bin/herdr-core"
+_assert_exit 'hc: directory alias collision is harmless' 0 "$(
+  _hook hc "$fixture/hc.tar.gz" install 2>/dev/null
+  echo $?
+)"
+_assert_exit 'hc: no nested executable link in user directory' 0 "$(
+  [[ ! -e $bin/herdr-core/herdr-core && ! -L $bin/herdr-core/herdr-core ]]
+  echo $?
+)"
+rmdir "$bin/herdr-core"
+_hook hc "$fixture/corrupt" install || exit 1
 
 cp "$hooks/hc-stack-build.lock" "$fixture/official.lock"
 sed 's/^hc-tui 0.1.58$/hc-tui 0.1.59+cgraf78.nav.1/' "$fixture/official.lock" >"$hooks/hc-stack-build.lock"
@@ -504,6 +575,10 @@ _doctor() (
 )
 doctor_output=$(_doctor)
 _assert_contains 'doctor finds the pinned Core executable' 'hc executable' "$doctor_output"
+_assert_contains 'doctor finds the matching remote executable' $'ok\therdr-core remote command' "$doctor_output"
+rm "$bin/herdr-core"
+_assert_contains 'doctor reports missing remote executable' 'herdr-core remote command does not match hc' "$(_doctor)"
+_hook hc "$fixture/corrupt" install || exit 1
 _assert_contains 'doctor finds the pinned client executable' 'hc-tui executable' "$doctor_output"
 _assert_contains 'doctor confirms independent configuration' 'independent Core TUI config' "$doctor_output"
 _assert_eq 'doctor cannot change initialized client settings' 'onboarding = true' "$(cat "$conf")"
@@ -680,7 +755,7 @@ _assert_not_contains 'window: the installed one is approved, so nothing is left 
 # Core has a window and a note of its own.
 core_sha=$(_sha "$fixture_payloads/herdrdev/herdr-core/herdr-core" | awk '{print $1}')
 printf '%s\n' "$core_sha" >"$tools/refuse"
-_core() (export SHDEPS_UPDATE_TXN_ID=1-2 SHDEPS_HOOK_ATTENDED=1 TEST_HC_STARTS=$fixture/starts && _hook hc "$fixture/hc.tar.gz" exists)
+_core() (export SHDEPS_UPDATE_TXN_ID=1-2 SHDEPS_HOOK_ATTENDED=1 TEST_HC_STARTS=$fixture/starts && _hook hc "$fixture/hc.tar.gz" "${1:-exists}")
 : >"$fixture/starts"
 _assert_exit 'window for hc: it stays' 0 "$(_status _core)"
 _assert_eq 'window for hc: it was started once' 'core ' "$(_starts)"
@@ -689,6 +764,19 @@ output=$(_merge 2>&1)
 _assert_contains 'window for hc: the update says what to do' "hc 0.1.23 waits: $window (SHA-256 $core_sha)" "$output"
 _assert_not_contains 'window for hc: hc-tui is fine' 'hc-tui 0.1.64 waits' "$output"
 _assert_file_missing 'window for hc: the note is gone' "${note%-tui}"
+
+# Repairing the alias must preserve the attended approval window even when
+# the installed executable itself is refused by Santa.
+rm "$bin/herdr-core"
+: >"$fixture/starts"
+downloads=$(cat "$fixture/downloads")
+_assert_exit 'window for hc: missing remote link needs repair' 1 "$(_status _core)"
+_assert_eq 'window for hc: it still opens once' 'core ' "$(_starts)"
+_assert_exit 'window for hc: alias repair succeeds' 0 "$(_status _core install)"
+_assert_eq 'window for hc: no duplicate approval window' 'core ' "$(_starts)"
+_assert_eq 'window for hc: no download during link repair' "$downloads" "$(cat "$fixture/downloads")"
+_assert_eq 'window for hc: link stays on installed executable' "$alias_target" "$(readlink "$bin/herdr-core")"
+_assert_contains 'window for hc: repair still names the approval' "hc 0.1.23 waits: $window (SHA-256 $core_sha)" "$(_merge 2>&1)"
 
 # The release folder does not hold the pinned program, but it was downloaded before.
 _new_release 0.1.65
@@ -767,6 +855,10 @@ for dep in hc hc-tui; do
     echo $?
   )"
   _assert_file_missing "$dep: managed command removed" "$bin/$dep"
+  if [[ $dep == hc ]]; then
+    _assert_eq 'hc: managed remote link removed' missing \
+      "$([[ ! -e $bin/herdr-core && ! -L $bin/herdr-core ]] && echo missing || echo present)"
+  fi
   printf 'user-owned replacement\n' >"$bin/$dep"
   _assert_exit "$dep: repeated removal succeeds" 0 "$(
     _hook "$dep" "$fixture/$dep.tar.gz" uninstall
