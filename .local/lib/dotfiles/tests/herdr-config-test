@@ -23,6 +23,7 @@ mkdir -p "$conf/hooks.d" "$bin" "$xdg" "${appearance%/*}"
 cp "$source_home/.config/terminal/settings.json" "$appearance"
 _test_load_dot_merge_api || exit 1
 
+export XDG_STATE_HOME=$fixture/state _SANTA_START_SECONDS=300
 # A Mac's own Santa refuses the stand-in for Herdr below. So it is never asked.
 printf '#!/bin/sh\necho "Allowed by rule"\n' >"$bin/santactl"
 chmod +x "$bin/santactl"
@@ -618,7 +619,7 @@ before=$(cat "$config")
 refused=$(_santa_merge 'Blocked (Unknown, Lockdown mode)' "$ver")
 _assert_exit 'a refused Herdr does not fail the update' 0 "$?"
 _assert_eq 'a refused Herdr: the update names Santa' \
-  "  Herdr: $bin/herdr waits until you approve it in Santa" "$refused"
+  "  Herdr: $bin/herdr waits: run dot update in a terminal and approve it in the Santa window" "$refused"
 silent=$(_santa_merge '' "$ver")
 _assert_exit 'a Santa without an answer does not fail the update' 0 "$?"
 _assert_eq 'a Santa without an answer is no news' '' "$silent"
@@ -628,7 +629,15 @@ mv "$asked_herdr" "$managed/herdr"
 ln -s "$managed/herdr" "$asked_herdr"
 refused=$(SHDEPS_RELEASE_DIR=$kept_folder _santa_merge 'Blocked (Unknown, Lockdown mode)' 0.1.0)
 _assert_exit 'a refused Herdr does not fail an update from a release folder' 0 "$?"
-_assert_contains 'and that update names Santa' 'waits until you approve it in Santa' "$refused"
+_assert_contains 'and that update names Santa' 'waits: run dot update in a terminal' "$refused"
+# The Shdeps hook of the same update opened the window.
+note=$XDG_STATE_HOME/dotfiles/santa-window-herdr
+mkdir -p "${note%/*}"
+: >"$note"
+_assert_contains 'after a window, the update says to approve it there' \
+  'waits: approve it in the Santa window, then run dot update again' \
+  "$(_santa_merge 'Blocked (Unknown, Lockdown mode)' "$ver")"
+_assert_file_missing 'and removes the note' "$note"
 silent=$(SHDEPS_RELEASE_DIR=$kept_folder _santa_merge '' 0.1.0)
 _assert_exit 'nor does a Santa without an answer' 0 "$?"
 _assert_eq 'and that is no news there' '' "$silent"
@@ -744,7 +753,7 @@ _assert_file_missing 'an unsupported architecture does not install' "$fixture_pu
 
 # Santa of a Mac refuses the new program: it must not start, since that opens a dialog.
 started=$fixture/started
-printf '#!/usr/bin/env bash\n: >"%s"\nprintf "herdr 9.8.7\\n"\n' "$started" >"$fixture/refused"
+printf '#!/usr/bin/env bash\n[[ $* == --version ]] && : >"%s"\nprintf "herdr 9.8.7\\n"\n' "$started" >"$fixture/refused"
 cp "$conf/hooks.d/herdr-build.lock" "$fixture/lock"
 refused_sha=$(sha256sum "$fixture/refused" 2>/dev/null || shasum -a 256 "$fixture/refused")
 refused_sha=${refused_sha%% *}
@@ -753,9 +762,21 @@ touch "$santa/refuse"
 refused=$(TEST_FIXTURE_OSTYPE=darwin25 _install "$fixture/refused" install herdr 2>&1)
 _assert_exit 'a program that Santa refuses is not installed' 1 "$?"
 _assert_eq 'one line says what to approve' \
-  "  Herdr: the pinned build waits until you approve it in Santa: SHA-256 $refused_sha" "$refused"
+  "  Herdr: the pinned build waits: run dot update in a terminal and approve it in the Santa window. SHA-256 $refused_sha" "$refused"
 _assert_file_missing 'and it was not started' "$started"
-rm "$santa/refuse"
+# In an update that the user runs in a terminal, a start opens Santa's window.
+attended='SHDEPS_UPDATE_TXN_ID=1-2 SHDEPS_HOOK_ATTENDED=1 SHDEPS_QUIET=0'
+_attended() ( # FILE FUNCTION
+  # shellcheck disable=SC2086,SC2163 # Several assignments.
+  export $attended TEST_FIXTURE_OSTYPE=darwin25
+  _install "$1" "$2" herdr 2>&1
+)
+refused=$(_attended "$fixture/refused" install)
+_assert_exit 'in a terminal it is not installed either' 1 "$?"
+_assert_eq 'and the line names the window' \
+  "  Herdr: the pinned build waits: approve it in the Santa window, then run dot update again. SHA-256 $refused_sha" "$refused"
+_assert_file_exists 'which a start opened' "$started"
+rm "$started" "$note" "$santa/refuse"
 cp "$fixture/lock" "$conf/hooks.d/herdr-build.lock"
 
 _assert_exit 'the pinned release publishes an executable' 0 "$(
@@ -781,7 +802,15 @@ _assert_exit 'an installed program that Santa refuses needs no download' 0 "$(
 _assert_eq 'its version is known without a start' v9.8.7-pr123.1 \
   "$(TEST_FIXTURE_OSTYPE=darwin25 _install "$fixture/corrupt" version herdr)"
 _assert_file_missing 'so it was not started' "$started"
-rm "$santa/refuse"
+_assert_exit 'in a terminal it needs no download either' 0 "$(
+  _attended "$fixture/corrupt" exists >/dev/null
+  echo $?
+)"
+_assert_file_exists 'and a start opens the window' "$started"
+rm "$started"
+_attended "$fixture/corrupt" exists
+_assert_file_missing 'once in an update' "$started"
+rm "$note" "$santa/refuse"
 mv -f "$fixture/allowed" "$installed"
 cp "$fixture/lock" "$conf/hooks.d/herdr-build.lock"
 _assert_eq 'Shdeps reports the release tag separately from the embedded version' \

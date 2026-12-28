@@ -70,7 +70,8 @@ _herdr_current() {
 
 exists() {
   _herdr_target || return 0
-  _herdr_prepare "$REPLY" && { _herdr_current || _herdr_kept; }
+  _herdr_prepare "$REPLY" && { _herdr_current || _herdr_kept; } || return
+  _santa_open_window herdr || :
 }
 
 version() {
@@ -102,7 +103,7 @@ install() (
     return 1
   fi
 
-  local parent=${HERDR_INSTALL_ROOT%/*} staged allowed=0
+  local parent=${HERDR_INSTALL_ROOT%/*} staged allowed=0 opened=0
   umask 077
   mkdir -p -- "$parent" || return
   staged=$(mktemp "$parent/.herdr-download.XXXXXX") || return
@@ -125,7 +126,10 @@ install() (
   if ((allowed)); then
     # Shdeps shows a warning only without a plus sign, so name no version.
     if ((allowed == 2)); then
-      shdeps_warn "  Herdr: the pinned build waits until you approve it in Santa: SHA-256 $HERDR_SHA"
+      # An approval counts for its content, so a copy that goes away will do.
+      ! _santa_open_window herdr || opened=1
+      _santa_advice "$opened"
+      shdeps_warn "  Herdr: the pinned build waits: $REPLY. SHA-256 $HERDR_SHA"
     else
       shdeps_warn '  Herdr: Santa gave no answer about the pinned build. The next update asks again'
     fi

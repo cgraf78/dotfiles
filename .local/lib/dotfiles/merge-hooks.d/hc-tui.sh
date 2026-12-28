@@ -112,15 +112,18 @@ _hc_tui_sync_navigation() (
 # Say which pinned program Santa does not allow, see hc-stack-install.sh: one that
 # waits beside the installed one, or the installed one itself.
 _hc_warn_refused() {
-  local tool program version sha allowed
+  local tool program version sha allowed opened
   local lock=$HOME/.config/shdeps/hooks.d/hc-stack-build.lock
   for tool in hc hc-tui; do
+    _santa_window_opened "$tool"
+    opened=$REPLY
     _hc_program "$tool" || continue
     for program in "${REPLY%/*}/waiting" "$REPLY"; do
       [[ -f ${program%/*}/.dotfiles-hc-build && -f $program ]] || continue
       allowed=0
       _santa_allows "$program" || allowed=$?
-      ((allowed == 2)) || continue
+      # A user who approves it during this update needs another one to install it.
+      ((allowed == 2)) || [[ $allowed$opened == 01 && $program == */waiting ]] || continue
       if command -v sha256sum >/dev/null 2>&1; then
         sha=$(sha256sum <"$program") || continue
       else
@@ -133,7 +136,12 @@ _hc_warn_refused() {
         $1 == name && $4 == sha {found = 1}
         END {if (found) print version}' "$lock") || continue
       [[ -n $version ]] || continue
-      dot_hook_warn "$tool $version waits until you approve it in Santa (SHA-256 $sha)"
+      if ((allowed)); then
+        _santa_advice "$opened"
+      else
+        REPLY='it is approved, run dot update again'
+      fi
+      dot_hook_warn "$tool $version waits: $REPLY (SHA-256 $sha)"
       break
     done
   done

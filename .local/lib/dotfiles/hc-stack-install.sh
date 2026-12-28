@@ -116,8 +116,10 @@ _hc_folder_asset() {
   REPLY=${SHDEPS_RELEASE_DIR%/}/$HC_SOURCE_REPO/$HC_TAG/$HC_ASSET
 }
 
+# Whether the installed program stays because the release folder does not hold the
+# pinned one, which is not here yet either.
 _hc_kept() {
-  _hc_folder_asset && [[ ! -e $REPLY ]] && _hc_owned_root && _hc_owned_link &&
+  _hc_folder_asset && [[ ! -e $REPLY ]] && ! _hc_downloaded && _hc_owned_root && _hc_owned_link &&
     [[ -f $HC_BINARY && ! -L $HC_BINARY && -x $HC_BINARY ]] &&
     { ! _santa_allows "$HC_BINARY" || "$HC_PUBLIC" --version >/dev/null 2>&1; }
 }
@@ -140,7 +142,8 @@ _hc_waits() {
 
 exists() {
   _herdr_target || return 0
-  _hc_prepare "$1" "$REPLY" && { _hc_current || _hc_kept || _hc_waits; }
+  _hc_prepare "$1" "$REPLY" && { _hc_current || _hc_kept || _hc_waits; } || return
+  _santa_open_window "$1" || :
 }
 
 version() {
@@ -182,7 +185,7 @@ install() (
     return 1
   fi
 
-  local parent=${HC_ROOT%/*} stage executable archive allowed=0
+  local parent=${HC_ROOT%/*} stage executable archive allowed=0 opened=0
   umask 077
   mkdir -p -- "$parent" || return
   stage=$(mktemp -d "$parent/.hc-download.XXXXXX") || return
@@ -222,7 +225,11 @@ install() (
     # Shdeps shows a warning only without a plus sign, so name the tag.
     _hc_own_root && [[ ! -d $HC_WAITING ]] && mv -f -- "$executable" "$HC_WAITING" || return
     if ((allowed == 2)); then
-      shdeps_warn "  $HC_NAME $HC_TAG waits until you approve it in Santa: SHA-256 $HC_BINARY_SHA"
+      # Its lasting place, not the one that goes when this ends.
+      _SANTA_REFUSED=$HC_WAITING
+      ! _santa_open_window "$HC_NAME" || opened=1
+      _santa_advice "$opened"
+      shdeps_warn "  $HC_NAME $HC_TAG waits: $REPLY. SHA-256 $HC_BINARY_SHA"
     elif ! _hc_installed; then
       shdeps_warn "  $HC_NAME $HC_TAG waits, since Santa gave no answer. The next update asks again"
     fi

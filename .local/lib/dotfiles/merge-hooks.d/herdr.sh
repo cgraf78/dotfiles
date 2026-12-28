@@ -249,7 +249,9 @@ merge() (
   _herdr_target || return 0
 
   local config generation profile temporary status local_config base theme candidate use_default=1
-  local adoption='' fragment local_generation config_home plugin_status=0 refresh=0
+  local adoption='' fragment local_generation config_home plugin_status=0 refresh=0 opened
+  _santa_window_opened herdr
+  opened=$REPLY
   dot_xdg_path config herdr/config.toml || return
   config=$REPLY
   config_home=${config%/herdr/config.toml}
@@ -262,7 +264,8 @@ merge() (
     # Its config needs its answers, and so stays until Santa lets it start.
     ((status == _HERDR_UNKNOWN)) && return 0
     if ((status == _HERDR_REFUSED)); then
-      dot_hook_warn "  Herdr: $REPLY"
+      _santa_advice "$opened"
+      dot_hook_warn "  Herdr: $HERDR_BINARY waits: $REPLY"
       return 0
     fi
     # An update from a release folder can leave an older Herdr in place on

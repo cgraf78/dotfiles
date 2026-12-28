@@ -19,11 +19,11 @@ doctor() {
     actual=''
     ((allowed)) || actual=$(_dr_run_bounded 5 "$executable" --version 2>/dev/null) || actual=''
     if ((allowed)); then
-      _dr_hint_row warn "$tool was not started" '' 'If Santa refuses it, approve it there. Then run dot update.'
+      _dr_hint_row warn "$tool was not started" '' 'If Santa refuses it, run dot update in a terminal and approve it in the Santa window.'
     elif [[ $actual == "$tool $expected" ]]; then
       _dr_ok "$tool executable" "$(_dr_tilde "$executable")"
     elif [[ -n $root && -f ${root%/*}/waiting ]]; then
-      _dr_hint_row warn "$tool version differs from the pin" "$actual" "Run dot update. If $tool $expected waits, approve it in Santa."
+      _dr_hint_row warn "$tool version differs from the pin" "$actual" "Run dot update in a terminal. If $tool $expected waits, approve it in the Santa window."
     else
       _dr_hint_row warn "$tool version differs from the pin" "$actual" 'Run dot update when the pinned release is available.'
     fi
