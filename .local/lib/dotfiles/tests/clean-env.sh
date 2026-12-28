@@ -16,6 +16,13 @@
 # HOME names a directory that can hold a login, and a live account. So no suite
 # keeps it, see the end of this file.
 #
+# Nor can a suite become root. Where sudo asks for no password, a stand-in for it
+# that a test forgot, or that a broken program does not use, would otherwise
+# change the machine of whoever runs the suite. Linux only, by setpriv. Where that
+# is missing or refused, a suite starts without this, and harness-isolation-test
+# says so. For someone who is root already, nothing changes: a suite can take
+# another user and must find there what it finds outside of a test.
+#
 # To let a test switch through, add its exact name. Never add a prefix: a new
 # setting that names a credential would come with it. Keep this file compatible
 # with Bash 3.2.
@@ -103,6 +110,10 @@ if [[ "${TEST_ENV_CLEAN_PID:-}" != "$$" ]]; then
   # directory. So a relative path would end here with files that are missing.
   _clean_env_suite=$0
   [[ $0 == /* || ! -f $PWD/$0 ]] || _clean_env_suite=$PWD/$0
+  # Try it first: a refusal must not keep the suite from starting.
+  if ((EUID != 0)) && setpriv --no-new-privs env >/dev/null 2>&1; then
+    _clean_env+=(setpriv --no-new-privs)
+  fi
   exec env -i "${_clean_env[@]}" "$BASH" \
     ${_clean_env_options:+"-$_clean_env_options"} "$_clean_env_suite" "$@" || exit
 fi

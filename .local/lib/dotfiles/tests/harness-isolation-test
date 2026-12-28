@@ -99,6 +99,40 @@ clean_tools=$(_tmpdir)
 ln -s "$(type -P env)" "$clean_tools/env"
 _assert_eq "clean start: no program but env is needed" "PATH=$clean_tools" \
   "$(PATH=$clean_tools "$BASH" "$clean_probe.plain" 2>&1 | grep -E '^PATH=|not found')"
+# A suite cannot become root, also when it calls sudo by its path. The stand-ins
+# show how it starts, whoever runs this test, and that it always starts.
+# shellcheck disable=SC2016 # for the stand-in
+printf '#!/bin/sh\necho "setpriv $1" >&2\nshift\nexec "$@"\n' >"$clean_tools/setpriv"
+chmod +x "$clean_tools/setpriv"
+clean_as_root="PATH=$clean_tools" clean_as_user=$'setpriv --no-new-privs\n'"PATH=$clean_tools"
+clean_want=$clean_as_user
+((EUID != 0)) || clean_want=$clean_as_root
+_assert_eq "clean start: a suite of user $EUID starts with new privileges only as root" "$clean_want" \
+  "$(PATH=$clean_tools "$BASH" "$clean_probe.plain" 2>&1 | grep -E '^PATH=|^setpriv')"
+# The same as uid 0 of a namespace, where the system lets a user have one.
+if ((EUID != 0)) && unshare --user --map-root-user true 2>/dev/null; then
+  _assert_eq "clean start: for root, a suite starts as before" "$clean_as_root" \
+    "$(PATH=$clean_tools "$(type -P unshare)" --user --map-root-user "$BASH" "$clean_probe.plain" 2>&1 |
+      grep -E '^PATH=|^setpriv')"
+fi
+printf '#!/bin/sh\necho refused >&2\nexit 1\n' >"$clean_tools/setpriv"
+_assert_eq "clean start: a suite starts where setpriv is refused" "PATH=$clean_tools" \
+  "$(PATH=$clean_tools "$BASH" "$clean_probe.plain" 2>&1 | grep -E '^PATH=|refused')"
+# dot-release-live-test starts itself so. This stand-in ends it there.
+# shellcheck disable=SC2016 # for the stand-in
+printf '#!/bin/sh\n[ "$2" = env ] || echo "$1"\n' >"$clean_tools/setpriv"
+if ((EUID != 0)); then
+  _assert_eq "clean start: dot-release-live-test starts without new privileges" --no-new-privs \
+    "$(PATH=$clean_tools "$BASH" "$SOURCE_HOME/.local/lib/dotfiles/tests/dot-release-live-test" 2>&1)"
+fi
+if ((EUID == 0)); then
+  : # Root stays what it is.
+elif setpriv --no-new-privs env >/dev/null 2>&1 && grep -q '^NoNewPrivs:' "/proc/$$/status"; then
+  _assert_eq "clean start: this suite cannot gain privileges" 1 \
+    "$(awk '$1 == "NoNewPrivs:" { print $2 }' /proc/$$/status)"
+else
+  echo "  SKIP: no setpriv that works here, so a suite could become root"
+fi
 printf '. "%s" || exit 1\nprintf "%%s\\n" "$-"\n' "$SOURCE_HOME/.local/lib/dotfiles/tests/clean-env.sh" >"$clean_probe.options"
 _assert_eq "clean start: a suite keeps the options of its shell" "e u x" \
   "$("$BASH" -eux "$clean_probe.options" 2>/dev/null | tail -n 1 | sed 's/[^eux]//g; s/./& /g; s/ $//')"

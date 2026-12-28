@@ -8,6 +8,9 @@ The first command of every suite loads `clean-env.sh`, which starts the suite
 again with the variables listed there and no others, so that no test sees a
 credential of whoever runs it. Add a new test switch to that list by its exact
 name, never a prefix, and never a variable that holds or names a credential.
+On Linux, it also starts the suite of an ordinary user without the possibility
+to gain privileges, so that `sudo` fails in it, by name and by path. For root,
+nothing changes. `dot-release-live-test` does this by itself.
 Only the suites that use GitHub for real keep their caller's environment:
 `dot-release-live-test` and `ci-only/overlay-profile-stack-test`. So do the
 programs that start or surround the suites, such as `android-ci-smoke` and
