@@ -2,8 +2,9 @@
 
 <!-- agent-rule-id: global-shell-command-style -->
 
-- Prefer `rg -L` and `fd -L`. Always follow symlinks when searching. List rule
-  directories directly if a search returns empty.
+- Never search with `grep -r` or `find`: a guard blocks them. Use `rg -L` and
+  `fd -L` (`-L` follows symlinks), and always name the narrowest folder that can
+  answer. List rule directories directly if a search returns empty.
 - Run Bash commands in separate calls, not chained with `&&`, to avoid prompts.
   Use `git -C <path>` to target a checkout.
 - Use file-edit tools for writes so post-edit hooks format, lint, and track
