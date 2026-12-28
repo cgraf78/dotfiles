@@ -27,6 +27,10 @@ _hc_locations() {
   esac
   HC_ROOT=${payloads%/}/$HC_REPO
   HC_PUBLIC=${public_bin%/}/$HC_NAME
+  HC_ALIAS=''
+  # Core's native SSH federation probes herdr-core, including when the
+  # non-interactive remote PATH does not contain the user's bin directory.
+  [[ $HC_NAME != hc ]] || HC_ALIAS=${public_bin%/}/herdr-core
   HC_BINARY=$HC_ROOT/${HC_MEMBER##*/}
   # The pinned program while Santa does not allow it. The installed one goes on.
   HC_WAITING=$HC_ROOT/waiting
@@ -90,7 +94,24 @@ _hc_owned_root() {
 }
 
 _hc_owned_link() {
-  [[ -L $HC_PUBLIC && $(readlink "$HC_PUBLIC") == "$HC_ROOT/$HC_ENTRY" ]]
+  local link=${1:-$HC_PUBLIC}
+  [[ -L $link && $(readlink "$link") == "$HC_ROOT/$HC_ENTRY" ]]
+}
+
+_hc_alias_present() {
+  [[ -z $HC_ALIAS || -e $HC_ALIAS || -L $HC_ALIAS ]]
+}
+
+_hc_ensure_alias() {
+  [[ -n $HC_ALIAS ]] || return 0
+  _hc_owned_link "$HC_ALIAS" && return 0
+  if _hc_alias_present; then
+    shdeps_warn "  preserving unmanaged herdr-core command: $HC_ALIAS"
+    return 0
+  fi
+  # The executable basename equals the alias. Naming its parent directory
+  # prevents ln from creating a nested link if the alias becomes a directory.
+  ln -s -- "$HC_ROOT/$HC_ENTRY" "${HC_ALIAS%/*}/"
 }
 
 _hc_reports_version() {
@@ -144,6 +165,7 @@ exists() {
   _herdr_target || return 0
   _hc_prepare "$1" "$REPLY" && { _hc_current || _hc_kept || _hc_waits; } || return
   _santa_open_window "$1" || :
+  _hc_alias_present
 }
 
 version() {
@@ -183,6 +205,13 @@ install() (
   if [[ -e $HC_ROOT || -L $HC_ROOT ]] && ! _hc_owned_root; then
     shdeps_warn "  preserving unmanaged $HC_NAME payload directory: $HC_ROOT"
     return 1
+  fi
+  # Existing installs need only the additional native command, including
+  # an offline install or one whose replacement waits for Santa approval.
+  if ! _hc_alias_present && { _hc_current || _hc_kept || _hc_waits; }; then
+    _hc_ensure_alias || return
+    _santa_open_window "$1" || :
+    return
   fi
 
   local parent=${HC_ROOT%/*} stage executable archive allowed=0 opened=0
@@ -234,7 +263,7 @@ install() (
       shdeps_warn "  $HC_NAME $HC_TAG waits, since Santa gave no answer. The next update asks again"
     fi
     # Without an installed one, the tool is missing until then.
-    _hc_installed
+    _hc_installed && _hc_ensure_alias
     return
   fi
   if ! _hc_reports_version "$executable"; then
@@ -253,10 +282,12 @@ install() (
   fi
   mv -f -- "$executable" "$HC_BINARY" || return
   rm -f -- "$HC_WAITING"
-  _hc_owned_link && return 0
-  mkdir -p -- "${HC_PUBLIC%/*}" || return
-  [[ ! -e $HC_PUBLIC && ! -L $HC_PUBLIC ]] || return 1
-  ln -s -- "$HC_ROOT/$HC_ENTRY" "$HC_PUBLIC"
+  if ! _hc_owned_link; then
+    mkdir -p -- "${HC_PUBLIC%/*}" || return
+    [[ ! -e $HC_PUBLIC && ! -L $HC_PUBLIC ]] || return 1
+    ln -s -- "$HC_ROOT/$HC_ENTRY" "$HC_PUBLIC" || return
+  fi
+  _hc_ensure_alias
 )
 
 uninstall() {
@@ -265,6 +296,9 @@ uninstall() {
   _hc_owned_root || return 0
   if _hc_owned_link; then
     rm -f -- "$HC_PUBLIC" || return
+  fi
+  if [[ -n $HC_ALIAS ]] && _hc_owned_link "$HC_ALIAS"; then
+    rm -f -- "$HC_ALIAS" || return
   fi
   rm -f -- "$HC_BINARY" "$HC_WAITING" "$HC_ROOT/.dotfiles-hc-build" || return
   if [[ $HC_NAME == hc-tui ]]; then
