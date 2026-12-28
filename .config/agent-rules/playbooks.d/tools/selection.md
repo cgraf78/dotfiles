@@ -170,11 +170,13 @@ interfaces.
   focus. Inventory commands can start a stopped server; discover running
   sessions through `ds` first. See `~/.local/share/doc/dotfiles/herdr-core.md`
   for exact-target recipes and safe interaction boundaries.
-- `termnav`: Shdeps-managed navigation and editor integration for tmux
-  and Herdr TUI, with Core tab and editor integration. The Herdr directional
-  adapter stops at its own pane boundary; Core uses native prefixed focus keys.
-  For exact public entry points, use `termnav navigate --help` and
-  `termnav nvim open --help`.
+- `termnav`: Shdeps-managed navigation and editor integration for tmux,
+  Herdr TUI, and Herdr Core. The Herdr directional adapter stops at its own
+  pane boundary. With the managed hc-tui navigation build and matching
+  profile, Ctrl+H/J/K/L navigate Neovim splits first, then Core panes in the
+  initiating client. Native prefixed focus keys remain available. See the
+  Core guide above for profile requirements. For exact public entry points,
+  use `termnav navigate --help` and `termnav nvim open --help`.
 - `tmux-agent-picker`: interactive tmux-tools popup (`prefix C-a`) for a human
   to pick an agent pane across sessions; not for agents to drive.
 - `tmux-pane`: send text or keys to an exact `%N` pane, read its output, or
