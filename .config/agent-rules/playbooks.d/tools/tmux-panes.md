@@ -9,8 +9,12 @@
   `tmux-pane send|read|wait -t %N` every time. Keep the target explicit and
   nonempty.
 - Use `tmux-pane send -t %N 'TEXT' --enter --wait agent|prompt` to print the
-  reply. Put `--` before text starting with `-`. Set `--timeout` below your
-  tool-call limit.
+  reply. For text starting with `-`, put `--` before it and all options before
+  the `--`: everything after it is typed. Set `--timeout` below your tool-call
+  limit.
+- Send `--keys C-c` on its own and the next command in a second send: together,
+  a shell at its prompt loses or garbles the command. To replace a line that is
+  typed but not entered, use `--keys C-u 'TEXT' --enter`.
 - A printed `status=N` on stderr is the command's exit code. Exit 68 means a
   user question or permission prompt. Leave it to the user unless asked to
   answer.
