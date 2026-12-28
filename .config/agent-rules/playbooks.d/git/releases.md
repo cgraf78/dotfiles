@@ -21,6 +21,8 @@ only when the user asks.
   version, commit, platforms, and artifacts before publication.
 - Recheck release documentation and automation in the current repository; do
   not copy command names or tag conventions from another project.
+- Before releasing `dot`, run `dot-candidate-test <commit>` on a machine that has
+  it, and release only if it ends with `CLEAN`.
 
 ## Publish and observe
 
