@@ -120,7 +120,7 @@ jobs:
           persist-credentials: false
 
       - name: Install profile test prerequisites
-        uses: cgraf78/actions/.github/actions/shell-ci-prereqs@f4f4424f6e4bc98fd1e7f6f702680bc4b161f44a
+        uses: cgraf78/actions/.github/actions/shell-ci-prereqs@90e8fbca21705659b3b5a50709310c0e4ee476c6
         with:
           matrix-name: Ubuntu
           profiles: base,jq,python,zsh,lua,neovim,tmux-pinned,openssh-netcat-lsof,procps,cron,fd,ripgrep,shellcheck
@@ -145,7 +145,7 @@ jobs:
           printf 'tag=%s\nsha256=%s\n' "$tag" "$sha256" | tee -a "$GITHUB_OUTPUT"
 
       - name: Download pinned Neovim integration runtime
-        uses: cgraf78/actions/.github/actions/download-release-asset@f4f4424f6e4bc98fd1e7f6f702680bc4b161f44a
+        uses: cgraf78/actions/.github/actions/download-release-asset@90e8fbca21705659b3b5a50709310c0e4ee476c6
         with:
           repository: neovim/neovim
           tag: ${{ steps.neovim.outputs.tag }}
@@ -165,7 +165,7 @@ jobs:
           "$install_root/bin/nvim" --version
 
       - name: Download pinned yq integration runtime
-        uses: cgraf78/actions/.github/actions/download-release-asset@f4f4424f6e4bc98fd1e7f6f702680bc4b161f44a
+        uses: cgraf78/actions/.github/actions/download-release-asset@90e8fbca21705659b3b5a50709310c0e4ee476c6
         with:
           repository: mikefarah/yq
           tag: v4.53.6
