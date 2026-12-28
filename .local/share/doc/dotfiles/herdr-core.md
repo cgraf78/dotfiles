@@ -53,8 +53,12 @@ frontend first when planning downtime.
 
 On a Mac where Santa decides which programs may start, an update asks Santa
 before it starts a new build. A refused one waits beside the installed one,
-which stays in use. Each update then names the version and its SHA-256 until
-you approve it in Santa. The next update puts it in use.
+which stays in use. Each update then names the version and its SHA-256.
+
+To approve it, run `dot update` in a terminal. It starts the refused build once,
+so that Santa shows its window. Approve it there and run `dot update` again. An
+update from cron, with `--cron` or `--quiet`, or without a terminal never opens
+that window.
 
 After updating hc-tui, detach and attach again to load the new client
 binary. Updating Core itself requires stopping the intended server when its

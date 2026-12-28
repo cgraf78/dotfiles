@@ -13,7 +13,7 @@ doctor() {
       _dr_hint_row warn 'Herdr executable is unavailable' "$REPLY" \
         'Run dot update, or install Herdr before use if dependency management is disabled.'
     elif ((status == _HERDR_REFUSED || status == _HERDR_UNKNOWN)); then
-      _dr_hint_row warn 'Herdr was not started' "$REPLY" 'If Santa refuses it, approve it there. Then run dot update.'
+      _dr_hint_row warn 'Herdr was not started' "$REPLY" 'If Santa refuses it, run dot update in a terminal and approve it in the Santa window.'
     elif _herdr_left_in_place _dr_run_bounded 5; then
       _dr_hint_row info "$REPLY stays until its update" '' \
         'The pinned version is not in the release folder.'

@@ -32,6 +32,8 @@ _sha() {
 # and that says nothing while there is a file `silent`. The real one of a Mac is
 # never asked.
 tools=$fixture/tools
+unset SHDEPS_HOOK_ATTENDED SHDEPS_QUIET SHDEPS_UPDATE_TXN_ID
+export XDG_STATE_HOME=$fixture/state _SANTA_START_SECONDS=300
 mkdir "$tools"
 cat >"$tools/santactl" <<'EOF'
 #!/usr/bin/env bash
@@ -51,6 +53,7 @@ chmod +x "$tools/santactl"
 cat >"$fixture/archive/herdr-core" <<'EOF'
 #!/usr/bin/env bash
 [[ $* == --version ]] || exit 1
+[[ -z ${TEST_HC_STARTS:-} ]] || echo core >>"$TEST_HC_STARTS"
 printf 'hc 0.1.23\n'
 EOF
 cat >"$fixture/archive/hc-tui" <<'EOF'
@@ -522,7 +525,7 @@ payload=$fixture_payloads/followcat/hc-tui
 _state() { printf '%s %s' "$("$payload/hc-tui" --version)" "$([[ -e $payload/waiting ]] && echo waits || echo -)"; }
 _new_release() { # VERSION: archive and lock file of a program that records its starts
   mkdir -p "$fixture/next"
-  printf '#!/usr/bin/env bash\necho %s >>"%s/starts"\necho "hc-tui %s"\n' "$1" "$fixture" "$1" >"$fixture/next/hc-tui"
+  printf '#!/usr/bin/env bash\necho "%s" >>"%s/starts"\n[[ $* == --version ]] || echo bare >>"%s/starts"\necho "hc-tui %s"\n' "$1" "$fixture" "$fixture" "$1" >"$fixture/next/hc-tui"
   tar -czf "$fixture/next.tar.gz" -C "$fixture/next" ./hc-tui || exit 1
   new_sha=$(_sha "$fixture/next/hc-tui" | awk '{print $1}')
   sed "s/^hc-tui 0.1.58$/hc-tui $1/; s/^hc-tui linux-x86_64 .*/hc-tui linux-x86_64 $(_sha "$fixture/next.tar.gz" | awk '{print $1}') $new_sha/" \
@@ -541,7 +544,7 @@ printf '%s\n' "$new_sha" >"$tools/refuse"
 output=$(_new install 2>&1)
 _assert_exit 'refused: the installed one is good enough' 0 "$?"
 _assert_eq 'refused: one line says what to approve' \
-  "  hc-tui v0.1.60 waits until you approve it in Santa: SHA-256 $new_sha" "$output"
+  "  hc-tui v0.1.60 waits: run dot update in a terminal and approve it in the Santa window. SHA-256 $new_sha" "$output"
 _assert_exit 'refused: Shdeps would show that line' 0 \
   "$([[ ${#output} -le 256 && $output =~ ^[A-Za-z0-9\ _.:,()-]+$ ]] && echo 0 || echo 1)"
 _assert_eq 'refused: the old version stays, the new one waits' 'hc-tui 0.1.58 waits' "$(_state)"
@@ -549,13 +552,13 @@ _assert_exit 'refused: the next update has nothing to install' 0 "$(_status _new
 _assert_eq 'refused: the version is the one in use' 'hc-tui 0.1.58' "$(_new version)"
 _assert_exit 'refused: also a forced one' 0 "$(_status _new install)"
 _assert_eq 'refused: one download' 1 "$(wc -l <"$fixture/downloads" | tr -d ' ')"
-_assert_contains 'refused: doctor names Santa' 'If hc-tui 0.1.60 waits, approve it in Santa.' \
+_assert_contains 'refused: doctor names Santa' 'If hc-tui 0.1.60 waits, approve it in the Santa window.' \
   "$(_doctor)"
 _assert_contains 'refused: the update says so each time' \
-  "hc-tui 0.1.60 waits until you approve it in Santa (SHA-256 $new_sha)" "$(_merge 2>&1)"
+  "hc-tui 0.1.60 waits: run dot update in a terminal and approve it in the Santa window (SHA-256 $new_sha)" "$(_merge 2>&1)"
 touch "$tools/silent"
 _assert_exit 'busy Santa: it goes on waiting' 0 "$(_status _new exists)"
-_assert_not_contains 'busy Santa: no message' 'waits until' "$(_merge 2>&1)"
+_assert_not_contains 'busy Santa: no message' 'waits:' "$(_merge 2>&1)"
 rm "$tools/silent"
 _assert_eq 'refused: the new program was never started' '' "$(cat "$fixture/starts")"
 rm "$tools/refuse"
@@ -564,7 +567,7 @@ _assert_exit 'approved: it installs' 0 "$(_status _new install)"
 _assert_eq 'approved: it is in use, and nothing waits' 'hc-tui 0.1.60 -' "$(_state)"
 _assert_eq 'approved: without another download' 1 "$(wc -l <"$fixture/downloads" | tr -d ' ')"
 _assert_exit 'approved: installed' 0 "$(_status _new exists)"
-_assert_not_contains 'approved: no message' 'waits until' "$(_merge 2>&1)"
+_assert_not_contains 'approved: no message' 'waits:' "$(_merge 2>&1)"
 touch "$tools/silent"
 : >"$fixture/starts"
 _assert_exit 'busy Santa: the installed one is not installed again' 0 "$(_status _new exists)"
@@ -578,7 +581,7 @@ printf '%s\n' "$new_sha" >"$tools/refuse"
 : >"$fixture/downloads"
 _assert_exit 'withdrawn: nothing to install' 0 "$(_status _new exists)"
 _assert_eq 'withdrawn: its version is known without a start' v0.1.60 "$(_new version)"
-_assert_contains 'withdrawn: the update says so' 'hc-tui 0.1.60 waits until you approve it' "$(_merge 2>&1)"
+_assert_contains 'withdrawn: the update says so' 'hc-tui 0.1.60 waits: run dot update in a terminal' "$(_merge 2>&1)"
 _assert_contains 'withdrawn: doctor names Santa' $'warn\thc-tui was not started' "$(_doctor)"
 _assert_eq 'withdrawn: no start, no download' '' "$(cat "$fixture/starts" "$fixture/downloads")"
 rm "$tools/refuse"
@@ -604,7 +607,132 @@ _assert_eq 'both refused: none was started' '' "$(cat "$fixture/starts")"
 printf '%s\n' "$new_sha" >"$tools/refuse"
 _new_release 0.1.60
 _assert_exit 'pin goes back: the installed one is right' 0 "$(_status _new exists)"
-_assert_not_contains 'pin goes back: no message about the withdrawn one' 'waits until' "$(_merge 2>&1)"
+_assert_not_contains 'pin goes back: no message about the withdrawn one' 'waits:' "$(_merge 2>&1)"
+
+# Only a start opens Santa's window, so an update that the user runs in a terminal starts
+# the refused program, once. Shdeps gives these marks to its hooks.
+echo '=== a Mac: the user runs the update in a terminal ==='
+note=$XDG_STATE_HOME/dotfiles/santa-window-hc-tui
+_update() { # MARKS FUNCTION: a hook as Shdeps starts it in an update
+  env_marks=$1
+  shift
+  # shellcheck disable=SC2086,SC2163 # Several assignments.
+  (export SHDEPS_UPDATE_TXN_ID=1-2 $env_marks && _new "$1" 2>&1)
+}
+# The allowed 0.1.60 is asked for its version now and then.
+_starts() { sed '/^0.1.60$/d' "$fixture/starts" | tr '\n' ' '; }
+attended='SHDEPS_HOOK_ATTENDED=1 SHDEPS_QUIET=0'
+window='approve it in the Santa window, then run dot update again'
+_new_release 0.1.64
+printf '%s\n' "$new_sha" >"$tools/refuse"
+: >"$fixture/starts"
+output=$(_update "$attended" install)
+_assert_exit 'window: the installed one is good enough' 0 "$?"
+_assert_eq 'window: the program was started once' '0.1.64 ' "$(_starts)"
+_assert_eq 'window: the line says what to do' "  hc-tui v0.1.64 waits: $window. SHA-256 $new_sha" "$output"
+_assert_exit 'window: Shdeps would show that line' 0 \
+  "$([[ ${#output} -le 256 && $output =~ ^[A-Za-z0-9\ _.:,()-]+$ ]] && echo 0 || echo 1)"
+_assert_eq 'window: the old version stays, the new one waits' 'hc-tui 0.1.60 waits' "$(_state)"
+: >"$fixture/starts"
+_assert_exit 'window: dot began again after it replaced itself' 0 "$(_status _update "$attended" exists)"
+_assert_eq 'window: no second one in the same update' '' "$(_starts)"
+_assert_contains 'window: the update says what to do' \
+  "hc-tui 0.1.64 waits: $window (SHA-256 $new_sha)" "$(_merge 2>&1)"
+_assert_file_missing 'window: the note is gone' "$note"
+_assert_exit 'window: the next update by hand' 0 "$(_status _update "$attended" exists)"
+_assert_eq 'window: opens it again' '0.1.64 ' "$(_starts)"
+: >"$fixture/starts"
+for marks in 'SHDEPS_HOOK_ATTENDED=0 SHDEPS_QUIET=0' 'SHDEPS_HOOK_ATTENDED=1 SHDEPS_QUIET=1' SHDEPS_QUIET=0 \
+  'SHDEPS_HOOK_ATTENDED=1 SHDEPS_UPDATE_TXN_ID='; do
+  # The query of the last case is no update, so it leaves the note to the one it belongs to.
+  mkdir -p "${note%/*}" && : >"$note"
+  _assert_exit "no window with $marks: it waits" 0 "$(_status _update "$marks" exists)"
+  _assert_eq "no window with $marks: the note" "$([[ $marks == *TXN* ]] && echo 0 || echo 1)" "$(_status test -e "$note")"
+  rm -f "$note"
+  _assert_contains "no window with $marks: the way to it" 'waits: run dot update in a terminal' "$(_update "$marks" install)"
+done
+_assert_eq 'no window: nothing was started' '' "$(_starts)"
+_assert_contains 'no window: the update names the way to it' 'waits: run dot update in a terminal' "$(_merge 2>&1)"
+touch "$tools/silent"
+_update "$attended" exists
+_assert_eq 'busy Santa: no start without a clear no' '' "$(_starts)"
+rm "$tools/silent"
+: >"$note"
+touch -t 202001010000 "$note"
+_update "$attended" exists
+_assert_eq 'window: an old note of an interrupted update does not count' '0.1.64 ' "$(_starts)"
+rm "$tools/refuse"
+_assert_contains 'window: approved before the update ends' \
+  "hc-tui 0.1.64 waits: it is approved, run dot update again (SHA-256 $new_sha)" "$(_merge 2>&1)"
+_assert_not_contains 'window: and it says so once' 'waits:' "$(_merge 2>&1)"
+_assert_exit 'window: the next update installs it' 0 "$(_status _update "$attended" install)"
+_assert_eq 'window: it is in use' 'hc-tui 0.1.64 -' "$(_state)"
+printf '%s\n' "$new_sha" >"$tools/refuse"
+: >"$fixture/starts"
+_assert_exit 'window: the installed one is refused later' 0 "$(_status _update "$attended" exists)"
+_assert_eq 'window: it is started once too' '0.1.64 ' "$(_starts)"
+_assert_contains 'window: and named' "hc-tui 0.1.64 waits: $window" "$(_merge 2>&1)"
+rm "$tools/refuse"
+_update "$attended" exists
+: >"$note"
+_assert_not_contains 'window: the installed one is approved, so nothing is left to do' 'waits:' "$(_merge 2>&1)"
+
+# Core has a window and a note of its own.
+core_sha=$(_sha "$fixture_payloads/herdrdev/herdr-core/herdr-core" | awk '{print $1}')
+printf '%s\n' "$core_sha" >"$tools/refuse"
+_core() (export SHDEPS_UPDATE_TXN_ID=1-2 SHDEPS_HOOK_ATTENDED=1 TEST_HC_STARTS=$fixture/starts && _hook hc "$fixture/hc.tar.gz" exists)
+: >"$fixture/starts"
+_assert_exit 'window for hc: it stays' 0 "$(_status _core)"
+_assert_eq 'window for hc: it was started once' 'core ' "$(_starts)"
+_assert_file_missing 'window for hc: not for hc-tui' "$note"
+output=$(_merge 2>&1)
+_assert_contains 'window for hc: the update says what to do' "hc 0.1.23 waits: $window (SHA-256 $core_sha)" "$output"
+_assert_not_contains 'window for hc: hc-tui is fine' 'hc-tui 0.1.64 waits' "$output"
+_assert_file_missing 'window for hc: the note is gone' "${note%-tui}"
+
+# The release folder does not hold the pinned program, but it was downloaded before.
+_new_release 0.1.65
+printf '%s\n' "$new_sha" >"$tools/refuse"
+_new install >/dev/null 2>&1
+: >"$fixture/starts"
+_assert_exit 'window with a release folder: it waits' 0 \
+  "$(SHDEPS_RELEASE_DIR=$fixture/none _status _update "$attended" exists)"
+_assert_eq 'window with a release folder: the new one was started' '0.1.65 ' "$(_starts)"
+_assert_contains 'window with a release folder: the update names that one' "hc-tui 0.1.65 waits: $window" "$(_merge 2>&1)"
+rm "$tools/refuse"
+_assert_eq 'approved with a release folder: the next update installs it' '1 0' \
+  "$(SHDEPS_RELEASE_DIR=$fixture/none _status _new exists) $(SHDEPS_RELEASE_DIR=$fixture/none _status _new install)"
+_assert_eq 'approved with a release folder: it is in use' 'hc-tui 0.1.65 -' "$(_state)"
+printf '%s\n' "$new_sha" >"$tools/refuse"
+
+rm -r "${note%/*}"
+: >"${note%/*}"
+: >"$fixture/starts"
+_assert_contains 'window: none without a note' 'waits: run dot update in a terminal' "$(_update "$attended" install)"
+_assert_eq 'window: none without a note, so no start' '' "$(_starts)"
+rm "${note%/*}"
+
+# Santa can also hold a program until the user has decided. The update does not wait.
+if [[ -x /usr/bin/perl ]]; then
+  printf '#!/usr/bin/env bash\necho $$ >"%s/held"\nkill -STOP $$\n' "$fixture" >"$fixture/holds"
+  chmod +x "$fixture/holds"
+  # shellcheck source=/dev/null
+  output=$(. "$source_home/.local/lib/dotfiles/santa.sh" && _SANTA_START_SECONDS=1 && _santa_start "$fixture/holds" 2>&1)
+  _assert_exit 'a program on hold: the update goes on' 0 "$?"
+  _assert_eq 'a program on hold: no output' '' "$output"
+  held=$(<"$fixture/held")
+  for ((i = 0; i < 100; i++)); do
+    kill -0 "$held" 2>/dev/null || break
+    sleep 0.1
+  done
+  _assert_exit 'a program on hold: it is gone' 1 "$(_status kill -0 "$held")"
+fi
+# This is how Santa ends one. Bash would name it as killed.
+printf '#!/usr/bin/env bash\nkill -KILL $$\n' >"$fixture/killed"
+chmod +x "$fixture/killed"
+# shellcheck source=/dev/null
+output=$(. "$source_home/.local/lib/dotfiles/santa.sh" && _santa_start "$fixture/killed" 2>&1)
+_assert_eq 'a killed program: no error, no output' '0 ' "$? $output"
 
 # A Mac without any.
 _hook hc-tui "$fixture/next.tar.gz" uninstall
@@ -614,6 +742,11 @@ printf '%s\n' "$new_sha" >"$tools/refuse"
 : >"$fixture/downloads"
 : >"$fixture/starts"
 _assert_exit 'new Mac, refused: it is missing' 1 "$(_status _new install)"
+_assert_exit 'new Mac, refused: in a terminal it is missing too' 1 "$(_status _update "$attended" install)"
+_assert_eq 'new Mac, refused: there it was started once' '0.1.63 ' "$(_starts)"
+_merge >/dev/null 2>&1
+_assert_file_missing 'new Mac, refused: the note is gone' "$note"
+: >"$fixture/starts"
 _assert_exit 'new Mac, refused: the next update tries again' 1 "$(_status _new exists)"
 _assert_exit 'new Mac, refused: still missing' 1 "$(_status _new install)"
 _assert_file_missing 'new Mac, refused: no command' "$bin/hc-tui"
