@@ -75,7 +75,7 @@ switch sessions.
 
 | Agent | Size and last activity |
 |---|---|
-| Claude Code | On Linux, match the process start time to its session record. Measure the main transcript and include subagent changes in the activity time. On macOS, the report shows unknown size and activity because it cannot verify the session start time. |
+| Claude Code | Match the PID and process start time to its session record. Measure the main transcript and include subagent changes in the activity time. On macOS the record holds whole seconds. If the start does not match there, size and activity stay unknown without an error. |
 | Codex | Use the largest open rollout for size and the newest open rollout for activity. |
 | Grok | Match one active registration to the PID and its lifetime. Measure the registered working directory's update log. Long directories with hashed names are unsupported. |
 | Muse | Require a single open JSONL log with a companion lock. Ambiguous handles leave the session unknown. |
