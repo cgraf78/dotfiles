@@ -5,6 +5,7 @@ import errno
 import io
 import itertools
 import json
+import locale
 import os
 import select
 import shutil
@@ -1011,6 +1012,8 @@ class FakeMac:
         self.rows = {11: ("codex", 1), 12: ("sh", 11)}
         self.handles = {}
         self.starts = {}
+        self.seconds = {}
+        self.groups = {}
         self.denied = set()
         self.short = False
         self.tty = 0xFFFFFFFF
@@ -1045,9 +1048,10 @@ class FakeMac:
         struct.pack_into("=I", buffer, 4, self.state)
         struct.pack_into("=III", buffer, 12, pid, parent, os.getuid())
         struct.pack_into("=16s", buffer, 48, command.encode())
-        struct.pack_into("=I", buffer, 100, pid)
+        struct.pack_into("=I", buffer, 100, self.groups.get(pid, pid))
         struct.pack_into("=I", buffer, 108, self.tty)
-        struct.pack_into("=QQ", buffer, 120, 1000000, self.starts.get(pid, 456789))
+        seconds = self.seconds.get(pid, 1000000)
+        struct.pack_into("=QQ", buffer, 120, seconds, self.starts.get(pid, 456789))
         return 136
 
     def proc_pidpath(self, pid, buffer, size):
@@ -1088,6 +1092,8 @@ class DarwinTest(unittest.TestCase):
         self.addCleanup(fixture.cleanup)
         self.home = Path(fixture.name).resolve()
         self.lib = FakeMac(self.home)
+        # Cleanups run in reverse, so this one sees the original TZ again.
+        self.addCleanup(time.tzset)
         for mock in (
             patch.dict(
                 os.environ,
@@ -1125,15 +1131,177 @@ class DarwinTest(unittest.TestCase):
         self.assertIn("9.0 GB footprint", self.check("--check"))
         self.assertEqual(self.check("--check", "--memory-gb", "9"), "")
 
-    def test_unknown_claude_identity_does_not_guess(self):
-        self.lib.rows = {11: ("claude", 1)}
+    # The start of every fake process, 1000000.456789 seconds after the epoch.
+    START = "Mon Jan 12 13:46:40 1970"
+
+    def claude(self, start=START, pid=11, **extra):
+        """Record a session with a four-byte transcript for a running Claude."""
+        if 11 not in self.lib.rows or self.lib.rows[11][0] != "claude":
+            self.lib.rows = {11: ("claude", 1)}
+        data = {"pid": pid, "procStart": start, "sessionId": "maple", "name": "violet", **extra}
         folder = self.home / ".claude/sessions"
-        folder.mkdir(parents=True)
-        (folder / "11.json").write_text('{"procStart":1000000456789,"sessionId":"wrong"}')
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{pid}.json").write_text(json.dumps(data))
+        transcript = self.home / ".claude/projects/demo/maple.jsonl"
+        transcript.parent.mkdir(parents=True, exist_ok=True)
+        transcript.write_bytes(b"data")
+
+    def size(self):
+        """The report must succeed quietly whether or not the session is known."""
         (row,) = json.loads(self.check("--json"))["agents"]
-        self.assertIsNone(row["transcript_bytes"])
-        self.assertIsNone(row["activity_seconds"])
-        self.assertEqual(self.check("--check"), "")
+        known = row["transcript_bytes"] is not None
+        self.assertEqual(row["activity_seconds"] is not None, known)
+        self.assertEqual(row["name"], "violet" if known else None)
+        return row["transcript_bytes"]
+
+    def zone(self, name):
+        """Change the zone of this process, not only its environment."""
+        mock = patch.dict(os.environ, {"TZ": name})
+        self.addCleanup(mock.stop)
+        mock.start()
+        time.tzset()
+
+    def test_claude_start_matches(self):
+        self.claude()
+        self.assertEqual(self.size(), 4)
+
+    def test_claude_one_second_off(self):
+        for start in ("Mon Jan 12 13:46:39 1970", "Mon Jan 12 13:46:41 1970"):
+            with self.subTest(start=start):
+                self.claude(start)
+                self.assertIsNone(self.size())
+
+    def test_claude_fraction_never_rounds_up(self):
+        self.lib.starts[11] = 999999
+        self.claude()
+        self.assertEqual(self.size(), 4)
+
+    def test_claude_local_time_is_not_utc(self):
+        self.zone("XYZ+6")
+        self.claude(time.asctime(time.localtime(1000000)))
+        self.assertIsNone(self.size())
+
+    def test_claude_ignores_zone(self):
+        self.zone("XYZ-9")
+        self.claude()
+        self.assertEqual(self.size(), 4)
+
+    def test_claude_ignores_locale(self):
+        before = locale.setlocale(locale.LC_ALL)
+        self.addCleanup(locale.setlocale, locale.LC_ALL, before)
+        self.claude()
+        for name in ("de_DE.UTF-8", "fr_FR.UTF-8", "es_ES.UTF-8", "ja_JP.UTF-8"):
+            try:
+                locale.setlocale(locale.LC_ALL, name)
+            except locale.Error:
+                continue
+            if time.strftime("%a %b", time.gmtime(1000000)) != "Mon Jan":
+                break
+        else:
+            self.skipTest("no locale with other day and month names")
+        with patch.dict(os.environ, {"LC_ALL": name, "LC_TIME": name}):
+            self.assertEqual(self.size(), 4)
+
+    def test_claude_single_digit_day(self):
+        self.lib.seconds[11] = 97445
+        for start in ("Fri Jan  2 03:04:05 1970", "Fri Jan 2 03:04:05 1970"):
+            with self.subTest(start=start):
+                self.claude(start)
+                self.assertEqual(self.size(), 4)
+        self.claude("Fri Jan 02 03:04:05 1970")
+        self.assertIsNone(self.size())
+
+    def test_claude_unknown_start_forms(self):
+        for start in (
+            1000000,
+            1000000456789,
+            "1000000456789",
+            "",
+            None,
+            True,
+            [self.START],
+            "soon",
+            self.START + " UTC",
+            "Tue Jan 12 13:46:40 1970",
+            "Mon Jan 32 13:46:40 1970",
+            "1970-01-12T13:46:40Z",
+        ):
+            with self.subTest(start=start):
+                self.claude(start)
+                self.assertIsNone(self.size())
+
+    def test_claude_start_missing(self):
+        self.claude()
+        record = self.home / ".claude/sessions/11.json"
+        data = json.loads(record.read_text())
+        del data["procStart"]
+        record.write_text(json.dumps(data))
+        self.assertIsNone(self.size())
+
+    def test_claude_reused_pid(self):
+        """A record left by an earlier owner of the PID has an earlier start."""
+        self.claude()
+        self.assertEqual(self.size(), 4)
+        self.lib.seconds[11] = 1003600
+        self.assertIsNone(self.size())
+
+    def test_claude_replaced_within_the_second(self):
+        """The record still matches in seconds. Only the later check can tell."""
+        self.claude()
+        read = Path.read_bytes
+
+        def replace_owner(path):
+            data = read(path)
+            if path.name == "11.json":
+                self.lib.starts[11] = 456790
+            return data
+
+        with patch.object(Path, "read_bytes", replace_owner):
+            self.assertEqual(json.loads(self.check("--json"))["agents"], [])
+
+    def test_claude_child_replaced_within_the_second(self):
+        """The launcher lives on, so its row stays, but without the session."""
+        self.launcher()
+        self.claude(pid=12)
+        read = Path.read_bytes
+
+        def replace_child(path):
+            data = read(path)
+            if path.name == "12.json":
+                self.lib.starts[12] = 456790
+            return data
+
+        with patch.object(Path, "read_bytes", replace_child):
+            self.incomplete()
+
+    def test_claude_record_of_another_pid(self):
+        self.claude()
+        record = self.home / ".claude/sessions/11.json"
+        record.write_text(json.dumps({**json.loads(record.read_text()), "pid": 12}))
+        self.incomplete()
+
+    def test_claude_without_record(self):
+        """A missing record is reported on every platform."""
+        self.lib.rows = {11: ("claude", 1)}
+        self.incomplete()
+
+    def incomplete(self):
+        result = json.loads(self.check("--json", code=1))
+        self.assertIsNone(result["agents"][0]["transcript_bytes"])
+        self.assertEqual(result["errors"], ["Claude session or transcript unavailable for PID 11"])
+
+    def launcher(self):
+        """A launcher started ten seconds before the child in its group."""
+        self.lib.rows = {11: ("claude", 1), 12: ("claude", 11)}
+        self.lib.groups[12] = 11
+        self.lib.seconds[11] = 999990
+
+    def test_claude_launcher_with_child(self):
+        self.launcher()
+        self.claude(pid=12)
+        self.assertEqual(self.size(), 4)
+        self.claude("Mon Jan 12 13:46:30 1970", pid=12)  # The launcher's own start.
+        self.assertIsNone(self.size())
 
     def test_framework_python_launcher(self):
         self.lib.rows = {11: ("Python", 1)}
@@ -1184,8 +1352,8 @@ class DarwinTest(unittest.TestCase):
         self.assertEqual(result["agents"][0]["transcript_bytes"], 4)
         self.assertTrue(result["errors"])
 
-    def test_unsupported_claude_keeps_native_name_and_status(self):
-        self.lib.rows = {11: ("claude", 1)}
+    def test_unknown_claude_start_keeps_native_name_and_status(self):
+        self.claude("later")
         pane = mux.Pane("herdr", "lilac", "meadow", "w2:p5", 11, 11, "evening", "idle")
         with patch.object(mux, "discover", return_value=[pane]):
             self.assertEqual(self.check("--check"), "")
@@ -1342,6 +1510,54 @@ class NativeMacTest(unittest.TestCase):
                         child.wait()
             self.assertEqual(child.returncode, 0)
             self.assertFalse(probe.current(proc))
+
+    def test_claude_start_agrees_with_ps(self):
+        """A record in the system's own UTC start text binds a real process."""
+        with tempfile.TemporaryDirectory(dir=short_temporary_parent()) as scratch:
+            home = Path(scratch).resolve()
+            program = home / "claude.py"
+            program.write_text("import sys\nprint('ready', flush=True)\nsys.stdin.buffer.read()\n")
+            with subprocess.Popen(
+                [sys.executable, str(program)],
+                env={"HOME": str(home), "PATH": str(home), "PYTHONDONTWRITEBYTECODE": "1"},
+                cwd=home,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+            ) as child:
+                try:
+                    self.assertTrue(
+                        select.select([child.stdout], [], [], 10)[0],
+                        f"child startup timed out, exit={child.poll()}",
+                    )
+                    start = subprocess.run(
+                        ["/bin/ps", "-o", "lstart=", "-p", str(child.pid)],
+                        env={"TZ": "UTC", "LC_ALL": "C"},
+                        capture_output=True,
+                        text=True,
+                        check=True,
+                        timeout=10,
+                    ).stdout.strip()
+                    record = home / f".claude/sessions/{child.pid}.json"
+                    record.parent.mkdir(parents=True)
+                    data = {"pid": child.pid, "procStart": start, "sessionId": "maple"}
+                    record.write_text(json.dumps(data))
+                    transcript = home / ".claude/projects/demo/maple.jsonl"
+                    transcript.parent.mkdir(parents=True)
+                    transcript.write_bytes(b"data")
+                    index = processes.Inventory()
+                    index.by_pid[child.pid] = proc = index.probe.process(child.pid)
+                    self.assertEqual(proc.agent, "Claude")
+                    with patch.dict(os.environ):
+                        os.environ.pop("CLAUDE_CONFIG_DIR", None)
+                        size = processes.measure(proc, index, home).size
+                    self.assertEqual(size, 4, (start, proc.start, index.errors))
+                finally:
+                    child.stdin.close()
+                    try:
+                        child.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        child.kill()
+                        child.wait()
 
 
 if __name__ == "__main__":

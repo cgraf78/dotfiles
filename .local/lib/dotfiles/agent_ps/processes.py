@@ -512,9 +512,7 @@ def measure(root: Process, index: Inventory, home: Path) -> Metrics | None:
         errors.append(f"memory unavailable for PID {root.pid}")
     if missing:
         errors.append(f"open files unavailable for PID {root.pid}")
-    # The Claude binding uses Linux start ticks. Never compare those to a
-    # wall-clock timestamp or infer an identity from a PID alone.
-    elif spec.reader and not (probe_os.darwin and root.agent == "Claude"):
+    elif spec.reader:
         clients = [Client(p.pid, p.start, p.options) for p in owners]
         probe = Probe(
             home,
@@ -522,6 +520,7 @@ def measure(root: Process, index: Inventory, home: Path) -> Metrics | None:
             files,
             probe_os.boot,
             probe_os.ticks,
+            darwin=probe_os.darwin,
         )
         try:
             probe.storage = probe_os.storage(root.pid, spec.storage_keys)

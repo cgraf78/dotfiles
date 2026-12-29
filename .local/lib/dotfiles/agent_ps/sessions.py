@@ -36,6 +36,7 @@ class Probe:
     boot: float | None = None
     ticks_per_second: int = 1
     storage: dict[str, str] = field(default_factory=dict, repr=False)
+    darwin: bool = False
 
 
 @dataclass
@@ -67,8 +68,27 @@ def name(value: object) -> str:
     return " ".join("".join(c if c.isprintable() else " " for c in value).split())[:60].rstrip()
 
 
-def _claude(probe: Probe) -> Transcript:
-    """Only use a session whose start ticks still identify the running client."""
+def _started(probe: Probe, client: Client, recorded: object) -> bool:
+    """Compare Claude's record of a process start in the platform's own form.
+
+    Linux records start ticks. macOS records UTC as C ctime text, such as
+    "Fri Jan  2 03:04:05 1970". Formatting the live start in that form avoids
+    parsing, and neither gmtime nor asctime depends on the time zone or locale.
+
+    The text has whole seconds only. That is enough because the record's file
+    is named after the PID. A stale one could match only if the PID were freed
+    and given to another Claude within the same second. measure() then checks
+    the start again in microseconds and rejects a client replaced meanwhile.
+    """
+    if not probe.darwin:
+        return str(recorded) == str(client.start)
+    text = time.asctime(time.gmtime(client.start // probe.ticks_per_second))
+    # ctime pads a single-digit day with a space. Accept it unpadded too.
+    return recorded in (text, text.replace("  ", " "))
+
+
+def _claude(probe: Probe) -> Transcript | None:
+    """Only use a session whose recorded start still identifies the running client."""
     root = probe.clients[0]
     config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or probe.home / ".claude")
     folder = config / "sessions"
@@ -85,11 +105,12 @@ def _claude(probe: Probe) -> Transcript:
     if not stat.S_ISREG(record.lstat().st_mode):
         raise ValueError("invalid session")
     data = json.loads(record.read_bytes())
-    if (
-        not isinstance(data, dict)
-        or data.get("pid", owner.pid) != owner.pid
-        or str(data.get("procStart")) != str(owner.start)
-    ):
+    if not isinstance(data, dict) or data.get("pid", owner.pid) != owner.pid:
+        raise ValueError("session identity changed")
+    if not _started(probe, owner, data.get("procStart")):
+        if probe.darwin:
+            # The form is undocumented and may change. Unknown is not a failure.
+            return None
         raise ValueError("session identity changed")
     sid = data.get("sessionId")
     if not isinstance(sid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", sid):
