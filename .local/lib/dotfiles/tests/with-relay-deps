@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# with-relay-deps - install the tmux stack through Shdeps, then run a command.
+# with-relay-deps - install the tmux stack and git-tools through Shdeps, then run a
+# command.
 #
 # The nested tmux relay PTY test needs the real Termnav and tmux-tools'
 # term-pane-state, and the prefix C-a tests tmux-tools' agent picker and
@@ -53,6 +54,9 @@ awk '$1 == "tmux" || $1 == "cgraf78/termnav" || $1 == "cgraf78/tmux-tools"' "$ma
   >"$conf/10-relay.conf"
 [[ $(wc -l <"$conf/10-relay.conf") -eq 3 ]] ||
   fail "expected the tmux, Termnav, and tmux-tools declarations in $manifest"
+# The worktree sweep is owned here, but the git-tools it drives is declared by the
+# dev overlay. Without it, no job would check that a sweep keeps unmerged work.
+printf 'cgraf78/git-tools github git-cleanup-repo\n' >>"$conf/10-relay.conf"
 # The narrowed manifest has its own hook lookup directory. Use the exact
 # candidate hook so the regular release verification and install path run.
 mkdir "$conf/hooks.d"
@@ -102,4 +106,5 @@ printf 'relay-deps\ttermnav=%s\n' "$(termnav --version)"
 cleanup
 trap - EXIT HUP INT TERM
 export DOT_TEST_REQUIRE_TERMNAV=1
+export DOT_TEST_GIT_TOOLS_ROOT=$SHDEPS_INSTALL_DIR/cgraf78/git-tools
 exec "$@"

@@ -652,6 +652,8 @@ for arg_repo in git/quiet .dotfiles-dev; do
 done
 _assert_not_contains "args: a base read from origin/HEAD is still left to git-tools" \
   "$(printf 'arg\t--base')" "$(_gc_call_args "$arg_home/git/alpha" "$arg_calls")"
+_assert_not_contains "args: closed pull requests are left alone unless asked" \
+  "$(printf 'arg\t--include-closed')" "$arg_calls"
 git -C "$arg_home/git/quiet" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
 git -C "$arg_home/.dotfiles-dev" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
 
@@ -1860,6 +1862,9 @@ echo ""
 echo "=== End to end with git-tools ==="
 
 if ! gc_real_root=$(_gc_real_git_tools); then
+  # CI names the git-tools it installed, so there a skip would hide these cases.
+  [[ -z ${DOT_TEST_GIT_TOOLS_ROOT:-} ]] ||
+    _fail "e2e: DOT_TEST_GIT_TOOLS_ROOT has no usable git-tools: $DOT_TEST_GIT_TOOLS_ROOT"
   echo '  - skipping end-to-end cases: no git-tools with porcelain cleanup (set DOT_TEST_GIT_TOOLS_ROOT)'
 else
   e2e_home=$(_gc_tmpdir)
@@ -2217,6 +2222,28 @@ if [[ -d /proc/self/cwd ]] && command -v python3 >/dev/null 2>&1; then
     "$(printf 'skipped\t%s\torphaned checkout differs from merged history' "$orphan")" "$result"
   _assert_file_exists "orphan: hidden data survives" "$orphan/.private"
   rm -- "$orphan/.private"
+  _gc_make_old "$orphan"
+  # A checkout outside the swept folders, reached through a link in one of them.
+  orphan_outside=$orphan_home/elsewhere/outside-orphan
+  mkdir -p "${orphan_outside%/*}"
+  git -C "$orphan_home/git/owner" worktree add -b outside-orphan "$orphan_outside" main >/dev/null 2>&1
+  rm -r -- "$(git -C "$orphan_outside" rev-parse --git-dir)"
+  _gc_make_old "$orphan_outside"
+  ln -s "$orphan_outside" "$orphan_home/.worktrees/outside-link"
+  (cd -- "$orphan" && exec sleep 60) &
+  orphan_user=$!
+  if _gc_cwd_visible "$orphan_user" "$orphan"; then
+    result=$(HOME="$orphan_home" DOTFILES="$orphan_home/.dotfiles" "$GC" --no-fetch --apply 2>/dev/null)
+    _assert_contains "orphan: a checkout in use is kept" \
+      "$(printf "skipped\t%s\tin use (a process's working directory)" "$orphan")" "$result"
+    _assert_file_exists "orphan: the files of a checkout in use survive" "$orphan/file.txt"
+    _assert_file_exists "orphan: a checkout behind a link survives" "$orphan_outside/file.txt"
+  else
+    echo '  - skipping orphan in use: the working directory of a process is not readable'
+  fi
+  kill "$orphan_user" 2>/dev/null
+  wait "$orphan_user" 2>/dev/null
+  rm -f "$orphan_home/.worktrees/outside-link"
   _gc_make_old "$orphan"
   result=$(HOME="$orphan_home" DOTFILES="$orphan_home/.dotfiles" "$GC" --no-fetch --apply 2>/dev/null)
   _assert_contains "orphan: exact merged snapshot removed" \

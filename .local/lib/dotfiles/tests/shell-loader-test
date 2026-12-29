@@ -693,6 +693,24 @@ if command -v zsh >/dev/null 2>&1; then
 fi
 
 echo ""
+echo "=== env-noninteractive: a fragment that fails does not stop the later ones ==="
+
+FAILING_HOME=$TEST_TMPDIR/failing-home
+cp -R "$ENV_HOME" "$FAILING_HOME"
+printf 'false\n' >"$FAILING_HOME/.config/shell/env.d/15-false.sh"
+for failing_shell in bash zsh; do
+  command -v "$failing_shell" >/dev/null 2>&1 || continue
+  ENV_LOG=$TEST_TMPDIR/env-failing-$failing_shell.log
+  : >"$ENV_LOG"
+  _assert_eq "env-noninteractive ($failing_shell): a failing fragment is no failure of the command" \
+    "ran" "$(_env_clean HOME="$FAILING_HOME" ZDOTDIR="$FAILING_HOME" PATH="$PATH" \
+      BASH_ENV="$FAILING_HOME/.config/shell/env-noninteractive.sh" \
+      DOT_ENV_TEST_LOG="$ENV_LOG" "$failing_shell" -c 'echo ran' </dev/null 2>&1)"
+  _assert_eq "env-noninteractive ($failing_shell): the fragments after a failing one load" \
+    "common $failing_shell" "$(awk '{print $1}' "$ENV_LOG" | paste -sd' ' -)"
+done
+
+echo ""
 echo "=== env.d: tracing a script does not trace env.d ==="
 
 # `bash -x script` must show the script, and no credential that env.d exports.

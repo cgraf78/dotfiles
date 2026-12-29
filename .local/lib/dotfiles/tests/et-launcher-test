@@ -93,6 +93,19 @@ expect_call() {
 
 run_et direct
 expect_call 'direct alias passes through' direct
+# A client found on PATH can be a wrapper that calls `et` again.
+mv "$bin/et" "$work/et.saved"
+cat >"$bin/et" <<'EOF'
+#!/bin/sh
+exec et "$@"
+EOF
+chmod +x "$bin/et"
+rc=0
+_with_timeout 60 "${DOT_TEST_ENV_CLEAN[@]}" HOME="$home" PATH="$home/.local/bin:$bin" \
+  et direct 2>"$home/errors" || rc=$?
+mv -f "$work/et.saved" "$bin/et"
+_assert_exit 'a client that calls the launcher again fails' 1 "$rc"
+_assert_contains 'a client that calls the launcher again is reported' 'recursive' "$(<"$home/errors")"
 run_et via
 expect_call 'single SSH jump uses native ET routing' --jumphost gateway via
 run_et local
