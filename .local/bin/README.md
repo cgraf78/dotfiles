@@ -38,19 +38,24 @@ implementation belongs in its owning repository or under
 ## Inspect coding agents
 
 `agent-ps` lists your local coding agents by terminal, grouped by
-multiplexer, session and workspace. It needs Linux with readable
-`/proc` and Python 3.9 or newer. Herdr, Herdr Core and tmux are optional.
+multiplexer, session and workspace. It requires Python 3.9 or newer on
+Linux or macOS. Herdr, Herdr Core and tmux are optional.
 Agents without a known terminal appear under `standalone` by PID.
 Use `--mux herdr`, `--mux hc`, `--mux tmux` or `--session NAME` to narrow
 the report. The command never attaches to a terminal or starts a server.
 
-`agent-ps --check` prints one line for each agent over 8 GB of resident
-memory plus swap across its process tree, over 1 GB of transcript data,
+`agent-ps --check` prints one line for each agent over 8 GB of memory
+across its process tree, over 1 GB of transcript data,
 or idle or done with more than 24 hours since known activity. Choose
 limits with `--memory-gb`, `--transcript-gb` and `--idle-hours`.
 GB is decimal. A tree includes all descendants, so totals can overlap
 when one agent runs another. The report reads file metadata and numeric
 database aggregates. It never prints or loads conversation text into Python.
+
+On Linux, `Memory` is resident memory plus swap from `/proc`. On macOS,
+`Footprint` is the kernel's physical footprint, which accounts for compressed
+memory. The two systems account for memory differently. In JSON,
+`memory_bytes` and the `memory` reason use the local system's measure.
 
 `--json` returns an object with `agents` and `errors`. Each agent includes
 `pid`, `mux`, `session`, `socket`, `workspace`, `place`, `name`, `agent`,
@@ -70,7 +75,7 @@ switch sessions.
 
 | Agent | Size and last activity |
 |---|---|
-| Claude Code | Match the process start time to its session record. Measure the main transcript and include subagent changes in the activity time. |
+| Claude Code | On Linux, match the process start time to its session record. Measure the main transcript and include subagent changes in the activity time. On macOS, the report shows unknown size and activity because it cannot verify the session start time. |
 | Codex | Use the largest open rollout for size and the newest open rollout for activity. |
 | Grok | Match one active registration to the PID and its lifetime. Measure the registered working directory's update log. Long directories with hashed names are unsupported. |
 | Muse | Require a single open JSONL log with a companion lock. Ambiguous handles leave the session unknown. |
