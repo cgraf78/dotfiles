@@ -985,6 +985,89 @@ class PressedKeyTest(AppRoutingFixture):
                 self.assert_gets(log, key)
                 self.assertEqual(pane, self.value("#{pane_id}"))
 
+    def test_new_panes_know_the_terminal_that_attached_last(self) -> None:
+        display = ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY")
+        remote = ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY")
+        for name in display + remote:
+            self.tmux("set-environment", "-g", name, "from the start")
+        for name, present, absent in (
+            ("at the desktop", display, remote),
+            ("over ssh", remote, display),
+        ):
+            with self.subTest(name):
+                self.environment = {
+                    key: value
+                    for key, value in self.environment.items()
+                    if key not in display + remote
+                }
+                self.environment.update({key: f"{key} {name}" for key in present})
+                client = Client(self, session=self.session)
+                seen = self.root / f"{present[0]}.seen"
+                self.tmux(
+                    "new-window",
+                    "-t",
+                    f"{self.session}:",
+                    f"env > {seen}.part; mv {seen}.part {seen}",
+                )
+                wait_until(seen.exists, "the environment of a new pane")
+                values = dict(
+                    line.split("=", 1) for line in seen.read_text().splitlines() if "=" in line
+                )
+                self.assertEqual(
+                    {key: f"{key} {name}" for key in present},
+                    {key: values[key] for key in present + absent if key in values},
+                )
+                client.close()
+
+    def test_a_second_terminal_leaves_the_display_to_the_first(self) -> None:
+        names = ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "SSH_CONNECTION", "SSH_CLIENT")
+        plain = {key: value for key, value in self.environment.items() if key not in names}
+        plain.pop("SSH_TTY", None)
+        for name in (*names, "SSH_TTY"):
+            self.tmux("set-environment", "-gu", name)
+        self.tmux("set-environment", "-g", "DISPLAY", ":0")
+
+        def seen() -> str:
+            """What a job of tmux finds, such as the one that pastes."""
+            answer = self.root / "job.seen"
+            answer.unlink(missing_ok=True)
+            job = f'echo "$DISPLAY/$SSH_CONNECTION" > {answer}.part; mv {answer}.part {answer}'
+            assert self.client is not None
+            self.tmux("bind-key", "-n", "F9", "run-shell", "-b", job)
+            self.client.send(b"\x1b[20~")
+            wait_until(answer.exists, "the answer of a job")
+            return answer.read_text().strip()
+
+        self.environment = {**plain, "DISPLAY": ":0"}
+        self.client = Client(self, session=self.session)
+        self.assertEqual(":0/", seen())
+        # sshd names the terminal in SSH_TTY, so take the one of the client.
+        script = 'SSH_TTY=$(tty) exec tmux -S "$1" attach-session -t "$2"'
+
+        def remote(session: str, **values: str) -> Client:
+            self.environment = {**plain, "SSH_CONNECTION": "remote", **values}
+            return Client(self, session=session, through=("sh", "-c", script, "sh"))
+
+        with self.subTest("over ssh"):
+            second = remote(self.session)
+            self.assertEqual(":0/remote", seen())
+            second.close()
+            self.assert_becomes("1", "#{session_attached}", self.session)
+            self.assertEqual(":0/", seen())
+        with self.subTest("with a display of its own"):
+            second = remote(self.session, DISPLAY="localhost:10")
+            self.assertEqual("localhost:10/remote", seen())
+            second.close()
+            self.assert_becomes("1", "#{session_attached}", self.session)
+            self.assertEqual(":0/", seen())
+        with self.subTest("from another session and back"):
+            self.tmux("new-session", "-d", "-s", "other", "sleep 60")
+            second = remote("other")
+            for session, found in ((self.session, ":0/remote"), ("other", ":0/")):
+                self.tmux("switch-client", "-c", second.tty, "-t", session)
+                self.assertEqual(found, seen())
+            second.close()
+
     def test_prefix_splits_and_moves_by_direction(self) -> None:
         for key, place in ((b"%", "0 1"), (b'"', "1 0")):
             with self.subTest(key=key):

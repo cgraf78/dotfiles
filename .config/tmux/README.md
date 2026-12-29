@@ -82,6 +82,14 @@ other end.
 Base also owns:
 
 - `set -g mouse on`, which its copy-mode mouse bindings rely on.
+- `update-environment`: new panes get the display (`DISPLAY`,
+  `WAYLAND_DISPLAY`, `XAUTHORITY`) and the ssh connection (`SSH_CONNECTION`,
+  `SSH_CLIENT`, `SSH_TTY`) of the terminal that attached last, or none if it
+  has none. Panes that are already open keep theirs. tmux's own jobs, such as
+  copying and pasting, use the same values. So a terminal without a display that
+  joins others, and an ssh terminal that leaves, bring back the values the
+  server started with. A session that a script creates without a terminal starts
+  with the values of the script.
 - The oversized-client guard: `client-attached[0]` and `client-resized[0]`
   suspend and detach a client whose terminal reports more than 4000 columns or
   rows, such as the 43690x43690 a closing terminal can send. Drawing a client
