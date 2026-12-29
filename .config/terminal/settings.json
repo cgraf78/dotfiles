@@ -134,13 +134,13 @@
       "key": "LeftArrow",
       "mods": "CTRL|SHIFT",
       "text": "\u001b[1;6D",
-      "platform": "macos"
+      "platform": "all"
     },
     {
       "key": "RightArrow",
       "mods": "CTRL|SHIFT",
       "text": "\u001b[1;6C",
-      "platform": "macos"
+      "platform": "all"
     }
   ],
   "ligatures": false

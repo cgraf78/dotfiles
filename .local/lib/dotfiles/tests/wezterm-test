@@ -1103,8 +1103,8 @@ LUA
       'macos OPT RightArrow \x1bf' \
       'macos CTRL LeftArrow \x1b[1;5D' \
       'macos CTRL RightArrow \x1b[1;5C' \
-      'macos CTRL|SHIFT LeftArrow \x1b[1;6D' \
-      'macos CTRL|SHIFT RightArrow \x1b[1;6C'
+      'all CTRL|SHIFT LeftArrow \x1b[1;6D' \
+      'all CTRL|SHIFT RightArrow \x1b[1;6C'
   )
   _assert_eq "wezterm routes all four native Herdr tab keys without taking other controls" \
     "$expected" "$nvim_key_result"
