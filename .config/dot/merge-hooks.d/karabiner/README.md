@@ -38,6 +38,11 @@ available to the program running in the pane. Ovis's own shortcuts
 spatial neighbor. Use the Herdr TUI for directional navigation across
 Neovim windows and panes.
 
+Karabiner uses the first rule that matches a key. `Space (Ctrl) [Only VS Code]`
+stands above the general Ctrl+Space rule and leaves the key alone in VS Code,
+where it opens suggestions. Ctrl+Shift+Space there, and Ctrl+Space in other
+apps, still go through the general rule.
+
 The cross-layer policy for macOS physical remapping, VS Code context routing,
 and the reserved F16-F20 transport range is documented in the
 [`dotfiles-dev` VS Code keybinding guide](https://github.com/cgraf78/dotfiles-dev/blob/main/home/.config/dot/merge-hooks.d/vscode/keybindings/README.md#macos-physical-key-ownership).
