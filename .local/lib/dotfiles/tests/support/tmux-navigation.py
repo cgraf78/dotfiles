@@ -799,6 +799,34 @@ class PressedKeyTest(AppRoutingFixture):
                     self.assert_becomes(str(index), "#{window_index}", target)
                 self.assertEqual(b"", log.read_bytes())
 
+    def test_the_first_tab_does_not_move_further_left(self) -> None:
+        pane, log = self.app("sh-shell", mouse=False)
+        self.tmux("swap-window", "-d", "-s", pane, "-t", f"{self.session}:^")
+        self.tmux("select-window", "-t", f"{self.session}:^")
+        first = self.value("#{window_index}", pane)
+        self.press(b"\x1b{")  # once: a second swap would undo a wrong one
+        self.assertEqual(first, self.value("#{window_index}", pane))
+        self.assertEqual(b"", log.read_bytes())
+
+    def test_tab_keys_go_to_an_editor_behind_a_wrapper(self) -> None:
+        log = self.root / "wrapped.input"
+        log.touch()
+        editor = shlex.join([str(self.bin / "nvim"), "-c", APP_SCRIPT, "nvim", str(log), "0"])
+        # tmux sees the shell in front, so only the process list shows the editor.
+        pane = self.app("sh-shell", mouse=False)[0]
+        wrapper = shlex.join([str(self.bin / "sh-shell"), "-c", f"{editor}; :"])
+        self.tmux("respawn-pane", "-k", "-t", pane, f"exec {wrapper}")
+        wait_until(
+            lambda: "L3 plain" in self.tmux("capture-pane", "-p", "-t", pane).stdout,
+            "the wrapped editor",
+        )
+        self.assertEqual("sh-shell", self.value("#{pane_current_command}", pane))
+        for key in (b"\x1b{", b"\x1b}"):
+            with self.subTest(key=key):
+                log.write_bytes(b"")
+                self.press(key)
+                self.assert_gets(log, key)
+
     def test_tab_keys_go_to_an_editor_and_a_remote_program(self) -> None:
         for name, mouse in (("nvim", False), ("ssh", True)):
             for key in (b"\x1b[9;5u", b"\x1b[9;6u", b"\x1b{", b"\x1b}"):

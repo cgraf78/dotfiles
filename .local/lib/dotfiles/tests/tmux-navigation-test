@@ -443,6 +443,8 @@ if command -v python3 >/dev/null 2>&1; then
   done
   for key_test in test_shift_and_arrows_select_in_copy_mode \
     test_tab_keys_switch_and_move_tabs \
+    test_the_first_tab_does_not_move_further_left \
+    test_tab_keys_go_to_an_editor_behind_a_wrapper \
     test_tab_keys_go_to_an_editor_and_a_remote_program \
     test_ctrl_hjkl_go_to_the_next_pane_and_past_the_edge \
     test_ctrl_hjkl_go_to_an_editor \
