@@ -1714,6 +1714,28 @@ SH
         'tmux-256color ' "$nested_client"
       _assert_contains 'tmux: nested client negotiates extended keys' \
         'extkeys' "$nested_client"
+      # A new line must scroll the nested pane, not draw all of it again. The
+      # first lines fill the screen; each of the others is one update.
+      nested_pane=$(nested_cmd new-window -t dot-tmux-nested -P -F '#{pane_id}' cat)
+      nested_line() {
+        nested_cmd send-keys -t "$nested_pane" "line $1 with some text behind it" Enter
+        for _ in $(seq 1 100); do
+          [[ $(nested_cmd capture-pane -p -t "$nested_pane") == *"line $1 "*"line $1 "* ]] && return
+          sleep 0.02
+        done
+        return 1
+      }
+      nested_written=0
+      for line in $(seq 1 40); do
+        nested_line "$line" || break
+        ((line == 20)) && nested_written=$(nested_cmd list-clients -F '#{client_written}')
+      done
+      _assert_eq 'tmux: nested pane shows every line' 40 "$line"
+      nested_written=$(($(nested_cmd list-clients -F '#{client_written}') - nested_written))
+      nested_scrolls=yes
+      ((nested_written < 20 * 600)) || nested_scrolls="no, $nested_written bytes for 20 lines"
+      _assert_eq 'tmux: a new line scrolls a nested pane instead of drawing it again' \
+        yes "$nested_scrolls"
       nested_cmd kill-server >/dev/null 2>&1 || true
     else
       _fail "tmux: nested test server starts"
