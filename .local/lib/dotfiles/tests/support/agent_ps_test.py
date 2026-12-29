@@ -1,19 +1,24 @@
 """Exercise the public report with an isolated home, synthetic procfs and stub clients."""
 
+import ctypes
+import errno
 import io
 import itertools
 import json
 import os
+import select
 import shutil
 import signal
 import socket
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -278,7 +283,7 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(self.rows(), [])
 
     def test_other_platform(self):
-        with patch("agent_ps.sys.platform", "darwin"):
+        with patch("agent_ps.sys.platform", "other"):
             self.check(code=1)
         self.assertEqual(len(self.errors.splitlines()), 1)
         self.assertIn("Linux", self.errors)
@@ -996,6 +1001,347 @@ class ReportTest(unittest.TestCase):
         with patch.object(Path, "iterdir", track):
             self.assertEqual(len(self.rows()), 2)
         self.assertEqual(count, [self.proc])
+
+
+class FakeMac:
+    """Supply independent byte fixtures for the public 64-bit kernel interfaces."""
+
+    def __init__(self, home):
+        self.home = home
+        self.rows = {11: ("codex", 1), 12: ("sh", 11)}
+        self.handles = {}
+        self.starts = {}
+        self.denied = set()
+        self.short = False
+        self.tty = 0xFFFFFFFF
+        self.state = 2
+
+    def proc_listpids(self, kind, uid, buffer, size):
+        assert (kind, uid) == (4, os.getuid())
+        if buffer is None:
+            return len(self.rows) * 4
+        data = struct.pack(f"={len(self.rows)}i", *self.rows)
+        ctypes.memmove(buffer, data, min(size, len(data)))
+        return min(size, len(data))
+
+    def proc_pidinfo(self, pid, flavor, arg, buffer, size):
+        if pid in self.denied:
+            ctypes.set_errno(errno.EPERM)
+            return 0
+        if pid not in self.rows:
+            ctypes.set_errno(errno.ESRCH)
+            return 0
+        if flavor == 1:
+            files = self.handles.get(pid, [])
+            if buffer is None:
+                return 8 * len(files)
+            for fd, kind, path in files:
+                struct.pack_into("=iI", buffer, 8 * files.index((fd, kind, path)), fd, kind)
+            return 8 * len(files)
+        assert flavor == 3 and size >= 136
+        if self.short:
+            return 64
+        command, parent = self.rows[pid]
+        struct.pack_into("=I", buffer, 4, self.state)
+        struct.pack_into("=III", buffer, 12, pid, parent, os.getuid())
+        struct.pack_into("=16s", buffer, 48, command.encode())
+        struct.pack_into("=I", buffer, 100, pid)
+        struct.pack_into("=I", buffer, 108, self.tty)
+        struct.pack_into("=QQ", buffer, 120, 1000000, self.starts.get(pid, 456789))
+        return 136
+
+    def proc_pidpath(self, pid, buffer, size):
+        executable = os.fsencode("/bin/" + self.rows[pid][0])
+        ctypes.memmove(buffer, executable, len(executable))
+        return len(executable)
+
+    def arguments(self, pid):
+        command = self.rows[pid][0].encode()
+        return struct.pack("=i", 2) + b"/bin/tool\0\0\0" + command + b"\0-vv\0GROK_HOME=/orchard\0"
+
+    def proc_pid_rusage(self, pid, version, buffer):
+        assert version == 2
+        struct.pack_into("=QQ", buffer, 64, 128, 5000000000 if pid == 11 else 4000000000)
+        return 0
+
+    def proc_pidfdinfo(self, pid, fd, flavor, buffer, size):
+        _, kind, path = next(r for r in self.handles[pid] if r[0] == fd)
+        raw = os.fsencode(path)
+        if kind == 1:
+            assert flavor == 2 and size >= 1200
+            info = path.stat()
+            struct.pack_into("=IH", buffer, 24, info.st_dev & 0xFFFFFFFF, info.st_mode)
+            struct.pack_into("=Q", buffer, 32, info.st_ino)
+            struct.pack_into("=1024s", buffer, 176, raw)
+            return 1200
+        assert flavor == 3
+        struct.pack_into("=i", buffer, 184, socket.AF_UNIX)
+        struct.pack_into("=H", buffer, 188, 2)
+        struct.pack_into("=i", buffer, 256, 3)
+        struct.pack_into("=BB104s", buffer, 280, len(raw) + 2, socket.AF_UNIX, raw)
+        return 792
+
+
+class DarwinTest(unittest.TestCase):
+    def setUp(self):
+        fixture = tempfile.TemporaryDirectory(dir=short_temporary_parent())
+        self.addCleanup(fixture.cleanup)
+        self.home = Path(fixture.name).resolve()
+        self.lib = FakeMac(self.home)
+        for mock in (
+            patch.dict(
+                os.environ,
+                {"HOME": str(self.home), "PATH": str(self.home), "XDG_STATE_HOME": str(self.home)},
+                clear=True,
+            ),
+            patch("agent_ps.sys.platform", "darwin"),
+            patch.object(processes, "_libproc", return_value=self.lib),
+            patch.object(processes, "_procargs", side_effect=self.lib.arguments),
+            patch.object(processes, "PROC", self.home / "absent"),
+        ):
+            self.addCleanup(mock.stop)
+            mock.start()
+
+    def check(self, *args, code=0):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            self.assertEqual(main(list(args)), code)
+        self.assertFalse(err.getvalue())
+        return out.getvalue()
+
+    def rollout(self):
+        path = self.home / ".codex/sessions/rollout-lime.jsonl"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"data")
+        self.lib.handles[12] = [(75, 1, path)]
+        return path
+
+    def test_footprint_and_open_file_on_child(self):
+        self.rollout()
+        (row,) = json.loads(self.check("--json"))["agents"]
+        self.assertEqual(row["memory_bytes"], 9000000000)
+        self.assertEqual(row["transcript_bytes"], 4)
+        self.assertIn("Footprint", self.check())
+        self.assertIn("9.0 GB footprint", self.check("--check"))
+        self.assertEqual(self.check("--check", "--memory-gb", "9"), "")
+
+    def test_unknown_claude_identity_does_not_guess(self):
+        self.lib.rows = {11: ("claude", 1)}
+        folder = self.home / ".claude/sessions"
+        folder.mkdir(parents=True)
+        (folder / "11.json").write_text('{"procStart":1000000456789,"sessionId":"wrong"}')
+        (row,) = json.loads(self.check("--json"))["agents"]
+        self.assertIsNone(row["transcript_bytes"])
+        self.assertIsNone(row["activity_seconds"])
+        self.assertEqual(self.check("--check"), "")
+
+    def test_framework_python_launcher(self):
+        self.lib.rows = {11: ("Python", 1)}
+        raw = struct.pack("=i", 2) + b"/bin/Python\0\0/bin/Python\0/tmp/pi.py\0"
+        with patch.object(processes, "_procargs", return_value=raw):
+            self.assertEqual(processes.Darwin().process(11).agent, "Pi")
+
+    def test_no_terminal_and_microseconds(self):
+        probe = processes.Darwin()
+        proc = probe.process(11)
+        self.assertEqual((proc.parent, proc.group, proc.tty, proc.start), (1, 11, 0, 1000000456789))
+        self.lib.starts[11] = 456790
+        self.assertFalse(probe.current(proc))
+
+    def test_foreign_and_exited_processes(self):
+        self.lib.denied.add(11)
+        self.assertEqual(self.check(), "")
+        self.assertIsNone(processes.Darwin().process(999))
+
+    def test_pid_list_growth_and_alignment(self):
+        calls = []
+
+        def growing(buf, size):
+            calls.append(size)
+            if not size:
+                return 4
+            if len(calls) == 2:
+                return size
+            struct.pack_into("=ii", buf, 0, 11, 12)
+            return 8
+
+        self.assertEqual(processes._records(growing, 4), struct.pack("=ii", 11, 12))
+        self.assertGreater(calls[2], calls[1])
+        with self.assertRaises(OSError):
+            processes._records(lambda buf, size: 3, 4)
+
+    def test_open_files_beyond_first_forty_and_short_vnode(self):
+        self.rollout()
+        self.lib.proc_pidfdinfo = lambda *args: 120
+        with self.assertRaises(ValueError):
+            processes.Darwin().files(12)
+
+    def test_missing_child_memory_does_not_lose_rollout(self):
+        self.rollout()
+        self.lib.proc_pid_rusage = lambda *args: -1
+        result = json.loads(self.check("--json", code=1))
+        self.assertIsNone(result["agents"][0]["memory_bytes"])
+        self.assertEqual(result["agents"][0]["transcript_bytes"], 4)
+        self.assertTrue(result["errors"])
+
+    def test_unsupported_claude_keeps_native_name_and_status(self):
+        self.lib.rows = {11: ("claude", 1)}
+        pane = mux.Pane("herdr", "lilac", "meadow", "w2:p5", 11, 11, "evening", "idle")
+        with patch.object(mux, "discover", return_value=[pane]):
+            self.assertEqual(self.check("--check"), "")
+            (data,) = json.loads(self.check("--json"))["agents"]
+            self.assertEqual((data["name"], data["status"]), ("evening", "idle"))
+            self.assertEqual(data["reasons"], [])
+
+    def test_stopped_core_does_not_start_on_mac(self):
+        directory = self.home / "herdr-core" / "spruce"
+        directory.mkdir(parents=True)
+        endpoint = self.home / "absent.sock"
+        (directory / "core.lock").write_text(str(endpoint))
+        with patch.object(mux, "_run", side_effect=AssertionError):
+            panes = []
+            index = processes.Inventory()
+            mux._hc(index, panes)
+        self.assertFalse(panes or index.errors or endpoint.exists())
+
+    def test_short_read_fails(self):
+        self.lib.short = True
+        self.assertTrue(json.loads(self.check("--json", code=1))["errors"])
+
+    def test_zombie_is_gone(self):
+        self.lib.state = 5
+        self.assertEqual(self.check(), "")
+
+    def test_args_exclude_environment(self):
+        argv, env = processes._arguments(self.lib.arguments(11), ("GROK_HOME",))
+        self.assertEqual(argv, ["codex", "-vv"])
+        self.assertEqual(env, {"GROK_HOME": "/orchard"})
+        with self.assertRaises(ValueError):
+            processes._arguments(b"bad", ())
+
+    def test_tmux_custom_listener(self):
+        self.lib.rows[30] = ("tmux", 1)
+        self.lib.rows[31] = ("tmux", 1)
+        path = self.home / "custom.sock"
+        with socket.socket(socket.AF_UNIX) as handle:
+            handle.bind(str(path))
+            self.lib.handles[30] = [(7, 2, path)]
+            index = processes.Inventory()
+            index.scan()
+            with patch.object(mux, "_run", return_value="30 %9 11 citrus\n") as query:
+                panes = []
+                mux._tmux("tmux", index, panes)
+                self.assertEqual([p.place for p in panes], ["%9"])
+                query.assert_called_once()
+                self.assertIn(str(path), query.call_args.args)
+
+    def test_peer_credentials(self):
+        uid = os.getuid()
+        client = unittest.mock.Mock()
+        client.getsockopt.return_value = struct.pack("=II", 0, uid)
+        mux._verify_peer(client)
+        client.getsockopt.assert_called_once_with(0, 1, 128)
+        for raw in (b"short", struct.pack("=II", 1, uid), struct.pack("=II", 0, uid + 1)):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                client.getsockopt.return_value = raw
+                mux._verify_peer(client)
+
+    def test_process_arguments_unavailable(self):
+        with patch.object(processes, "_procargs", side_effect=OSError(errno.EINVAL, "invalid")):
+            self.lib.rows = {11: ("shell", 1)}
+            self.assertEqual(self.check(), "")
+            self.lib.rows = {11: ("aider", 1)}
+            data = json.loads(self.check("--json", code=1))
+            self.assertEqual(data["agents"][0]["memory_bytes"], 5000000000)
+            self.assertEqual(data["errors"], ["arguments unavailable for PID 11"])
+
+    def test_storage_settings_and_boot_time(self):
+        self.lib.rows = {11: ("grok", 1)}
+        probe = processes.Darwin()
+        self.assertEqual(probe.storage(11, ("GROK_HOME",)), {"GROK_HOME": "/orchard"})
+        self.assertAlmostEqual(probe.boot + probe.process(11).start / probe.ticks, 1000000.456789)
+
+    def test_file_replaced_before_stat(self):
+        path = self.rollout()
+        get = processes.Darwin().files(12)[path]
+        path.rename(path.with_name("other"))
+        path.touch()
+        self.assertIsNone(get())
+
+
+@unittest.skipUnless(sys.platform == "darwin", "requires native macOS libproc")
+class NativeMacTest(unittest.TestCase):
+    def test_owned_process_and_listener(self):
+        """Cross-check a real child without inspecting existing terminals or agents."""
+        with tempfile.TemporaryDirectory(dir=short_temporary_parent()) as scratch:
+            home = Path(scratch).resolve()
+            path = home / "notes.jsonl"
+            path.write_bytes(b"test")
+            endpoint = home / "test.sock"
+            program = home / "pi.py"
+            program.write_text(
+                "import socket,sys\n"
+                "data=bytearray(8*1024*1024)\n"
+                "sock=socket.socket(socket.AF_UNIX)\n"
+                "sock.bind(sys.argv[1])\n"
+                "sock.listen()\n"
+                "with open(sys.argv[2],'rb') as handle:\n"
+                "    print('ready',flush=True)\n"
+                "    sys.stdin.buffer.read()\n"
+            )
+            before = time.time()
+            with subprocess.Popen(
+                [sys.executable, str(program), str(endpoint), str(path)],
+                env={"HOME": str(home), "PATH": str(home), "PYTHONDONTWRITEBYTECODE": "1"},
+                cwd=home,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+            ) as child:
+                try:
+                    self.assertTrue(
+                        select.select([child.stdout], [], [], 10)[0],
+                        f"child startup timed out, exit={child.poll()}",
+                    )
+                    self.assertEqual(child.stdout.readline(), b"ready\n")
+                    pid = child.pid
+                    index = processes.Inventory()
+                    probe = index.probe
+                    self.assertIn(pid, probe.pids())
+                    proc = probe.process(pid)
+                    with self.subTest(probe="identity"):
+                        self.assertEqual((proc.pid, proc.parent), (pid, os.getpid()))
+                        self.assertEqual(proc.group, os.getpgid(pid))
+                        self.assertTrue(before - 1 <= proc.start / 1e6 <= time.time() + 1)
+                    with self.subTest(probe="arguments"):
+                        args, _ = processes._arguments(processes._procargs(pid), ())
+                        self.assertEqual(proc.agent, "Pi", [Path(a).name for a in args[:2]])
+                    with self.subTest(probe="file"):
+                        self.assertEqual(probe.files(pid)[path]().st_size, 4)
+                    with self.subTest(probe="listener"):
+                        index.by_pid[pid] = replace(proc, server=True)
+                        self.assertEqual(mux._sockets(index), {endpoint: pid})
+                    index.by_pid[pid] = proc
+                    with self.subTest(probe="peer"), socket.socket(socket.AF_UNIX) as client:
+                        client.settimeout(2)
+                        client.connect(str(endpoint))
+                        mux._verify_peer(client)
+                    # Independent rusage_info_v2 read. The field follows
+                    # the UUID and seven 64-bit counters.
+                    raw = (ctypes.c_uint64 * 20)()
+                    self.assertEqual(probe.lib.proc_pid_rusage(pid, 2, raw), 0)
+                    self.assertGreater(raw[9], 0)
+                    self.assertAlmostEqual(
+                        processes.measure(proc, index, home).memory, raw[9], delta=2 * 1024 * 1024
+                    )
+                finally:
+                    child.stdin.close()
+                    try:
+                        child.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        child.kill()
+                        child.wait()
+            self.assertEqual(child.returncode, 0)
+            self.assertFalse(probe.current(proc))
 
 
 if __name__ == "__main__":

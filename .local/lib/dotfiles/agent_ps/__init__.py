@@ -40,7 +40,7 @@ class Row:
     def group(self) -> tuple:
         return self.mux, self.socket, self.session, self.workspace
 
-    def check_line(self) -> str:
+    def check_line(self, memory_label: str = "memory") -> str:
         label = self.workspace or self.session or "standalone"
         target = f"{self.place} {self.name}" if self.name else self.place
         details = []
@@ -49,7 +49,8 @@ class Row:
                 details.append(f"last activity {self.activity_seconds / 3600:.1f}h ago")
             else:
                 value = self.memory_bytes if key == "memory" else self.transcript_bytes
-                details.append(f"{value / GB:.1f} GB {key}")
+                unit = memory_label if key == "memory" else key
+                details.append(f"{value / GB:.1f} GB {unit}")
         return f"{label}: {target}, {self.agent}, {self.status}: {', '.join(details)}"
 
     def cells(self) -> list[str]:
@@ -139,9 +140,17 @@ def _collect(options: argparse.Namespace, index: processes.Inventory) -> list[Ro
     return [r for group in groups.values() for r in group]
 
 
-def _table(rows: list[Row]) -> None:
+def _table(rows: list[Row], memory_label: str) -> None:
     """Order groups by their largest agent and display the socket for distinct servers."""
-    headers = ["Place", "Name", "Agent", "Status", "Memory", "Transcript", "Last activity"]
+    headers = [
+        "Place",
+        "Name",
+        "Agent",
+        "Status",
+        memory_label.capitalize(),
+        "Transcript",
+        "Last activity",
+    ]
     cells = [r.cells() for r in rows]
     widths = [max(len(line[i]) for line in [headers] + cells) for i in range(len(headers))]
 
@@ -180,10 +189,15 @@ def main(argv: list[str]) -> int:
         help="inactivity limit for idle or done agents",
     )
     options = parser.parse_args(argv)
-    if sys.platform != "linux":
-        print("agent-ps requires Linux with readable /proc.", file=sys.stderr)
+    if sys.platform not in ("linux", "darwin"):
+        print("agent-ps requires Linux or macOS.", file=sys.stderr)
         return 1
-    index = processes.Inventory()
+    try:
+        index = processes.Inventory()
+    except (OSError, AttributeError):
+        print("agent-ps: process interface unavailable", file=sys.stderr)
+        return 1
+    memory_label = "footprint" if index.probe.darwin else "memory"
     try:
         rows = _collect(options, index)
     except OSError:
@@ -194,9 +208,9 @@ def main(argv: list[str]) -> int:
     else:
         if options.check:
             for row in rows:
-                print(row.check_line())
+                print(row.check_line(memory_label))
         elif rows:
-            _table(rows)
+            _table(rows, memory_label)
         for error in index.errors:
             print(f"agent-ps: {error}", file=sys.stderr)
     return int(bool(index.errors))
