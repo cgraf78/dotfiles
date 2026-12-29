@@ -92,7 +92,9 @@ merge() {
   _dot_managed_blocks_complete "$dst" "# dot-managed:" || return 1
 
   local -a src_files=()
-  local f
+  local f family
+  family=$(dot_hook_family ssh/config.d) || return 1
+  _dot_family_sources_resolve "$family" ssh_config ssh-config || return 1
   while IFS= read -r f; do
     src_files+=("$f")
   done < <(_ssh_config_sources)

@@ -188,6 +188,33 @@ for damage in lost blank; do
   done
 done
 
+# A record that is gone for a moment must not switch the account: without HTTPS it
+# may be unable to fetch the overlay that brings the record back.
+for damage in link folder; do
+  _reset_policy
+  _record user-me.conf version=1 "user=$ME" transport=https
+  _merge_ok
+  before=$(<"$GITCONFIG")
+  if [[ $damage == link ]]; then
+    source_gone="link to nothing: $POLICY/user-me.conf"
+    rm "$POLICY/user-me.conf"
+    ln -s "$FIXTURE/gone.conf" "$POLICY/user-me.conf"
+  else
+    source_gone="cannot be read: $POLICY"
+    if ! _test_make_unreadable "$POLICY"; then
+      echo '  SKIP: unreadable policy folder (this account reads every folder)'
+      continue
+    fi
+  fi
+  status=0
+  output=$(_run_merge 2>&1) || status=$?
+  chmod 700 "$POLICY"
+  _assert_exit "a policy source that is gone fails ($damage)" 1 "$status"
+  _assert_contains "a policy source that is gone is named ($damage)" "$source_gone" "$output"
+  _assert_file_content "a policy source that is gone keeps the transport ($damage)" \
+    "$before" "$GITCONFIG"
+done
+
 # Host matching follows Dot's normalization: case-insensitive, one trailing dot.
 _reset_policy
 _record host-upper.conf version=1 "host=$(printf '%s' "$HOST" | tr '[:lower:]' '[:upper:]')." transport=https

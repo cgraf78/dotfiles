@@ -28,7 +28,7 @@ _dr_cron_expected_block() {
     # shellcheck source=/dev/null
     . "$hook" || exit 1
     local -a _cron_sources
-    _cron_source_files
+    _cron_source_files || exit 1
     if ((${#_cron_sources[@]} == 0)); then
       printf '%s\nnone\n' "$_CRON_MARKER"
       exit 0

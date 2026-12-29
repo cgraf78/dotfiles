@@ -145,7 +145,38 @@ EOF
     _assert_eq "unreadable $cron_layer: the crontab is unchanged" \
       "$result" "$(crontab -l 2>/dev/null)"
   done
-  rm -f "$TEST_HOME/.config/dot/merge-hooks.d/cron/cron.d/20-later.cron"
+  # Nor may a link to nothing, or a folder that cannot be listed.
+  cron_layer=$TEST_HOME/.config/dot/merge-hooks.d/cron/cron.d
+  rm -f "$cron_layer/20-later.cron"
+  ln -s "$TEST_HOME/gone.cron" "$cron_layer/20-later.cron"
+  cron_layer_rc=0
+  cron_layer_output=$(_run_cron_merge 2>&1) || cron_layer_rc=$?
+  rm -f "$cron_layer/20-later.cron"
+  _assert_exit "fragment without its file: the merge fails" 1 "$cron_layer_rc"
+  _assert_contains "fragment without its file: is named" \
+    "link to nothing: $cron_layer/20-later.cron" "$cron_layer_output"
+  _assert_eq "fragment without its file: the crontab is unchanged" \
+    "$result" "$(crontab -l 2>/dev/null)"
+  ln -s "$TEST_HOME/gone.txt" "$TEST_HOME/.config/dot/merge-hooks.d/cron/path.d/90-gone.txt"
+  cron_layer_rc=0
+  _run_cron_merge 2>/dev/null || cron_layer_rc=$?
+  rm -f "$TEST_HOME/.config/dot/merge-hooks.d/cron/path.d/90-gone.txt"
+  _assert_exit "PATH list without its file: the merge fails" 1 "$cron_layer_rc"
+  # A local fragment keeps the list from being empty.
+  printf '%s\n' '0 5 * * * local-job' >"$TEST_HOME/.config/dot/merge-hooks.d/cron.local"
+  if _test_make_unreadable "$cron_layer"; then
+    cron_layer_rc=0
+    cron_layer_output=$(_run_cron_merge 2>&1) || cron_layer_rc=$?
+    _assert_exit "unreadable cron.d: the merge fails" 1 "$cron_layer_rc"
+    _assert_contains "unreadable cron.d: is named" \
+      "cannot be read: $cron_layer" "$cron_layer_output"
+    _assert_eq "unreadable cron.d: the crontab is unchanged" \
+      "$result" "$(crontab -l 2>/dev/null)"
+  else
+    echo "  SKIP: unreadable cron.d (this account reads every folder)"
+  fi
+  chmod 700 "$cron_layer"
+  rm -f "$TEST_HOME/.config/dot/merge-hooks.d/cron.local"
 
   # Without the shared env loader, cron keeps its default shell. Earlier
   # shards in the same TEST_HOME may have installed a shell tree, so remove

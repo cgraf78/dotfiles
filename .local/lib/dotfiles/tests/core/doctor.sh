@@ -538,6 +538,16 @@ SH
   printf '%s\n' '*/30 * * * * dot update --cron --force' \
     >"$TEST_HOME/.config/dot/merge-hooks.d/cron/cron.d/10-update.cron"
 
+  # A source that is there but cannot be read is no reason to remove its jobs.
+  ln -s "$TEST_HOME/gone.cron" "$TEST_HOME/.config/dot/merge-hooks.d/cron/cron.d/20-gone.cron"
+  result=$(HOME="$TEST_HOME" PATH="$doctor_bin:$PATH" \
+    DOT_TEST_CRONTAB="$doctor_bin/crontab-file" \
+    DOT_TEST_CRONTAB_FILE="$doctor_cron_file" \
+    _doctor_records _dr_check_cron)
+  rm -f "$TEST_HOME/.config/dot/merge-hooks.d/cron/cron.d/20-gone.cron"
+  _assert_contains "doctor cron: a fragment without its file leaves the block unchecked" \
+    $'skip\tmanaged cron block unchecked' "$result"
+
   # With no tracked source at all the hook leaves an old block alone, so
   # the doctor must not promise that `dot update` removes it.
   (

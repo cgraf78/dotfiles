@@ -8,6 +8,32 @@ dot_hook_source merge-hooks.d/lib/windows.sh || return
 dot_hook_source merge-hooks.d/lib/agent-playbooks.sh || return
 dot_hook_source merge-hooks.d/lib/shdeps-assets.sh || return
 
+# Fail when FOLDER cannot be listed, or when it, a group in it or a file that it
+# should give is a link to nothing. The family helpers list only files that
+# exist, so without this the settings of such a source would count as removed, and
+# vanish without a word. No folder at all means no sources. Args: folder, suffix...
+_dot_family_sources_resolve() {
+  local folder=$1 suffix file
+  local -a links=("$1" "$1"/*.replace)
+  shift
+
+  # A closed parent hides the folder itself.
+  for file in "${folder%/*}" "$folder" "$folder"/*.replace; do
+    [[ -d $file ]] || continue
+    [[ -r $file && -x $file ]] && continue
+    dot_hook_warn "    warning: source folder cannot be read: $file; settings left unchanged until its permissions are fixed"
+    return 1
+  done
+  for suffix in "$@"; do
+    links+=("$folder"/*."$suffix" "$folder"/*.replace/*."$suffix")
+  done
+  for file in "${links[@]}"; do
+    [[ -L $file && ! -e $file ]] || continue
+    dot_hook_warn "    warning: source is a link to nothing: $file; settings left unchanged, restore its target or delete the link"
+    return 1
+  done
+}
+
 _dot_tool_command_present() {
   command -v "$1" >/dev/null 2>&1
 }
