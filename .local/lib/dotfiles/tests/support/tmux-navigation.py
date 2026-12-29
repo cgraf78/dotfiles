@@ -67,7 +67,12 @@ def run_tmux(
 class Client:
     """One controllable terminal attachment to the isolated tmux server."""
 
-    def __init__(self, test: NavigationTest | AppRoutingFixture, session: str = "navigation"):
+    def __init__(
+        self,
+        test: NavigationTest | AppRoutingFixture,
+        session: str = "navigation",
+        through: tuple[str, ...] = (),
+    ):
         self.test = test
         self.pid, self.master = pty.fork()
         if self.pid == 0:
@@ -76,10 +81,11 @@ class Client:
             os.environ["TERM"] = "xterm-256color"
             # A fixed size keeps click coordinates on the pane everywhere.
             fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
-            os.execvp(
-                "tmux",
-                ["tmux", "-S", str(test.socket), "attach-session", "-t", session],
-            )
+            command = ["tmux", "-S", str(test.socket), "attach-session", "-t", session]
+            if through:
+                # A command that takes the socket and the session and attaches.
+                command = [*through, str(test.socket), session]
+            os.execvp(command[0], command)
         self.tty = ""
         wait_until(self._find_tty, "tmux client attachment")
         self.pump_until_quiet("initial tmux render")
@@ -152,23 +158,20 @@ class Client:
         raise AssertionError(f"timed out waiting for {expected} client flag")
 
     def close(self) -> None:
-        try:
-            os.kill(self.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
-        deadline = time.monotonic() + 2
-        while time.monotonic() < deadline:
-            waited, _ = os.waitpid(self.pid, os.WNOHANG)
-            if waited == self.pid:
-                break
-            time.sleep(0.02)
-        else:
+        # Close the terminal first: on macOS a program cannot exit, even after
+        # SIGKILL, while its terminal holds output that nobody reads.
+        os.close(self.master)
+        for action in (signal.SIGTERM, signal.SIGKILL):
             try:
-                os.kill(self.pid, signal.SIGKILL)
+                os.kill(self.pid, action)
             except ProcessLookupError:
                 pass
-            os.waitpid(self.pid, 0)
-        os.close(self.master)
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                if os.waitpid(self.pid, os.WNOHANG)[0] == self.pid:
+                    return
+                time.sleep(0.02)
+        raise AssertionError(f"tmux client {self.pid} did not exit after SIGKILL")
 
 
 class NavigationTest(InterruptibleTest):
@@ -562,17 +565,6 @@ class AppRoutingFixture(InterruptibleTest):
         self.client.pump(0.2)
         return pane, log
 
-
-class ClickRoutingTest(AppRoutingFixture):
-    """Check which layer receives a Ctrl-click in an isolated real tmux client."""
-
-    def setUp(self) -> None:
-        super().setUp()
-        # Two presses at one cell within tmux's double-click time (300 ms by
-        # default) make the second a SecondClick event, so each click waits
-        # that long out first.
-        self.double_click_wait = 0.35
-
     def position(self, pane: str, needle: str) -> tuple[int, int]:
         """Return the 1-based client cell of the middle of needle's first row."""
         left, top, status, where = self.tmux(
@@ -588,9 +580,22 @@ class ClickRoutingTest(AppRoutingFixture):
             status_lines = 1 if status == "on" else int(status) if status.isdigit() else 0
         row_offset = int(top) + status_lines
         for row, line in enumerate(self.tmux("capture-pane", "-p", "-t", pane).stdout.splitlines()):
+            # tmux keeps a tab as one character; the screen shows its columns.
+            line = line.expandtabs()
             if needle in line:
                 return int(left) + line.index(needle) + len(needle) // 2 + 1, row_offset + row + 1
         raise AssertionError(f"{needle!r} is not on the pane")
+
+
+class ClickRoutingTest(AppRoutingFixture):
+    """Check which layer receives a Ctrl-click in an isolated real tmux client."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        # Two presses at one cell within tmux's double-click time (300 ms by
+        # default) make the second a SecondClick event, so each click waits
+        # that long out first.
+        self.double_click_wait = 0.35
 
     def records(self) -> list[list[str]]:
         """Every complete follow-click record so far, as its fields."""
@@ -745,8 +750,8 @@ class PressedKeyTest(AppRoutingFixture):
         command = ("split-window", "-d", flag, "-t", pane, "-P", "-F", "#{pane_id}", "sleep 60")
         return self.tmux(*command).stdout.strip()
 
-    def copied(self) -> str:
-        """Press Ctrl-C and return the text that reaches the terminal's clipboard."""
+    def clipboard(self) -> str:
+        """Return the next text that reaches the terminal's clipboard."""
         client = self.client
         assert client is not None
         output = bytearray()
@@ -756,9 +761,26 @@ class PressedKeyTest(AppRoutingFixture):
             output.extend(client.pump(0.02))
             return clipboard.search(output) is not None
 
-        client.send(b"\x03")
         wait_until(arrived, "copied text on its way to the terminal")
         return base64.b64decode(clipboard.findall(output)[-1]).decode()
+
+    def copied(self) -> str:
+        """Press Ctrl-C and return the text that reaches the terminal's clipboard."""
+        assert self.client is not None
+        self.client.send(b"\x03")
+        return self.clipboard()
+
+    def click(self, pane: str, text: str, times: int = 1) -> None:
+        """Click TEXT in PANE, apart from the click before it.
+
+        Presses within tmux's double-click time (300 ms) are one series, and the
+        second and third of it run other bindings.
+        """
+        assert self.client is not None
+        self.client.pump(0.35)
+        column, row = self.position(pane, text)
+        place = f"{column};{row}"
+        self.press(*[f"\x1b[<0;{place}M\x1b[<0;{place}m".encode()] * times)
 
     def test_shift_and_arrows_select_in_copy_mode(self) -> None:
         left, right, up, down = (b"\x1b[1;2" + key for key in (b"D", b"C", b"A", b"B"))
