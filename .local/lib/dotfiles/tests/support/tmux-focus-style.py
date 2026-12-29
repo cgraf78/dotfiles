@@ -3266,6 +3266,10 @@ class LeafStyleTest(InterruptibleTest):
             lambda: self.global_option("@test_attached") == client.tty,
             f"{client.tty}'s attach hooks to finish",
         )
+        # Output that still waits for this terminal opens the same gap: tmux
+        # can write it in one server loop with the resize, and then draws the
+        # client at the bad size before the guard's second step.
+        client.settle()
 
     def assert_refused(self, victim: Client, healthy: Client | None, window: str) -> None:
         """The oversized client exits cleanly and nothing else changes.
