@@ -885,6 +885,7 @@ class PressedKeyTest(AppRoutingFixture):
         for name, mouse, screen, keys in (
             ("sh-shell", False, enter, b"\x1b[A" * 3 + b"\x1b[B" * 3),
             ("claude", False, enter, b""),
+            ("tmux", False, enter, b""),
             ("sh-shell", False, "", b""),
         ):
             with self.subTest(pane=name, full_screen=bool(screen)):
@@ -897,6 +898,12 @@ class PressedKeyTest(AppRoutingFixture):
                 if keys:
                     self.assert_gets(log, keys)
                 self.assertEqual(keys, log.read_bytes())
+        with self.subTest(pane="synchronized"):
+            pane, log = self.app("sh-shell", mouse=False, before=enter)
+            self.split(pane, "-h")
+            self.tmux("set-option", "-w", "-t", pane, "synchronize-panes", "on")
+            self.press(up, down)
+            self.assertEqual(b"", log.read_bytes())
         with self.subTest(pane="with the mouse"):
             _, log = self.app("sh-shell", mouse=True, before=enter)
             self.press(up, down)
