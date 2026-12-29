@@ -4,8 +4,10 @@ import io
 import itertools
 import json
 import os
+import shutil
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -21,6 +23,7 @@ from agent_ps import main, mux, processes  # noqa: E402
 from tmux_paths import short_temporary_parent  # noqa: E402
 
 NOW = 2_000_000
+GUARD = shutil.which("agent-hook-session-start")
 CLIENT = r"""
 import json, os, sys, time
 from pathlib import Path
@@ -83,6 +86,7 @@ class ReportTest(unittest.TestCase):
         self.bin.mkdir()
         (self.proc / "net").mkdir(parents=True)
         (self.proc / "net/unix").write_text("header\n")
+        (self.proc / "stat").write_text("btime 1000000\n")
         self.cfg = {"sessions": {}, "sockets": {}}
         env = {
             "HOME": str(self.home),
@@ -120,6 +124,8 @@ class ReportTest(unittest.TestCase):
         (path / "status").write_text(f"Name:\t{program}\nVmRSS: {rss} kB\nVmSwap: {swap} kB\n")
         (path / "cmdline").write_bytes((cmd or program).encode() + b"\0")
         (path / "comm").write_text(program + "\n")
+        (path / "environ").touch()
+        (path / "cwd").symlink_to(self.home)
         (path / "exe").symlink_to("/bin/" + program.split(":")[0])
         return path
 
@@ -558,6 +564,302 @@ class ReportTest(unittest.TestCase):
         self.assertIn("standalone", self.check())
         self.assertEqual(self.check("--check"), "")
 
+    def test_installed_integrations(self):
+        if not GUARD:
+            self.skipTest("AgentGuard is not installed on PATH")
+        integrations = Path(GUARD).resolve().parents[1] / "share/agentguard/integrations"
+        actual = {
+            d.name for d in integrations.iterdir() if d.is_dir() and not d.name.startswith("_")
+        }
+        self.assertEqual(actual, {s.programs[0] for s in processes.AGENTS if s.reader})
+
+    def transcript_fixture(self, kind, pid, size, age):
+        """Tie one synthetic transcript to one process using the program's public format."""
+        process = self.proc / str(pid)
+        sid = f"sample-{pid}"
+        if kind == "claude":
+            return self.session(pid, size, age)
+        if kind == "codex":
+            path = self.home / f".codex/sessions/rollout-{pid}.jsonl"
+        if kind == "pi":
+            path = self.home / f".pi/agent/sessions/--garden--/2026-03-02T10-00-00-000Z_{sid}.jsonl"
+        if kind == "muse":
+            path = self.home / f"garden/plot-{pid}/notes.jsonl"
+            (process / "fd/6").symlink_to(self.file(path.with_suffix(".lock"), 0, 0))
+        if kind == "grok":
+            folder = self.home / ".grok"
+            folder.mkdir(exist_ok=True)
+            registry = folder / "active_sessions.json"
+            rows = json.loads(registry.read_text()) if registry.exists() else []
+            rows.append(
+                dict(pid=pid, session_id=sid, cwd="/garden", opened_at="1970-01-14T12:00:00Z")
+            )
+            registry.write_text(json.dumps(rows))
+            return self.file(folder / f"sessions/%2Fgarden/{sid}/updates.jsonl", size, age)
+        if kind == "opencode":
+            path = self.home / ".local/share/opencode/opencode.db"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with (process / "cmdline").open("ab") as stream:
+                stream.write(f"run\0--session\0ses_{pid}\0".encode())
+            connection = sqlite3.connect(path)
+            try:
+                with connection:
+                    for table in ("message", "part"):
+                        connection.execute(
+                            f"CREATE TABLE IF NOT EXISTS {table} "
+                            "(session_id TEXT, data TEXT,time_updated INTEGER)"
+                        )
+                        connection.execute(
+                            f"INSERT INTO {table} VALUES (?,zeroblob(?),?)",
+                            (f"ses_{pid}", size // 2, (NOW - age) * 1000),
+                        )
+            finally:
+                connection.close()
+            (process / "fd/4").symlink_to(path)
+            return path
+        (process / "fd/4").symlink_to(path)
+        return self.file(path, size, age)
+
+    def test_every_agent_by_node_two_at_once(self):
+        """Other sessions must not affect byte counts, modification times or status."""
+        self.install("herdr")
+        for i, kind in enumerate(("claude", "codex", "grok", "muse", "opencode", "pi")):
+            for offset in (0, 1):
+                pid = 100 + 2 * i + offset
+                self.process(pid, "node", cmd=f"node\0/apps/{kind}.js")
+                self.pane(f"set-{pid}", pid, kind=kind, status="done")
+                self.transcript_fixture(kind, pid, 2000 if offset else 200, 15 if offset else 90000)
+        rows = self.rows("--check", "--transcript-gb", "0.000001")
+        self.assertEqual(len(rows), 12)
+        for row in rows:
+            with self.subTest(agent=row["agent"], pid=row["pid"]):
+                big = row["pid"] % 2
+                self.assertEqual(row["transcript_bytes"], 2000 if big else 200)
+                self.assertEqual(row["activity_seconds"], 15 if big else 90000)
+                self.assertEqual(row["reasons"], ["transcript"] if big else ["idle"])
+
+    def test_unbound_sessions_remain_unknown(self):
+        self.install("herdr")
+        for pid, kind in enumerate(("claude", "codex", "grok", "muse", "opencode", "pi"), 40):
+            self.process(pid, kind)
+            self.pane(f"wild-{pid}", pid, kind=kind, status="idle")
+        rows = self.rows(code=1)  # The expected Claude and Codex metadata is missing.
+        self.assertEqual(len(rows), 6)
+        for row in rows:
+            self.assertIsNone(row["activity_seconds"])
+            self.assertIsNone(row["transcript_bytes"])
+            self.assertEqual(row["reasons"], [])
+
+    def test_pi_exact_flags_only_in_one_shot_mode(self):
+        process = self.process(20, "pi")
+        path = self.transcript_fixture("pi", 20, 200, 15)
+        (process / "fd/4").unlink()
+        self.file(path.with_name("newer.jsonl"), 500, 0)
+        for args, expected in (
+            (["--print", "--session", str(path)], 200),
+            (["--session-id", "sample-20", "-p"], 200),
+            (["--print", "--session-id", "sample"], None),
+            (["--session", str(path)], None),
+            (["--print", "--no-session", "--session-id", "sample-20"], None),
+            (["--print", "--", "--session-id", "sample-20"], None),
+            (["--print", "--fork", str(path)], None),
+        ):
+            with self.subTest(args=args):
+                (process / "cmdline").write_bytes(b"pi\0" + "\0".join(args).encode())
+                self.assertEqual(self.rows()[0]["transcript_bytes"], expected)
+
+    def test_paired_clients_in_different_process_groups(self):
+        parent = self.process(20, "muse")
+        self.process(21, "muse", parent=20)
+        transcript = self.transcript_fixture("muse", 21, 750, 700)
+        self.assertEqual(len(self.rows()), 2)
+        (parent / "fd/9").symlink_to(self.file(transcript.with_suffix(".log"), 25, 10))
+        rows = self.rows()
+        self.assertEqual([(row["pid"], row["transcript_bytes"]) for row in rows], [(20, 750)])
+
+    def test_pi_uses_only_the_agents_storage_override(self):
+        client = self.process(20, "pi", cmd="pi\0-p\0--session-id\0sample-20")
+        self.transcript_fixture("pi", 20, 100, 30)
+        (client / "fd/4").unlink()
+        elsewhere = self.home / "custom"
+        (client / "environ").write_bytes(
+            os.fsencode(f"PI_CODING_AGENT_SESSION_DIR={elsewhere}") + b"\0"
+        )
+        self.assertIsNone(self.rows()[0]["transcript_bytes"])
+        self.file(elsewhere / "2026-03-02T10-00-00-000Z_sample-20.jsonl", 600, 10)
+        self.assertEqual(self.rows()[0]["transcript_bytes"], 600)
+
+    def test_grok_fractional_registration_and_encoded_cwd(self):
+        self.process(20, "grok")
+        file = self.transcript_fixture("grok", 20, 200, 15)
+        registry = self.home / ".grok/active_sessions.json"
+        (entry,) = json.loads(registry.read_text())
+        entry.update(cwd="/tiny garden", opened_at="1970-01-14T12:00:00.123456789Z")
+        registry.write_text(json.dumps([entry]))
+        file.parent.parent.rename(file.parent.parent.with_name("%2Ftiny%20garden"))
+        self.assertEqual(self.rows()[0]["transcript_bytes"], 200)
+
+    def test_late_fork_does_not_select_old_database_session(self):
+        client = self.process(20, "opencode")
+        self.transcript_fixture("opencode", 20, 200, 15)
+        with (client / "cmdline").open("ab") as stream:
+            stream.write(b"--model\0tiny\0--fork\0")
+        self.assertIsNone(self.rows()[0]["transcript_bytes"])
+
+    def test_changing_database_is_unknown(self):
+        self.process(20, "opencode")
+        self.transcript_fixture("opencode", 20, 200, 15)
+        with patch("agent_ps.sessions._stable", side_effect=[(1,), (2,)]):
+            self.assertIsNone(self.rows()[0]["activity_seconds"])
+
+    def test_launcher_cannot_keep_a_vanished_child_binding(self):
+        self.process(20, "claude")
+        child = self.process(21, "claude", parent=20, group=20)
+        self.session(21)
+        original = Path.read_bytes
+
+        def exit_after_record(path):
+            data = original(path)
+            if path.name == "21.json":
+                child.rename(self.home / "gone")
+            return data
+
+        with patch.object(Path, "read_bytes", exit_after_record):
+            self.assertIsNone(self.rows(code=1)[0]["activity_seconds"])
+
+    def test_database_with_two_matching_layouts_is_ambiguous(self):
+        self.process(20, "opencode")
+        db = self.transcript_fixture("opencode", 20, 200, 15)
+        connection = sqlite3.connect(db)
+        try:
+            with connection:
+                for table in ("message", "part"):
+                    connection.execute(f"CREATE TABLE session_{table} AS SELECT * FROM {table}")
+        finally:
+            connection.close()
+        self.assertIsNone(self.rows()[0]["activity_seconds"])
+
+    def test_jsonl_without_a_matching_lock_is_unknown(self):
+        pid = self.process(20, "muse")
+        self.transcript_fixture("muse", 20, 200, 100)
+        (pid / "fd/6").unlink()
+        self.assertIsNone(self.rows()[0]["transcript_bytes"])
+
+    def test_child_fork_cannot_inherit_wrapper_selector(self):
+        parent = self.process(20, "bash", cmd="bash\0/bin/pi\0-p\0--session-id\0sample-20")
+        self.process(21, "pi", parent=20, group=20, cmd="pi\0-p\0--fork\0sample-20")
+        self.transcript_fixture("pi", 20, 400, 100)
+        (parent / "fd/4").unlink()
+        self.assertIsNone(self.rows()[0]["transcript_bytes"])
+
+    def test_wrapper_only_storage_flag_is_not_proof(self):
+        folder = self.home / "copy"
+        self.file(folder / "2026-03-02T10-00-00-000Z_copy.jsonl", 400, 100)
+        self.process(
+            20, "bash", cmd=f"bash\0/tools/pi\0-p\0--session-id\0copy\0--session-dir\0{folder}"
+        )
+        self.process(21, "pi", parent=20, group=20)
+        self.assertIsNone(self.rows()[0]["activity_seconds"])
+
+    def test_wrapper_and_child_disagree_on_session_storage(self):
+        self.process(20, "bash", cmd="bash\0/tools/pi\0-p\0--session-id\0sample-20")
+        child = self.process(21, "pi", parent=20, group=20, cmd="pi\0-p\0--session-id\0sample-20")
+        self.transcript_fixture("pi", 20, 100, 30)
+        (self.proc / "20/fd/4").unlink()
+        (child / "environ").write_bytes(b"PI_CODING_AGENT_SESSION_DIR=/other\0")
+        self.assertIsNone(self.rows()[0]["activity_seconds"])
+
+    def test_unrelated_open_files_are_never_statted(self):
+        proc = self.process(20, "codex")
+        self.transcript_fixture("codex", 20, 200, 30)
+        fd = proc / "fd/6"
+        fd.symlink_to(self.home / "unrelated.jsonl")
+        original = os.stat
+
+        def guarded(path, *args, **kwargs):
+            if path == str(fd):
+                self.fail("unrelated file reached")
+            return original(path, *args, **kwargs)
+
+        with patch.object(os, "stat", guarded):
+            self.assertEqual(self.rows()[0]["transcript_bytes"], 200)
+
+    def test_wrapper_with_nonexec_child_counts_once(self):
+        self.process(20, "bash", cmd="bash\0/tools/pi")
+        self.process(21, "pi", parent=20, group=20)
+        self.transcript_fixture("pi", 21, 320, 15)
+        rows = self.rows()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["transcript_bytes"], 320)
+
+    def test_pi_ambiguous_id_or_prefix(self):
+        client = self.process(20, "pi", cmd="pi\0-p\0--session-id\0sample-20")
+        log = self.transcript_fixture("pi", 20, 100, 30)
+        (client / "fd/4").unlink()
+        self.file(log.parent.with_name("second") / log.name, 400, 0)
+        self.assertIsNone(self.rows()[0]["transcript_bytes"])
+
+    def test_ambiguous_or_future_grok_registration(self):
+        self.process(20, "grok")
+        self.transcript_fixture("grok", 20, 200, 15)
+        registry = self.home / ".grok/active_sessions.json"
+        (entry,) = json.loads(registry.read_text())
+        registry.write_text(json.dumps([entry, dict(entry, session_id="other")]))
+        self.assertIsNone(self.rows()[0]["transcript_bytes"])
+        registry.write_text(json.dumps([dict(entry, opened_at="2099-01-14T12:00:00Z")]))
+        self.assertIsNone(self.rows()[0]["transcript_bytes"])
+
+    def test_muse_two_open_files_are_ambiguous(self):
+        process = self.process(20, "muse")
+        self.transcript_fixture("muse", 20, 200, 15)
+        self.process(21, "muse")
+        other = self.transcript_fixture("muse", 21, 600, 10)
+        (process / "fd/5").symlink_to(other)
+        (process / "fd/7").symlink_to(other.with_suffix(".lock"))
+        sizes = {r["pid"]: r["transcript_bytes"] for r in self.rows()}
+        self.assertEqual(sizes, {20: None, 21: 600})
+
+    def test_grok_registry_rejects_reused_pid(self):
+        self.process(20, "grok")
+        self.transcript_fixture("grok", 20, 200, 15)
+        (self.proc / "stat").write_text("btime 1500000\n")
+        self.assertIsNone(self.rows()[0]["activity_seconds"])
+
+    def test_opencode_uses_only_matching_rows_without_writing(self):
+        process = self.process(20, "opencode")
+        db = self.transcript_fixture("opencode", 20, 200, 15)
+        before = db.stat()
+        self.assertEqual(self.rows()[0]["transcript_bytes"], 200)
+        self.assertEqual(list(db.parent.iterdir()), [db])
+        self.assertEqual(before.st_mtime_ns, db.stat().st_mtime_ns)
+        (process / "cmdline").write_bytes(b"opencode\0--session\0ses_20")
+        self.assertIsNone(self.rows()[0]["transcript_bytes"])
+        (process / "cmdline").write_bytes(b"opencode\0run\0-s\0ses_20")
+        for table in ("message", "part"):
+            with sqlite3.connect(db) as connection:
+                connection.execute(f"ALTER TABLE {table} RENAME TO session_{table}")
+            connection.close()
+        self.assertEqual(self.rows()[0]["transcript_bytes"], 200)
+        db.with_name("opencode.db-wal").write_bytes(b"pending")
+        self.assertIsNone(self.rows()[0]["activity_seconds"])
+
+    def test_wrapper_and_renamed_processes(self):
+        self.process(21, "bun", cmd="bun\0run\0/app/pi.ts")
+        self.process(22, "bash", cmd="/bin/bash\0/app/grok")
+        self.process(23, "helper", cmd="renamed")
+        (self.proc / "23/exe").unlink()
+        (self.proc / "23/exe").symlink_to("/opt/tools/opencode")
+        self.process(24, "node", cmd="node\0/app/node_modules/pi-coding-agent/dist/cli.js")
+        self.process(25, "node", cmd="node\0/app/tool.js\0pi")
+        self.assertEqual([r["agent"] for r in self.rows()], ["Pi", "Grok", "OpenCode", "Pi"])
+
+    def test_no_session_inference_from_child_tool(self):
+        self.process(20, "pi")
+        child = self.process(21, "cat", parent=20)
+        other = self.file(self.home / ".pi/agent/sessions/demo/other.jsonl", 500, 600)
+        (child / "fd/4").symlink_to(other)
+        self.assertIsNone(self.rows()[0]["transcript_bytes"])
+
     def test_muse_reports_memory_without_guessing_activity(self):
         self.process(20, "muse", rss=9000000)
         (row,) = self.rows("--check")
@@ -665,7 +967,7 @@ class ReportTest(unittest.TestCase):
     def test_missing_rollout(self):
         self.process(20, "codex")
         self.assertIn("0.0 GB", self.check(code=1))
-        self.assertIn("Codex rollout unavailable", self.errors)
+        self.assertIn("Codex session or transcript unavailable", self.errors)
 
     def test_child_exits_during_measurement(self):
         self.process(20)
