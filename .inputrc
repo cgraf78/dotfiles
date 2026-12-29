@@ -14,6 +14,13 @@
 "\e[I": ""
 "\e[O": ""
 
+# Ignore every other key without a binding, such as Shift-Enter or F5, instead
+# of typing the end of its sequence. Older readlines lack the function (and
+# this test), and would lose their bindings below Esc [ to an unknown one.
+$if version >= 8.0
+"\e[": skip-csi-sequence
+$endif
+
 # Ctrl+arrow word navigation
 "\e[1;5C": forward-word
 "\e[1;5D": backward-word

@@ -1852,6 +1852,29 @@ if command -v tmux >/dev/null 2>&1; then
     restore_tmux capture-pane -p -t "$1" | awk -v cmd="$2" '
       { sub(/[ \t]+$/, "") } seen { print; exit } $0 ~ /^[bz]p[0-9]+> / && substr($0, index($0, " ") + 1) == cmd { seen = 1 }'
   }
+  # restore_typed PANE KEYS... types KEYS and Enter, and sets restore_output to
+  # the last line of what the command wrote.
+  restore_typed() {
+    local pane=$1 keys
+    shift
+    restore_wait "$pane" "$restore_tag$restore_n>"
+    for keys in "$@"; do restore_tmux send-keys -t "$pane" -l "$keys"; done
+    restore_tmux send-keys -t "$pane" Enter
+    restore_n=$((restore_n + 1))
+    restore_wait "$pane" "$restore_tag$restore_n>"
+    restore_output=$(restore_tmux capture-pane -p -t "$pane" |
+      awk -v prompt="$restore_tag$restore_n>" '
+        { sub(/[ \t]+$/, "") } $0 == prompt { print last; exit } { last = $0 }')
+  }
+  # Shift-Enter, Ctrl-; , Page Up, Shift-Page Up, F5, Insert, Shift-F3,
+  # Ctrl-Shift-M, a mouse report, F1
+  unbound_keys=($'\e[13;2u' $'\e[59;5u' $'\e[5~' $'\e[5;2~' $'\e[15~' $'\e[2~' $'\e[1;2R'
+    $'\e[109;6u' $'\e[<0;10;5M' $'\eOP')
+  unbound_line=()
+  for unbound_key in "${unbound_keys[@]}"; do unbound_line+=("$unbound_key" x); done
+  skips_unbound_keys() {
+    [[ $1 == zsh ]] || ((BASH_VERSINFO[0] > 4))
+  }
   cat >"$restore_home/drop" <<'EOF'
 #!/bin/sh
 # Turn on what a remote tmux does, draw on the alternate screen, and die.
@@ -1980,6 +2003,25 @@ EOF
       restore_run "$restore_pane" ':'
       _assert_eq "restore ($restore_shell): focus reports at the prompt do not ring" \
         0 "$(restore_tmux display -p -t "$restore_pane" '#{window_bell_flag}')"
+      if skips_unbound_keys "$restore_shell"; then
+        restore_typed "$restore_pane" 'echo line ' "${unbound_line[@]}"
+        _assert_eq "keys ($restore_shell): a key without a binding leaves the line alone" \
+          'line xxxxxxxxxx' "$restore_output"
+      else
+        _pass "keys ($restore_shell): readline before 8.0 cannot skip unknown keys"
+      fi
+      restore_typed "$restore_pane" 'xecho deleted' $'\e[H' $'\e[3~'
+      _assert_eq "keys ($restore_shell): Delete removes the character at the cursor" \
+        deleted "$restore_output"
+      restore_typed "$restore_pane" 'xx echo word' $'\e[H' $'\e[3;5~'
+      _assert_eq "keys ($restore_shell): Ctrl-Delete removes the word at the cursor" \
+        word "$restore_output"
+      # Ctrl-Right stops behind the word in readline, and at the next one in zsh.
+      ctrl_arrow_words='one 1two2 three'
+      [[ $restore_shell == zsh ]] && ctrl_arrow_words='one 1two 2three'
+      restore_typed "$restore_pane" 'echo one two three' $'\e[1;5D' $'\e[1;5D' 1 $'\e[1;5C' 2
+      _assert_eq "keys ($restore_shell): Ctrl-Left and Ctrl-Right go by words" \
+        "$ctrl_arrow_words" "$restore_output"
     done
   else
     _fail "restore: private tmux server started"
