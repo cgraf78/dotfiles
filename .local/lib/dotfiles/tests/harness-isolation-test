@@ -1046,9 +1046,15 @@ _assert_file_missing x "$0.missing"|_assert_file_missing x "$0"
 _assert_file_content x "$(cat "$0")" "$0"|_assert_file_content x a "$0"
 CHECKS
 _pass "a failed check fails its suite"
-check_status=0
-_with_timeout 20 sh -c 'exit 7' || check_status=$?
-_assert_exit "a command with a time limit runs and keeps its status" 7 "$check_status"
+# Android hides other processes from an app, so there Dot's helper cannot prove
+# that it left none behind and answers 125 for every command.
+if [[ $(uname -o 2>/dev/null) == Android ]]; then
+  printf '  SKIP: a command with a time limit needs a process list Android does not give\n'
+else
+  check_status=0
+  _with_timeout 20 sh -c 'exit 7' || check_status=$?
+  _assert_exit "a command with a time limit runs and keeps its status" 7 "$check_status"
+fi
 
 for source_residue in "${SOURCE_ABSENT_RESIDUE[@]}"; do
   _assert_file_missing "harness runtime: leaves no $source_residue in source HOME" \
