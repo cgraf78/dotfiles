@@ -138,6 +138,12 @@ bindkey '\e[1;5C' forward-word
 bindkey -M vicmd '\e[1;5D' backward-word
 bindkey -M vicmd '\e[1;5C' forward-word
 
+# Delete and Ctrl-Delete, as readline has them by default.
+bindkey '\e[3~' delete-char
+bindkey '\e[3;5~' kill-word
+bindkey -M vicmd '\e[3~' delete-char
+bindkey -M vicmd '\e[3;5~' kill-word
+
 # Swallow focus-in/out reports. A program that dies without cleaning up (the
 # remote tmux of a dropped ssh session) can leave focus reporting on, and the
 # line editor would beep at the report every pane or window switch sends.
@@ -146,6 +152,33 @@ bindkey -M vicmd '\e[1;5C' forward-word
 __term_ignore_report() { :; }
 zle -N __term_ignore_report
 for _key in '\e[I' '\e[O'; do
+  bindkey "$_key" __term_ignore_report
+  bindkey -M vicmd "$_key" __term_ignore_report
+done
+
+# Ignore keys that have no binding, such as Shift-Enter, Page Up, or F5. They
+# start with Esc, which leaves vi insert mode, and the rest then ran as vi
+# commands: Shift-Enter emptied the line. zsh runs the longest binding that
+# matches, so keys with one of their own never get here.
+# The rest may take as long to arrive as zsh waits for a longer binding (0.4 s).
+__term_ignore_key() {
+  local _char
+  read -rsk 1 -t 0.4 _char || return 0
+  # The Linux console sends F1 to F5 as Esc [ [ and a letter.
+  [[ $_char == '[' ]] && _char=
+  while [[ $_char != [@-~] ]] && read -rsk 1 -t 0.4 _char; do :; done
+}
+zle -N __term_ignore_key
+bindkey '\e[' __term_ignore_key
+# visual and viopp have keys of their own below Esc [, so zsh does not look
+# this one up in vicmd for them.
+for _keymap in vicmd visual viopp; do
+  bindkey -M "$_keymap" '\e[' __term_ignore_key
+done
+unset _keymap
+# F1 to F4. Not all of Esc O: typed by hand, that opens a line in vi mode. Only
+# a P, Q, R or S typed quickly behind it is lost.
+for _key in '\eOP' '\eOQ' '\eOR' '\eOS'; do
   bindkey "$_key" __term_ignore_report
   bindkey -M vicmd "$_key" __term_ignore_report
 done
