@@ -871,6 +871,25 @@ class PressedKeyTest(AppRoutingFixture):
                     self.assert_gets(log, key)
                     self.assertEqual(here, self.value("#{window_index}"))
 
+    def test_a_click_in_copy_mode_drops_the_selection_and_stays(self) -> None:
+        pane, _ = self.app("sh-shell", mouse=False)
+        for name, selected in (("with a selection", True), ("without one", False)):
+            with self.subTest(name):
+                self.tmux("copy-mode", "-t", pane)
+                self.tmux("send-keys", "-t", pane, "-X", "history-top")
+                if selected:
+                    self.press(b"\x1b[1;2C", b"\x1b[1;2C")
+                    self.assert_becomes("1", "#{selection_present}", pane)
+                self.click(pane, "plain")
+                self.assert_becomes("0", "#{selection_present}", pane)
+                self.assertEqual("copy-mode", self.mode(pane))
+        with self.subTest("from another pane"):
+            other = self.split(pane, "-v")
+            self.tmux("select-pane", "-t", other)
+            self.click(pane, "plain")
+            self.assert_becomes(pane, "#{pane_id}")
+            self.assertEqual("copy-mode", self.mode(pane))
+
     def test_ctrl_hjkl_go_to_the_next_pane_and_past_the_edge(self) -> None:
         for flag, back, forth in (
             ("-h", ("left", b"\x08"), ("right", b"\x0c")),
