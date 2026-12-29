@@ -16,7 +16,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agent_ps import main, mux, processes  # noqa: E402
+from tmux_paths import short_temporary_parent  # noqa: E402
 
 NOW = 2_000_000
 CLIENT = r"""
@@ -73,7 +75,7 @@ else:
 class ReportTest(unittest.TestCase):
     def setUp(self):
         # Unix socket path limits are shorter than some test runner roots.
-        fixture = tempfile.TemporaryDirectory(dir="/tmp" if os.access("/tmp", os.W_OK) else None)
+        fixture = tempfile.TemporaryDirectory(dir=short_temporary_parent())
         self.addCleanup(fixture.cleanup)
         self.home = Path(fixture.name).resolve()
         self.bin = self.home / "bin"
@@ -555,6 +557,13 @@ class ReportTest(unittest.TestCase):
         self.assertIsNone(row["activity_seconds"])
         self.assertIn("standalone", self.check())
         self.assertEqual(self.check("--check"), "")
+
+    def test_muse_reports_memory_without_guessing_activity(self):
+        self.process(20, "muse", rss=9000000)
+        (row,) = self.rows("--check")
+        self.assertEqual(row["agent"], "Muse")
+        self.assertEqual(row["reasons"], ["memory"])
+        self.assertIsNone(row["activity_seconds"])
 
     def test_tree_memory_and_custom_limit(self):
         self.process(20, rss=7812498)

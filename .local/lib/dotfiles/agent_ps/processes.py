@@ -20,6 +20,7 @@ PROGRAMS = {
     "aider": "Aider",
     "copilot": "Copilot",
     "grok": "Grok",
+    "muse": "Muse",
     "cursor-agent": "Cursor",
 }
 GONE = (FileNotFoundError, ProcessLookupError)
