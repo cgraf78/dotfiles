@@ -235,7 +235,6 @@ _nerd_run() (
   shift
   # shellcheck source=/dev/null
   . "$REAL_HOME/.config/shdeps/hooks.d/nerd-fonts.sh"
-  HOME=$_nerd_run_home
   shdeps_reinstall() { return 1; }
   shdeps_pkg_mgr() { printf 'apt\n'; }
   shdeps_warn() { printf '%s\n' "$*"; }
@@ -244,7 +243,7 @@ _nerd_run() (
   unzip() { [[ $download == font ]] && : >"${!#}/JetBrainsMonoNerdFont-Regular.ttf"; }
   fc-cache() { :; }
   _nerd_fonts_unneeded() { return 1; }
-  "$@"
+  HOME=$_nerd_run_home "$@"
 )
 _nerd_run_home=$(_tmpdir)
 _nerd_font_dir=$_nerd_run_home/.local/share/fonts/JetBrainsMono
