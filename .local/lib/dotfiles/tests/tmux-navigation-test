@@ -71,19 +71,16 @@ _assert_contains 'tmux navigation runtime forwards Ctrl-Tab to an editor pane' \
 _assert_contains 'tmux navigation runtime forwards Ctrl-Shift-Tab to an editor pane' \
   "send-keys Escape '[9;6u'" "$ctrl_shift_tab"
 _assert_eq 'tmux navigation runtime enables mouse integration' on "$mouse"
-# Pane navigation goes inward for editors and fzf; tab moves also go inward for
-# remote transports. Neither claims a plain shell.
+# Pane navigation, tab switches and tab moves go inward for editors and fzf, and
+# for remote transports only while the remote side uses the mouse. None claims a
+# plain shell.
 for owner in nvim vim fzf; do
   _assert_eq "tmux navigation pane detector hands keys to $owner" 1 \
     "$(detect is_pane_navigation_native "$owner")"
-  _assert_eq "tmux navigation tab-move detector hands keys to $owner" 1 \
-    "$(detect is_terminal_app_native "$owner")"
 done
-_assert_eq 'tmux navigation tab-move detector hands keys to ssh' 1 \
-  "$(detect is_terminal_app_native ssh)"
-for detector in is_pane_navigation_native is_terminal_app_native; do
-  _assert_eq "tmux navigation $detector leaves shells local" 0 \
-    "$(detect "$detector" bash)"
+for owner in bash ssh; do
+  _assert_eq "tmux navigation pane detector leaves $owner without a mouse local" 0 \
+    "$(detect is_pane_navigation_native "$owner")"
 done
 _assert_contains 'tmux navigation runtime keeps multi-window next-tab native' \
   '#{>:#{session_windows},1}' "$ctrl_tab"
@@ -340,7 +337,6 @@ source_filter() {
   printf '%s' "${program//\\\$/\$}"
 }
 pane_filter=$(source_filter is_pane_navigation)
-terminal_filter=$(source_filter is_terminal_app)
 _assert_contains 'tmux navigation source preserves the process fallback predicate' \
   'END { exit !found }' "$pane_filter"
 # shellcheck disable=SC2016 # Assert that the generated AWK keeps no escaped field token.
@@ -361,21 +357,9 @@ _assert_exit 'tmux navigation process fallback matches fzf behind a pipeline' 0 
 printf 'S+ nvim 39056 39056\n' | awk -v mouse=0 "$pane_filter"
 _assert_exit 'tmux navigation process fallback hands pane keys to a foreground editor' 0 "$?"
 
-_assert_contains 'tmux navigation tab-move fallback retains terminal-process matching' \
-  'END { exit !found }' "$terminal_filter"
 printf 'S+ bash 39056 39056\nS+ tmux: client 39056 39056\n' |
-  awk -v mouse=1 "$terminal_filter"
-_assert_exit 'tmux navigation tab moves route into a mouse-aware nested client' 0 "$?"
-printf 'S+ bash 39056 39056\nS+ tmux: client 39056 39056\n' |
-  awk -v mouse=0 "$terminal_filter"
-_assert_exit 'tmux navigation tab moves keep a non-mouse nested client local' 1 "$?"
-printf 'S+ bash 39056 39056\nS ssh 39100 39056\n' |
-  awk -v mouse=1 "$terminal_filter"
-_assert_exit 'tmux navigation tab moves keep a background transport local' 1 "$?"
-printf 'S+ nvim 39056 39056\n' | awk -v mouse=0 "$terminal_filter"
-_assert_exit 'tmux navigation tab moves go to a foreground editor' 0 "$?"
-printf 'S+ ssh 39056 39056\n' | awk -v mouse=0 "$terminal_filter"
-_assert_exit 'tmux navigation tab moves go into a foreground transport' 0 "$?"
+  awk -v mouse=0 "$pane_filter"
+_assert_exit 'tmux navigation keeps a non-mouse nested client local' 1 "$?"
 
 # Ctrl-V image paste: WezTerm's trigger key routes through each layer to
 # the innermost tmux. The PTY driver below proves the runtime routes; these
@@ -456,6 +440,16 @@ if command -v python3 >/dev/null 2>&1; then
     test_browser_links_go_to_termnav_and_file_links_stay; do
     _assert_contains "tmux navigation PTY tests Ctrl-click routing: $click_test" \
       "$click_test" "$pty_output"
+  done
+  for key_test in test_shift_and_arrows_select_in_copy_mode \
+    test_tab_keys_switch_and_move_tabs \
+    test_tab_keys_go_to_an_editor_and_a_remote_program \
+    test_ctrl_hjkl_go_to_the_next_pane_and_past_the_edge \
+    test_ctrl_hjkl_go_to_an_editor \
+    test_prefix_splits_and_moves_by_direction \
+    test_shift_enter_reaches_a_program_that_asked_for_nothing; do
+    _assert_contains "tmux navigation PTY tests pressed keys: $key_test" \
+      "$key_test" "$pty_output"
   done
   for paste_test in test_a_shell_pane_opens_the_receiver \
     test_an_editor_never_receives_the_trigger test_copy_mode_declines \
