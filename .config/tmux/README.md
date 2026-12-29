@@ -506,6 +506,14 @@ other conforming terminals without a custom extension. Intermediate tmux
 layers forward the private `User8` commit key. There is no terminal-specific
 parent fallback: unresolved ancestry is consumed instead of guessed.
 
+Ctrl-Backspace deletes the word before the cursor, also over ssh and in a
+nested tmux. A program that reads extended keys, such as Neovim, receives the
+key itself. A shell receives Ctrl-W. A full-screen program that does not read
+extended keys receives nothing, and neither do synchronized panes. The command
+prompt of tmux ignores the key. It needs tmux 3.5 or newer and a terminal that
+reports the key apart from Ctrl-h, as WezTerm does. A Herdr pane does not, so a
+tmux inside one still sees Ctrl-h.
+
 Alt-Shift-H/J/K/L uses the same ownership detection to move the current
 Neovim split or tmux pane one directional step. Termnav owns the guarded tmux
 swap and may walk arbitrary same-host tmux ancestry, but it never relays pane
