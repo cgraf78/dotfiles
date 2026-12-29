@@ -1053,6 +1053,51 @@ TMUX
     _assert_eq "karabiner: Ctrl+Shift+C invokes native copy in Sheprd and Ovis" \
       '["^sh\\.ovis\\.desktop$","^so\\.pen\\.herdr-gpui$"]' "$karabiner_terminal_copy"
 
+    # What a chord becomes in an app: Karabiner takes the first manipulator that
+    # matches, so a new rule only works above the general one it is taken from.
+    # Prints the result, or `raw` where no rule matches.
+    _karabiner_chord() {
+      jq -r --arg app "$1" --arg key "$2" --argjson mods "$3" '
+        def applies:
+          if .type == "frontmost_application_if"
+          then any(.bundle_identifiers[]; . as $id | $app | test($id))
+          elif .type == "frontmost_application_unless"
+          then any(.bundle_identifiers[]; . as $id | $app | test($id)) | not
+          else true end;
+        [
+          .profiles[]
+          | select(.name == "Windows (Dotfiles)")
+          | .complex_modifications.rules[].manipulators[]
+          | select(.from.key_code == $key)
+          | (.from.modifiers.mandatory // []) as $need
+          | (.from.modifiers.optional // []) as $may
+          | select(($need - $mods) == [])
+          | select(($may | index("any")) or ($mods - $need - $may) == [])
+          | select(all(.conditions[]?; applies))
+          | .to[0]
+          | if has("shell_command") then "command"
+            else ((.modifiers // []) + ($mods - $need) + [.key_code] | join("+")) end
+        ][0] // "raw"
+      ' "$karabiner_src"
+    }
+
+    # The general rules: Ctrl+Space is Cmd+Space, and Cmd with a number opens an
+    # app from the Dock. Terminals, virtual machines and remote desktops keep both.
+    while read -r karabiner_app karabiner_key karabiner_mods karabiner_want; do
+      _assert_eq "karabiner: $karabiner_mods + $karabiner_key in $karabiner_app" \
+        "$karabiner_want" "$(_karabiner_chord "$karabiner_app" "$karabiner_key" "$karabiner_mods")"
+    done <<'CHORDS'
+com.google.Chrome spacebar ["control"] command+spacebar
+com.apple.finder spacebar ["control"] command+spacebar
+com.microsoft.VSCode spacebar ["control","shift"] command+shift+spacebar
+com.github.wez.wezterm spacebar ["control"] raw
+com.apple.finder 3 ["command"] command
+com.apple.finder 4 ["command","option"] command
+com.apple.finder 5 ["command","control"] command
+com.github.wez.wezterm 4 ["command"] raw
+com.parallels.desktop.console 4 ["command"] raw
+CHORDS
+
     karabiner_ctrl_arrow_vscode_exemptions=$(
       jq -r '
         def vscode_bundle_ids:
