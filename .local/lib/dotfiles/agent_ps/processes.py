@@ -1,34 +1,26 @@
-"""Linux process identities, agent discovery and metadata-only measurements."""
+"""Linux process identities and metadata-only measurements."""
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import stat
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 
+from .sessions import AGENTS, PROFILES, Client, Handles, Probe, identify, name, paired_logs
+
+__all__ = ["AGENTS", "Inventory", "Process", "current", "measure", "name"]
+
 PROC = Path("/proc")
-PROGRAMS = {
-    "claude": "Claude",
-    "codex": "Codex",
-    "pi": "Pi",
-    "gemini": "Gemini",
-    "opencode": "OpenCode",
-    "aider": "Aider",
-    "copilot": "Copilot",
-    "grok": "Grok",
-    "muse": "Muse",
-    "cursor-agent": "Cursor",
-}
 GONE = (FileNotFoundError, ProcessLookupError)
 
 
 @dataclass(frozen=True)
 class Process:
-    """Only retain identity and classification, never arguments."""
+    """Retain identity and relevant session selectors, never prompt or command text."""
 
     pid: int
     parent: int
@@ -37,6 +29,7 @@ class Process:
     start: int
     agent: str = ""
     server: bool = False
+    options: dict[str, str] = field(default_factory=dict, repr=False, compare=False)
 
 
 def _stat(path: Path) -> tuple[bytes, list[bytes]]:
@@ -54,32 +47,18 @@ def current(proc: Process) -> bool:
         return False
 
 
-def _agent(path: Path) -> str:
-    """Recognize native clients and common script launchers, excluding utility modes."""
+def _agent(path: Path) -> tuple[str, dict[str, str]]:
+    """Recognize entry points, never program names mentioned later in a prompt."""
     with (path / "cmdline").open("rb") as stream:
         data = stream.read(4096)
         if os.path.basename(data.partition(b"\0")[0]) == b"codex":
-            # A long sequence of configuration overrides can precede the mode.
             data += stream.read(128 * 1024)
-    words = data.split(b"\0")
-    command = os.fsdecode(os.path.basename(words.pop(0)))
-    if words and (command in ("bun", "node", "nodejs") or command.startswith("python")):
-        script = Path(os.fsdecode(words.pop(0)))
-        command = script.stem if script.suffix in (".js", ".mjs", ".py") else script.name
-        if command == "cli" and "pi-coding-agent" in script.parts:
-            command = "pi"
-    first = 0
-    while first < len(words) and words[first] in (b"-c", b"--config"):
-        first += 2
-    if first < len(words) and words[first] in (
-        b"--version",
-        b"--help",
-        b"-h",
-        b"app-server",
-        b"mcp-server",
-    ):
-        return ""
-    return PROGRAMS.get(command, "")
+    args = [os.fsdecode(word) for word in data.rstrip(b"\0").split(b"\0")]
+    try:
+        executable = os.readlink(path / "exe")
+    except OSError:
+        executable = ""
+    return identify(args, executable)
 
 
 class Inventory:
@@ -89,6 +68,8 @@ class Inventory:
         self.by_pid: dict[int, Process] = {}
         self.children: dict[int, list[int]] = defaultdict(list)
         self.errors: list[str] = []
+        self.boot = _boot()
+        self.partners: dict[int, Path] = {}
 
     def scan(self) -> None:
         """Never inspect command lines belonging to another account."""
@@ -103,14 +84,16 @@ class Inventory:
                 if fields[0] == b"Z":
                     continue
                 pid = int(path.name)
+                agent, options = _agent(path)
                 proc = Process(
                     pid,
                     int(fields[1]),
                     int(fields[2]),
                     int(fields[4]),
                     int(fields[19]),
-                    _agent(path),
+                    agent,
                     comm == b"tmux: server",
+                    options,
                 )
                 self.by_pid[pid] = proc
                 self.children[proc.parent].append(pid)
@@ -119,14 +102,36 @@ class Inventory:
             except (ValueError, IndexError, OSError):
                 self.errors.append(f"cannot inspect process {path.name}")
 
+    def _paired(self, parent: Process, child: Process) -> bool:
+        """Join separate process groups only with an open log in the same directory."""
+        if PROFILES[parent.agent].handles != "paired":
+            return False
+        try:
+            logs = paired_logs(_files(PROC / str(child.pid)))
+            if len(logs) != 1:
+                return False
+            folder = next(iter(logs)).parent
+            if any(
+                p.parent == folder and p.suffix == ".log" for p in _files(PROC / str(parent.pid))
+            ):
+                self.partners[child.pid] = folder
+                return True
+        except OSError:
+            return False
+        return False
+
     def agents(self) -> list[Process]:
-        """Collapse direct launcher pairs in the same foreground group."""
+        """Collapse launcher pairs and processes sharing a verified session."""
         roots = []
         for proc in self.by_pid.values():
             if not proc.agent:
                 continue
             parent = self.by_pid.get(proc.parent)
-            if parent and parent.agent == proc.agent and parent.group == proc.group:
+            if (
+                parent
+                and parent.agent == proc.agent
+                and (parent.group == proc.group or self._paired(parent, proc))
+            ):
                 continue
             roots.append(proc)
         return roots
@@ -145,96 +150,42 @@ class Inventory:
         return members
 
 
-def name(value: object) -> str:
-    """Normalize optional labels for a single terminal line."""
-    if not isinstance(value, str):
-        return ""
-    return " ".join("".join(c if c.isprintable() else " " for c in value).split())[:60].rstrip()
-
-
-def _claude(home: Path, root: Process, tree: list[Process]) -> tuple[str, str, int, float]:
-    """Only use a session whose start ticks still identify the running client."""
-    config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or home / ".claude")
-    folder = config / "sessions"
-    owner = root
-    record = folder / f"{root.pid}.json"
+def _inspect(fd: str, target: Path) -> os.stat_result | None:
+    """Check for descriptor reuse around the metadata read."""
     try:
-        record.lstat()
-    except FileNotFoundError:
-        children = [
-            p
-            for p in tree
-            if p.parent == root.pid and p.agent == "Claude" and p.group == root.group
-        ]
-        if len(children) != 1:
-            raise ValueError("missing session") from None
-        owner = children[0]
-        record = folder / f"{owner.pid}.json"
-    if not stat.S_ISREG(record.lstat().st_mode):
-        raise ValueError("invalid session")
-    data = json.loads(record.read_bytes())
-    if (
-        not isinstance(data, dict)
-        or data.get("pid", owner.pid) != owner.pid
-        or str(data.get("procStart")) != str(owner.start)
-    ):
-        raise ValueError("session identity changed")
-    sid = data.get("sessionId")
-    if not isinstance(sid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", sid):
-        raise ValueError("invalid session identifier")
-    files = []
-    with os.scandir(config / "projects") as projects:
-        for project in projects:
-            if not project.is_dir(follow_symlinks=False):
-                continue
-            base = Path(project.path)
-            try:
-                info = (base / (sid + ".jsonl")).lstat()
-            except FileNotFoundError:
-                continue
-            if stat.S_ISREG(info.st_mode):
-                files.append((base / sid, info))
-    if len(files) != 1:
-        raise ValueError("missing or ambiguous transcript")
-    subagents, info = files[0]
-    latest = info.st_mtime
-    try:
-        mode = subagents.lstat().st_mode
-    except FileNotFoundError:
-        mode = 0
-    if stat.S_ISDIR(mode):
-        latest = max(latest, _latest(subagents))
-    if not current(owner):
-        raise ValueError("session owner changed")
-    return name(data.get("name")), name(data.get("status")).lower(), info.st_size, latest
+        if Path(os.readlink(fd)) == target:
+            info = os.stat(fd)
+            if stat.S_ISREG(info.st_mode) and Path(os.readlink(fd)) == target:
+                return info
+    except GONE:
+        pass
+    return None
 
 
-def _latest(folder: Path) -> float:
-    """Include nested activity without following links or reading transcripts."""
-    latest = 0.0
-    with os.scandir(folder) as entries:
-        for entry in entries:
-            if entry.is_dir(follow_symlinks=False):
-                latest = max(latest, _latest(Path(entry.path)))
-            elif entry.name.endswith(".jsonl") and entry.is_file(follow_symlinks=False):
-                latest = max(latest, entry.stat(follow_symlinks=False).st_mtime)
-    return latest
-
-
-def _rollouts(folder: Path, sessions: Path) -> list[os.stat_result]:
-    """Stat open files through their descriptors, skipping descriptors closed mid-scan."""
-    found = []
+def _files(folder: Path) -> Handles:
+    """Defer stat until a reader selects a candidate, avoiding unrelated mounts."""
+    found = {}
     with os.scandir(folder / "fd") as entries:
         for entry in entries:
             try:
                 target = Path(os.readlink(entry.path))
-                if target.is_relative_to(sessions) and target.match("rollout-*.jsonl"):
-                    info = os.stat(entry.path)
-                    if stat.S_ISREG(info.st_mode) and Path(os.readlink(entry.path)) == target:
-                        found.append(info)
+                if target.is_absolute() and target.suffix in (".jsonl", ".db", ".lock", ".log"):
+                    found[target] = partial(_inspect, entry.path, target)
             except GONE:
                 continue
     return found
+
+
+def _boot() -> float | None:
+    """Map kernel start ticks to the clock used by UTC registration timestamps."""
+    try:
+        with (PROC / "stat").open() as stream:
+            for line in stream:
+                if line.startswith("btime "):
+                    return float(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
 
 
 @dataclass
@@ -248,15 +199,25 @@ class Metrics:
     status: str = ""
 
 
+def _storage(pid: int, keys: tuple[str, ...]) -> dict[str, str]:
+    """Use only the declared storage paths, never inherited session identifiers."""
+    result = {}
+    if keys:
+        for item in (PROC / str(pid) / "environ").read_bytes().split(b"\0"):
+            key, _, value = item.partition(b"=")
+            if os.fsdecode(key) in keys:
+                result[os.fsdecode(key)] = os.fsdecode(value)
+    return result
+
+
 def measure(root: Process, index: Inventory, home: Path) -> Metrics | None:
-    """Keep partial measurements and report any unavailable expected data."""
+    """Gather Linux evidence separately from the portable session readers."""
+    spec = PROFILES[root.agent]
     result = Metrics()
-    tree = index.tree(root)
-    store = Path(os.environ.get("CODEX_HOME") or home / ".codex")
-    sessions = Path(os.path.realpath(store / "sessions")) if root.agent == "Codex" else None
-    rollouts = []
+    files = {}
+    owners = []
     missing = False
-    for proc in tree:
+    for proc in index.tree(root):
         path = PROC / str(proc.pid)
         try:
             fields = dict(
@@ -265,12 +226,27 @@ def measure(root: Process, index: Inventory, home: Path) -> Metrics | None:
             amount = sum(map(int, fields.values())) * 1024 if len(fields) == 2 else None
         except (OSError, ValueError):
             amount = None
+        client = proc == root or (
+            proc.parent == root.pid
+            and proc.agent == root.agent
+            and (proc.group == root.group or proc.pid in index.partners)
+        )
         try:
-            opened = _rollouts(path, sessions) if sessions is not None else []
+            opened = {}
+            if spec.handles == "tree" or (client and spec.handles):
+                opened = _files(path)
+                if spec.handles == "paired":
+                    opened = paired_logs(opened)
+                    if proc.pid in index.partners:
+                        opened = {
+                            p: i for p, i in opened.items() if p.parent == index.partners[proc.pid]
+                        }
         except OSError:
             opened = None
         if not current(proc):
             continue
+        if client:
+            owners.append(proc)
         if amount is None:
             result.memory = None
         elif result.memory is not None:
@@ -278,23 +254,43 @@ def measure(root: Process, index: Inventory, home: Path) -> Metrics | None:
         if opened is None:
             missing = True
         else:
-            rollouts.extend(opened)
-    if not current(root):
+            files.update(opened)
+    if not owners or not current(root):
         return None
-    if root.agent == "Claude":
-        try:
-            result.label, result.status, result.size, result.modified = _claude(home, root, tree)
-        except (ValueError, OSError, RecursionError):
-            if not current(root):
-                return None
-            index.errors.append(f"Claude session or transcript unavailable for PID {root.pid}")
-    if root.agent == "Codex" and rollouts and not missing:
-        result.size = max(f.st_size for f in rollouts)
-        result.modified = max(f.st_mtime for f in rollouts)
-    if not current(root):
-        return None
-    if root.agent == "Codex" and result.size is None:
-        index.errors.append(f"Codex rollout unavailable for PID {root.pid}")
+    errors = []
     if result.memory is None:
-        index.errors.append(f"memory unavailable for PID {root.pid}")
+        errors.append(f"memory unavailable for PID {root.pid}")
+    if missing:
+        errors.append(f"open files unavailable for PID {root.pid}")
+    elif spec.reader:
+        clients = [Client(p.pid, p.start, p.options) for p in owners]
+        probe = Probe(
+            home,
+            clients,
+            files,
+            index.boot,
+            os.sysconf("SC_CLK_TCK"),
+        )
+        try:
+            probe.storage = _storage(root.pid, spec.storage_keys)
+            agree = all(_storage(p.pid, spec.storage_keys) == probe.storage for p in owners[1:])
+            metadata = spec.reader(probe) if agree else None
+            if metadata and not all(current(p) for p in owners):
+                raise ValueError("session owner changed")
+            if metadata:
+                result.size, result.modified = metadata.size, metadata.modified
+                result.label, result.status = metadata.label, metadata.status
+        except (
+            ValueError,
+            TypeError,
+            OSError,
+            KeyError,
+            RecursionError,
+            AttributeError,
+            OverflowError,
+        ):
+            errors.append(f"{root.agent} session or transcript unavailable for PID {root.pid}")
+    if not current(root):
+        return None
+    index.errors.extend(errors)
     return result

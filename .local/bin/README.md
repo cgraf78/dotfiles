@@ -49,7 +49,8 @@ memory plus swap across its process tree, over 1 GB of transcript data,
 or idle or done with more than 24 hours since known activity. Choose
 limits with `--memory-gb`, `--transcript-gb` and `--idle-hours`.
 GB is decimal. A tree includes all descendants, so totals can overlap
-when one agent runs another. Sizes and activity use file metadata only.
+when one agent runs another. The report reads file metadata and numeric
+database aggregates. It never prints or loads conversation text into Python.
 
 `--json` returns an object with `agents` and `errors`. Each agent includes
 `pid`, `mux`, `session`, `socket`, `workspace`, `place`, `name`, `agent`,
@@ -59,6 +60,27 @@ an idle warning. Exit 0 means the report completed, even with findings.
 Exit 1 means a requested tool was missing or the report was incomplete.
 For example, `agent-ps --check --session sketch --idle-hours 12 --json`
 uses a shorter idle limit for one session.
+
+### Session measurements
+
+The report never chooses the newest file in a directory. A missing or
+ambiguous session match leaves the measurements unknown. Session flags
+alone cannot identify the current chat in an interactive client that can
+switch sessions.
+
+| Agent | Size and last activity |
+|---|---|
+| Claude Code | Match the process start time to its session record. Measure the main transcript and include subagent changes in the activity time. |
+| Codex | Use the largest open rollout for size and the newest open rollout for activity. |
+| Grok | Match one active registration to the PID and its lifetime. Measure the registered working directory's update log. Long directories with hashed names are unsupported. |
+| Muse | Require a single open JSONL log with a companion lock. Ambiguous handles leave the session unknown. |
+| OpenCode | For a one-shot `run --session ID`, sum the stored message and part bytes and take their latest update for that ID only. An interactive session, changing database or nonempty write-ahead log or journal leaves both values unknown. |
+| Pi | Use a unique open session file, or an explicit absolute JSONL path or full session ID in print or JSON mode. A picker, prefix or switchable launch flag alone is insufficient. |
+
+Gemini, Aider, Copilot and Cursor have memory and terminal status only.
+Status comes from the terminal or a verified Claude record. An old
+timestamp alone cannot mark a working agent idle. AgentGuard is optional
+and is used only by a test to compare supported integrations.
 
 The `dot` command itself is not tracked here: Shdeps installs the standalone
 Dot release and links its entry point into `~/.local/bin`.
