@@ -1,3 +1,4 @@
+.local/lib/dotfiles/tests/agent-ps-test
 .local/lib/dotfiles/tests/agent-rules-adapter-test
 .local/lib/dotfiles/tests/agent-rules-test
 .local/lib/dotfiles/tests/base-profile-boundary-test

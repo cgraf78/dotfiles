@@ -1,0 +1,16 @@
+#!/usr/bin/env python3
+"""Show local coding agents and their resource use."""
+
+import sys
+
+sys.dont_write_bytecode = True
+if sys.version_info < (3, 9):  # noqa: UP036 - guard the runtime selected by PATH.
+    sys.exit("agent-ps requires Python 3.9 or newer.")
+
+from pathlib import Path  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib/dotfiles"))
+from agent_ps import main  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
