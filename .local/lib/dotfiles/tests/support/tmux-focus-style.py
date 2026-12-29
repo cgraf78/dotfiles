@@ -30,7 +30,7 @@ from unittest.mock import Mock, patch
 import tmux_version
 from copied_bash import copy_bash
 from tmux_paths import short_temporary_parent
-from tmux_workers import interrupt, record_server, run_workers
+from tmux_workers import InterruptibleTest, record_server, run_workers, stop_on_signals
 
 RENDER_QUIET_SECONDS = 0.1
 
@@ -505,7 +505,7 @@ class ClientCloseTest(unittest.TestCase):
         self.assertTrue(all(call.args[1] == os.WNOHANG for call in reap.call_args_list))
 
 
-class LeafStyleTest(unittest.TestCase):
+class LeafStyleTest(InterruptibleTest):
     """Check rendering and key dispatch in an isolated real tmux client."""
 
     config: pathlib.Path
@@ -4577,12 +4577,9 @@ def main() -> int:
         ]
         return run_workers(commands)
 
-    previous = signal.signal(signal.SIGTERM, interrupt)
-    try:
-        program = unittest.main(argv=[__file__, *unittest_arguments], verbosity=2, exit=False)
-        return 0 if program.result.wasSuccessful() else 1
-    finally:
-        signal.signal(signal.SIGTERM, previous)
+    stop_on_signals()
+    program = unittest.main(argv=[__file__, *unittest_arguments], verbosity=2, exit=False)
+    return 0 if program.result.wasSuccessful() else 1
 
 
 if __name__ == "__main__":

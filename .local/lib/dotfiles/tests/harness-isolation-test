@@ -1009,6 +1009,47 @@ doctor_api_rc=0
 doctor_api_bounded "$doctor_api_runner" || doctor_api_rc=$?
 _assert_exit "doctor API loader: keeps the runner that dot test chose" 42 "$doctor_api_rc"
 
+echo "=== A failed check fails its suite ==="
+
+# If a check, or the summary, could not fail, every suite would be green, this one
+# too. So child suites run the checks, and a wrong result ends this suite without
+# them.
+check_suite=$(_tmpfile)
+cat >"$check_suite" <<'SUITE'
+. "$1" || exit 3
+eval "$2"
+_test_summary
+SUITE
+# Args: expected status, one line of a suite
+check_suite_status() {
+  local status=0
+  env -u DOT_TEST_REPORTER -u DOT_TEST_RESULT_FILE "$BASH" "$check_suite" \
+    "$SOURCE_HOME/.local/lib/dotfiles/tests/helpers.sh" "$2" >/dev/null 2>&1 || status=$?
+  [[ $status == "$1" ]] && return
+  echo "  FAIL: \`$2\` ends its suite with $status instead of $1" >&2
+  exit 1
+}
+check_suite_status 0 '_pass x'
+check_suite_status 1 '_fail x'
+check_suite_status 1 '_fail x; _pass y'
+while IFS='|' read -r check_good check_bad; do
+  check_suite_status 0 "$check_good"
+  check_suite_status 1 "$check_bad"
+done <<'CHECKS'
+_assert_eq x a a|_assert_eq x a b
+_assert_contains x a cab|_assert_contains x a b
+_assert_contains_either x a b cab|_assert_contains_either x a b c
+_assert_not_contains x a b|_assert_not_contains x a cab
+_assert_exit x 1 1|_assert_exit x 0 1
+_assert_file_exists x "$0"|_assert_file_exists x "$0.missing"
+_assert_file_missing x "$0.missing"|_assert_file_missing x "$0"
+_assert_file_content x "$(cat "$0")" "$0"|_assert_file_content x a "$0"
+CHECKS
+_pass "a failed check fails its suite"
+check_status=0
+_with_timeout 20 sh -c 'exit 7' || check_status=$?
+_assert_exit "a command with a time limit runs and keeps its status" 7 "$check_status"
+
 for source_residue in "${SOURCE_ABSENT_RESIDUE[@]}"; do
   _assert_file_missing "harness runtime: leaves no $source_residue in source HOME" \
     "$SOURCE_HOME/$source_residue"

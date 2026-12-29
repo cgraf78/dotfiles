@@ -881,6 +881,16 @@ MOCK
         "$BIN_DIR/git" "$@"
     )
   }
+  _assert_eq "git parse: init is not for the base repository" real "$(_git_parse_route init x)"
+  cp "$GIT_PARSE_BIN/git" "$GIT_PARSE_BIN/git.saved"
+  cat >"$GIT_PARSE_BIN/git" <<'MOCK'
+#!/usr/bin/env bash
+echo "${GIT_DIR:-}|${GIT_WORK_TREE:-}"
+MOCK
+  _assert_eq "git parse: GIT_DIR alone is kept" "/x/y.git|" "$(GIT_DIR=/x/y.git _git_parse_route status)"
+  _assert_eq "git parse: --git-dir=X is kept" "|" "$(_git_parse_route --git-dir=/x status)"
+  _assert_eq "git parse: --git-dir X is kept" "|" "$(_git_parse_route --git-dir /x status)"
+  mv "$GIT_PARSE_BIN/git.saved" "$GIT_PARSE_BIN/git"
   result=$(_git_parse_route --exec-path clone)
   _assert_eq "git parse: bare --exec-path keeps subcommand" "real" "$result"
   result=$(_git_parse_route --exec-path=/custom/path clone)

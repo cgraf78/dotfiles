@@ -548,6 +548,23 @@ SH
   _assert_contains "doctor cron: a fragment without its file leaves the block unchecked" \
     $'skip\tmanaged cron block unchecked' "$result"
 
+  # The whole check, not only the helper, must look for the programs of the jobs.
+  printf '%s\n' '*/30 * * * * /nowhere/planted-program' \
+    >"$TEST_HOME/.config/dot/merge-hooks.d/cron/cron.d/10-update.cron"
+  (
+    HOME=$TEST_HOME PATH="$doctor_bin:$PATH" \
+      DOT_TEST_CRONTAB="$doctor_bin/crontab-file" \
+      DOT_TEST_CRONTAB_FILE="$doctor_cron_file" _doctor_cron_install
+  ) || _fail "doctor cron: fixture install of a job without its program"
+  result=$(HOME="$TEST_HOME" PATH="$doctor_bin:$PATH" \
+    DOT_TEST_CRONTAB="$doctor_bin/crontab-file" \
+    DOT_TEST_CRONTAB_FILE="$doctor_cron_file" \
+    _doctor_records _dr_check_cron)
+  _assert_contains "doctor cron: a job without its program is reported" \
+    $'warn\t1 managed cron job(s) cannot start' "$result"
+  printf '%s\n' '*/30 * * * * dot update --cron --force' \
+    >"$TEST_HOME/.config/dot/merge-hooks.d/cron/cron.d/10-update.cron"
+
   # With no tracked source at all the hook leaves an old block alone, so
   # the doctor must not promise that `dot update` removes it.
   (
@@ -1362,6 +1379,17 @@ SH
   printf '%s\n' 'fixture/tool github:repo tool' \
     >"$TEST_HOME/.config/shdeps/deps.conf"
 
+  # Plant one problem for each check of a section: one that is no longer called
+  # would leave the heading and look healthy.
+  cp "$REAL_HOME/.local/lib/dotfiles/herdr.sh" "$REAL_HOME/.local/lib/dotfiles/santa.sh" \
+    "$TEST_HOME/.local/lib/dotfiles/"
+  mkdir -p "$TEST_HOME/.config/dot/merge-hooks.d/planted" "$TEST_HOME/.ssh" \
+    "$TEST_HOME/.local/lib/dotfiles/pre-sync.d" "$TEST_HOME/.config/shdeps/hooks.d"
+  cp "$REAL_HOME/.config/shdeps/hooks.d"/*.lock "$TEST_HOME/.config/shdeps/hooks.d/"
+  printf '{"a": 1,}\n' >"$TEST_HOME/.config/dot/merge-hooks.d/planted/10-broken.json"
+  : >"$TEST_HOME/.ssh/config.tmp.Ab12Cd"
+  touch -t 202001010000 "$TEST_HOME/.ssh/config.tmp.Ab12Cd"
+  printf 'true\n' >"$TEST_HOME/.local/lib/dotfiles/pre-sync.d/99-planted.sh"
   result=$(HOME="$TEST_HOME" PATH="$doctor_bin:$TEST_HOME/.local/bin:$PATH" \
     DOT_TEST_CRONTAB="$doctor_bin/crontab" \
     DOT_TEST_CRONTAB_LOG="$doctor_crontab_log" \
@@ -1375,6 +1403,18 @@ SH
     _assert_contains "doctor integration: renders base section $expected" \
       "$expected" "$result"
   done
+  for expected in "generated policy check skipped" \
+    "1 merge-hook fragment(s) do not parse" \
+    "pre-sync extensions are broken: 99-planted.sh" \
+    "1 leftover config temporary file(s)" \
+    "managed cron block missing"; do
+    _assert_contains "doctor integration: reports '$expected'" "$expected" "$result"
+  done
+  _assert_not_contains "doctor integration: every base extension loads" \
+    "doctor extension failed" "$result"
+  rm -rf "$TEST_HOME/.config/dot/merge-hooks.d/planted" \
+    "$TEST_HOME/.ssh/config.tmp.Ab12Cd" \
+    "$TEST_HOME/.local/lib/dotfiles/pre-sync.d/99-planted.sh"
   for absent in "Git hooks" "Agent hooks" "Agent tooling" "Hive Memory" "Neovim"; do
     _assert_not_contains "doctor integration: omits capability section $absent" \
       "$absent" "$result"

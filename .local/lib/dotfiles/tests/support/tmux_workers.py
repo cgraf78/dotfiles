@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unittest
 from subprocess import Popen
 
 from tmux_paths import short_temporary_parent
@@ -91,9 +92,53 @@ def signal_worker(pid: int, signum: int) -> None:
                 raise
 
 
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
+
+
+def ignore_stop_signals() -> None:
+    """Let nothing interrupt a cleanup that has begun."""
+    for stop in STOP_SIGNALS:
+        signal.signal(stop, signal.SIG_IGN)
+
+
 def interrupt(_signal: int, _frame: object) -> None:
-    """Turn termination into an exception so unittest runs fixture cleanups."""
+    """Turn termination into an exception that InterruptibleTest cleans up after.
+
+    A stopped run can signal a worker twice, once by its group and once by the
+    supervisor. The second one must not end the cleanup that the first began.
+    """
+    ignore_stop_signals()
     raise KeyboardInterrupt
+
+
+def stop_on_signals() -> None:
+    """Let either signal end the test run by way of `interrupt`."""
+    for stop in STOP_SIGNALS:
+        signal.signal(stop, interrupt)
+
+
+class InterruptibleTest(unittest.TestCase):
+    """Run the cleanups of a test also when a signal stops it.
+
+    unittest passes KeyboardInterrupt on without them. A tmux server is a daemon,
+    so it would then outlive the suite, together with the programs in its panes.
+    """
+
+    def run(self, result: unittest.TestResult | None = None) -> unittest.TestResult | None:
+        try:
+            return super().run(result)
+        except KeyboardInterrupt:
+            self.doCleanups()
+            raise
+
+    def doCleanups(self) -> bool | None:
+        # unittest forgets a cleanup before it calls it, so one that a signal ends
+        # in the middle would not run again. Let signals wait until all are done.
+        blocked = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+        try:
+            return super().doCleanups()
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
 
 
 def record_server(socket: pathlib.Path, pid: int) -> None:
@@ -122,6 +167,23 @@ def clean_servers(root: pathlib.Path) -> None:
                     os.kill(pid, signal.SIGKILL)
         except (OSError, ValueError, subprocess.TimeoutExpired) as error:
             errors.append(f"{record}: {error}")
+    # A worker that was killed early may not have recorded its server. The folder
+    # has a random name and is in the server's command, so it belongs to this run.
+    try:
+        processes = subprocess.run(
+            ["ps", "-A", "-ww", "-o", "pid=,args="],
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=10,
+        )
+        for line in processes.stdout.splitlines():
+            number, _, command = line.strip().partition(" ")
+            if command.lstrip().startswith("tmux") and f"{root}/" in command:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(int(number), signal.SIGKILL)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        errors.append(f"{root}: {error}")
     if errors:
         raise RuntimeError(f"tmux daemon cleanup failed: {errors}")
 
@@ -141,6 +203,8 @@ def run_workers(commands: list[list[str]]) -> int:
 
     def cancel(_signal: int, _frame: object) -> None:
         nonlocal cancelled
+        # The next signal can come before the cleanup below has begun.
+        ignore_stop_signals()
         if launching:
             # Returning lets Popen finish and lets us register the child.
             # Raising in this window could lose a successfully forked worker.
@@ -148,7 +212,7 @@ def run_workers(commands: list[list[str]]) -> int:
         else:
             raise KeyboardInterrupt
 
-    previous = {stop: signal.signal(stop, cancel) for stop in (signal.SIGINT, signal.SIGTERM)}
+    previous = {stop: signal.signal(stop, cancel) for stop in STOP_SIGNALS}
     try:
         with contextlib.ExitStack() as stack:
             try:
@@ -178,9 +242,7 @@ def run_workers(commands: list[list[str]]) -> int:
             finally:
                 primary_error = sys.exc_info()[0]
                 errors = []
-                # A second Ctrl-C must not interrupt ownership cleanup.
-                for stop in previous:
-                    signal.signal(stop, signal.SIG_IGN)
+                ignore_stop_signals()
                 # Signal every live group before waiting on any of them. The
                 # driver unwinds unittest cleanups, including daemonized tmux
                 # servers that no longer belong to the worker's process group.

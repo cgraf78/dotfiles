@@ -563,6 +563,30 @@ EOF
   _assert_not_contains "remove: old entries stripped" "dot update --cron" "$result"
   _assert_not_contains "remove: markers stripped" "dot-managed-cron" "$result"
 
+  # The owner's jobs stay when the block goes, and a crontab that refuses the new
+  # list is no success.
+  printf '%s\n\n%s\n' "$_legacy_block" '0 6 * * * owner-job' | crontab -
+  _run_cron_merge 2>/dev/null
+  _assert_contains "strip-only keeps the owner's jobs" owner-job "$(crontab -l 2>/dev/null)"
+  _assert_not_contains "strip-only removes the block" dot-managed-cron "$(crontab -l 2>/dev/null)"
+  _ro_bin=$(_mock_bin)
+  cat >"$_ro_bin/crontab" <<'SH'
+#!/usr/bin/env bash
+[[ $1 == -l ]] && exec cat "$RO_TAB"
+cat >/dev/null
+exit 1
+SH
+  chmod +x "$_ro_bin/crontab"
+  _ro_tab=$(_tmpfile)
+  printf '%s\n' "$_legacy_block" >"$_ro_tab"
+  _ro_rc=0
+  RO_TAB=$_ro_tab DOT_TEST_CRONTAB=$_ro_bin/crontab _run_cron_merge </dev/null >/dev/null 2>&1 || _ro_rc=$?
+  _assert_exit "a refused removal fails the merge" 1 "$_ro_rc"
+  printf '%s\n' '1 1 * * * x' >"$TEST_HOME/.config/dot/merge-hooks.d/cron/cron.d/10-base.cron"
+  _ro_rc=0
+  RO_TAB=$_ro_tab DOT_TEST_CRONTAB=$_ro_bin/crontab _run_cron_merge >/dev/null 2>&1 || _ro_rc=$?
+  _assert_exit "a refused install fails the merge" 1 "$_ro_rc"
+
   # Comments-only cron file installs the comments
   : >"$MOCK_CRONTAB"
   cat >"$TEST_HOME/.config/dot/merge-hooks.d/cron/cron.d/10-base.cron" <<'EOF'
