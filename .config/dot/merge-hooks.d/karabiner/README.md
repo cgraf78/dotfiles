@@ -18,6 +18,10 @@ must reach the client unchanged, while Ctrl+Shift+C keeps the terminal-only
 copy mapping. When adding a terminal client, check the positive app
 conditions as well as the exclusions.
 
+The Cmd+number rules for the Dock accept any extra modifier. A rule for
+Shift+Cmd+3/4/5 must therefore stand above them, or the screenshot keys of macOS
+open an app instead.
+
 WezTerm owns Ctrl+V in its own keymap. Sheprd and Ovis instead use native
 macOS paste in both their chat and terminal surfaces. Map Ctrl+V and
 Ctrl+Shift+V to Cmd+V only in those two apps. This also avoids Sheprd's

@@ -1212,6 +1212,42 @@ CHORDS
     _assert_eq "karabiner: F16-F19 are reserved for pane movement" \
       "0" "$karabiner_pane_move_transport_collisions"
 
+    # macOS takes screenshots with Shift+Cmd+3/4/5, and with Ctrl it copies them.
+    # The Dock rules accept any extra modifier, so these must match before them.
+    for karabiner_key in 3 4 5; do
+      while read -r karabiner_app karabiner_mods karabiner_want; do
+        _assert_eq "karabiner: $karabiner_mods + $karabiner_key in $karabiner_app" \
+          "${karabiner_want/KEY/$karabiner_key}" \
+          "$(_karabiner_chord "$karabiner_app" "$karabiner_key" "$karabiner_mods")"
+      done <<'CHORDS'
+com.apple.finder ["command","shift"] command+shift+KEY
+com.microsoft.VSCode ["command","shift"] command+shift+KEY
+com.apple.finder ["command","shift","control"] command+shift+control+KEY
+com.github.wez.wezterm ["command","shift"] raw
+com.parallels.desktop.console ["command","shift"] raw
+com.microsoft.rdc.macos ["command","shift"] raw
+CHORDS
+    done
+
+    # The same apps as for the Dock rules, no other extra modifier than Ctrl.
+    _assert_eq "karabiner: screenshot keys leave out exactly the apps that the Dock rules leave out" \
+      '[true,true,true]' \
+      "$(jq -c '
+        [.profiles[] | select(.name == "Windows (Dotfiles)") | .complex_modifications.rules[]] as $rules
+        | [
+            $rules[]
+            | select(.description == "3/4/5 (Shift+Cmd) [Screenshots]")
+            | .manipulators[]
+            | . as $shot
+            | [
+                $rules[].manipulators[]
+                | select(.from.key_code == $shot.from.key_code and .from.modifiers.mandatory == ["command"])
+              ] as $dock
+            | ($dock | length) == 1
+              and $dock[0].conditions == $shot.conditions
+              and $shot.from.modifiers.optional == ["caps_lock", "control"]
+          ]' "$karabiner_src")"
+
     karabiner_home_end_vscode_exemptions=$(
       jq -r '
         def vscode_bundle_ids:
