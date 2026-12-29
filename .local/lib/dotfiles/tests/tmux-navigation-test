@@ -449,6 +449,7 @@ if command -v python3 >/dev/null 2>&1; then
     test_ctrl_hjkl_go_to_the_next_pane_and_past_the_edge \
     test_ctrl_hjkl_go_to_an_editor \
     test_prefix_splits_and_moves_by_direction \
+    test_the_wheel_scrolls_a_full_screen_program_without_the_mouse \
     test_shift_enter_reaches_a_program_that_asked_for_nothing; do
     _assert_contains "tmux navigation PTY tests pressed keys: $key_test" \
       "$key_test" "$pty_output"

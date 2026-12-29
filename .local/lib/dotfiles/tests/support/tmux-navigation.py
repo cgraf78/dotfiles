@@ -529,15 +529,17 @@ class AppRoutingFixture(InterruptibleTest):
     def mode(self, pane: str) -> str:
         return self.tmux("display-message", "-p", "-t", pane, "#{pane_mode}").stdout.strip()
 
-    def app(self, name: str, mouse: bool, motion: bool = False) -> tuple[str, pathlib.Path]:
-        """Open a window running the fake app and wait until it is drawn."""
+    def app(
+        self, name: str, mouse: bool, motion: bool = False, before: str = ""
+    ) -> tuple[str, pathlib.Path]:
+        """Open a window running the fake app, after the shell code BEFORE, until it is drawn."""
         log = self.root / f"{name}-{len(list(self.root.glob('*.input')))}.input"
         log.touch()
         mode = "2" if mouse and motion else "1" if mouse else "0"
         program = self.bin / name
         if not program.exists():
             program = self.apps / name
-        command = shlex.join([str(program), "-c", APP_SCRIPT, name, str(log), mode])
+        command = shlex.join([str(program), "-c", before + APP_SCRIPT, name, str(log), mode])
         pane = self.tmux(
             "new-window", "-P", "-F", "#{pane_id}", "-t", f"{self.session}:", f"exec {command}"
         ).stdout.strip()
@@ -876,6 +878,29 @@ class PressedKeyTest(AppRoutingFixture):
                     self.assert_becomes(pane, "#{pane_id}")
                     self.press(b"\x02", b"\x1b[C")
                     self.assert_becomes(other, "#{pane_id}")
+
+    def test_the_wheel_scrolls_a_full_screen_program_without_the_mouse(self) -> None:
+        up, down = b"\x1b[<64;20;10M", b"\x1b[<65;20;10M"
+        enter = "printf '\\033[?1049h'\n"
+        for name, mouse, screen, keys in (
+            ("sh-shell", False, enter, b"\x1b[A" * 3 + b"\x1b[B" * 3),
+            ("claude", False, enter, b""),
+            ("sh-shell", False, "", b""),
+        ):
+            with self.subTest(pane=name, full_screen=bool(screen)):
+                pane, log = self.app(name, mouse=mouse, before=screen)
+                self.press(up)
+                in_copy_mode = "" if screen else "copy-mode"
+                self.assert_becomes(in_copy_mode, "#{pane_mode}", pane)
+                if screen:
+                    self.press(down)
+                if keys:
+                    self.assert_gets(log, keys)
+                self.assertEqual(keys, log.read_bytes())
+        with self.subTest(pane="with the mouse"):
+            _, log = self.app("sh-shell", mouse=True, before=enter)
+            self.press(up, down)
+            wait_until(lambda: log.read_bytes().count(b"\x1b[<6") == 2, "the wheel itself")
 
     def test_shift_enter_reaches_a_program_that_asked_for_nothing(self) -> None:
         _, log = self.app("claude", mouse=False)
