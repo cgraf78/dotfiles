@@ -98,8 +98,8 @@ Base also owns:
 The editor overlay's `20-editor.conf` adds only what needs Neovim:
 
 - File opens through `termnav nvim open` (`prefix e`).
-- Ctrl-Shift-V forwarding as a private escape sequence for Neovim's yank
-  history; without Neovim, a shell would receive it as garbage.
+- Removing the Ctrl-Shift-V binding of earlier versions from a running server.
+  The key goes to the pane as it is; Neovim opens its yank history with it.
 
 The Neovim side of navigation (Termnav's Lua adapter, where local Neovim
 splits stay process-free and edges hand back to tmux) lives in the overlay's
