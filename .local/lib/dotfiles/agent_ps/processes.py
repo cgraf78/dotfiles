@@ -266,6 +266,9 @@ class Darwin:
             # exposing a usable executable name and memory measurement.
             args = [path]
             missing = True
+        # Framework builds can report Python.app's executable as argv[0].
+        if Path(args[0]).name == "Python":
+            args[0] = "python"
         agent, options = identify(args, path)
         candidate = comm in (b"tmux", b"tmux: server") or Path(path).name == "tmux"
         return Process(pid, parent, group, tty, start, agent, candidate, options, missing)

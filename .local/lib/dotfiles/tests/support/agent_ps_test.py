@@ -1135,6 +1135,12 @@ class DarwinTest(unittest.TestCase):
         self.assertIsNone(row["activity_seconds"])
         self.assertEqual(self.check("--check"), "")
 
+    def test_framework_python_launcher(self):
+        self.lib.rows = {11: ("Python", 1)}
+        raw = struct.pack("=i", 2) + b"/bin/Python\0\0/bin/Python\0/tmp/pi.py\0"
+        with patch.object(processes, "_procargs", return_value=raw):
+            self.assertEqual(processes.Darwin().process(11).agent, "Pi")
+
     def test_no_terminal_and_microseconds(self):
         probe = processes.Darwin()
         proc = probe.process(11)
@@ -1302,14 +1308,20 @@ class NativeMacTest(unittest.TestCase):
                     probe = index.probe
                     self.assertIn(pid, probe.pids())
                     proc = probe.process(pid)
-                    self.assertEqual((proc.pid, proc.parent, proc.agent), (pid, os.getpid(), "Pi"))
-                    self.assertEqual(proc.group, os.getpgid(pid))
-                    self.assertTrue(before - 1 <= proc.start / 1e6 <= time.time() + 1)
-                    self.assertEqual(probe.files(pid)[path]().st_size, 4)
-                    index.by_pid[pid] = replace(proc, server=True)
-                    self.assertEqual(mux._sockets(index), {endpoint: pid})
+                    with self.subTest(probe="identity"):
+                        self.assertEqual((proc.pid, proc.parent), (pid, os.getpid()))
+                        self.assertEqual(proc.group, os.getpgid(pid))
+                        self.assertTrue(before - 1 <= proc.start / 1e6 <= time.time() + 1)
+                    with self.subTest(probe="arguments"):
+                        args, _ = processes._arguments(processes._procargs(pid), ())
+                        self.assertEqual(proc.agent, "Pi", [Path(a).name for a in args[:2]])
+                    with self.subTest(probe="file"):
+                        self.assertEqual(probe.files(pid)[path]().st_size, 4)
+                    with self.subTest(probe="listener"):
+                        index.by_pid[pid] = replace(proc, server=True)
+                        self.assertEqual(mux._sockets(index), {endpoint: pid})
                     index.by_pid[pid] = proc
-                    with socket.socket(socket.AF_UNIX) as client:
+                    with self.subTest(probe="peer"), socket.socket(socket.AF_UNIX) as client:
                         client.settimeout(2)
                         client.connect(str(endpoint))
                         mux._verify_peer(client)
