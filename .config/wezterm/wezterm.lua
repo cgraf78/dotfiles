@@ -378,17 +378,21 @@ local keys = {}
 -- select_tab() when the same chord should keep a useful WezTerm action
 -- outside terminal-owned contexts.
 --
+-- pass_key() sends the plain encoding even to an application that asked for the
+-- Kitty protocol, as Herdr and nvim do: Ctrl-. would arrive as "." and
+-- Ctrl-Shift-V as Ctrl-V. Use it only for keys whose plain encoding says it all.
+--
 -- macOS-specific escape-sequence workarounds live in the macOS block below so
 -- platform shortcuts stay separated from cross-platform terminal policy.
 append_all(keys, {
   -- Portable escape sequences come from the shared terminal settings below.
   -- Neovim owns these editor chords in the active terminal pane.
-  pass_key(".", "CTRL"), -- nvim: code actions.
+  release_key(".", "CTRL"), -- nvim: code actions.
   pass_key("/", "CTRL"), -- nvim: toggle comments.
   pass_key("F2", "NONE"), -- nvim: rename symbol.
   pass_key("F12", "NONE"), -- nvim: go to definition.
   pass_key("F12", "SHIFT"), -- nvim: find references.
-  pass_key("v", "CTRL|SHIFT"), -- nvim: yank history; tmux rewrites it safely.
+  release_key("v", "CTRL|SHIFT"), -- nvim: yank history instead of WezTerm paste.
   release_key("f", "CTRL|SHIFT"), -- nvim: workspace search instead of WezTerm find.
   pass_key("g", "CTRL"), -- nvim: Go to Line.
   -- Preserve these VS Code chords through WezTerm and tmux even where plain

@@ -896,12 +896,14 @@ LUA
     local config_table = dofile('$nvim_key_home/.wezterm.lua')
     print('negotiated-kitty=' .. tostring(config_table.enable_kitty_keyboard == true))
     print('forced-csi-u=' .. tostring(config_table.enable_csi_u_key_encoding == true))
-    print(tostring(has_passthrough(config_table.keys, '.', 'CTRL', '.', 'CTRL')))
+    -- WezTerm's own encoding, which follows the Kitty protocol: a forwarded key
+    -- (SendKey) would arrive as '.' and as Ctrl-V.
+    print(tostring(has_action(config_table.keys, '.', 'CTRL', 'DisableDefaultAssignment')))
     print(tostring(has_passthrough(config_table.keys, '/', 'CTRL', '/', 'CTRL')))
     print(tostring(has_passthrough(config_table.keys, 'F2', 'NONE', 'F2', nil)))
     print(tostring(has_passthrough(config_table.keys, 'F12', 'NONE', 'F12', nil)))
     print(tostring(has_passthrough(config_table.keys, 'F12', 'SHIFT', 'F12', 'SHIFT')))
-    print(tostring(has_passthrough(config_table.keys, 'v', 'CTRL|SHIFT', 'v', 'CTRL|SHIFT')))
+    print(tostring(has_action(config_table.keys, 'v', 'CTRL|SHIFT', 'DisableDefaultAssignment')))
     print(tostring(has_passthrough(config_table.keys, 'g', 'CTRL', 'g', 'CTRL')))
     print(tostring(has_passthrough(config_table.keys, 'g', 'CTRL|SHIFT', 'g', 'CTRL|SHIFT')))
     print(tostring(has_string(config_table.keys, 'e', 'CTRL|SHIFT', '\027[101;6u')))
@@ -1036,6 +1038,36 @@ LUA
     assert(#mouse == 3 and mouse[1].action.action == 'Nop' and mouse[3].action.action == 'Nop')
     assert(mouse[2].action.action == 'CompleteSelectionOrOpenLinkAtMouseCursor')
     print('tab actions remain scoped')
+
+    -- What the remaining WezTerm keys do. A later binding of the same key wins.
+    local function last_binding(key, mods)
+      local found
+      for _, item in ipairs(config_table.keys) do
+        if item.key == key and item.mods == mods then found = item.action end
+      end
+      return found
+    end
+    for index = 1, 4 do
+      local action = last_binding(tostring(index), 'ALT')
+      assert(action.action == 'ActivateTab' and action.value == index - 1, 'Alt-' .. index)
+    end
+    for _, mods in ipairs({ 'CTRL', 'CTRL|SHIFT' }) do
+      assert(last_binding('t', mods).action == 'SpawnTab', mods .. '-T opens a tab')
+    end
+    local copy = last_binding('c', 'CTRL|SHIFT')
+    assert(copy.action == 'CopyTo' and copy.value == 'Clipboard', 'Ctrl-Shift-C copies')
+    for key, letter in pairs({ h = 'H', j = 'J', k = 'K', l = 'L' }) do
+      performed = {}
+      last_binding(key, 'ALT|SHIFT')(window, { route = 'tmux' })
+      assert(performed[1].value == esc .. letter, 'Alt-Shift-' .. letter .. ' keeps its direction')
+    end
+    print('other keys keep their actions')
+
+    -- Written out here: a wrong sequence in the shared file also changes what the
+    -- other checks expect.
+    for _, binding in ipairs(parse_json('').send_keys) do
+      print(table.concat({ binding.platform, binding.mods, binding.key, visible_controls(binding.text) }, ' '))
+    end
   "
   nvim_key_result=$(HOME="$nvim_key_home/missing-home" TEST_NO_HERDR_HELPER=0 _wezterm_lua "$nvim_key_probe")
   legacy_tab_result=$(HOME="$nvim_key_home/missing-home" TEST_NO_HERDR_HELPER=1 _wezterm_lua "$nvim_key_probe")
@@ -1055,7 +1087,24 @@ LUA
       'SendString:\x1bH' \
       'SendString:\x1bL' \
       'Nop' \
-      'tab actions remain scoped'
+      'tab actions remain scoped' \
+      'other keys keep their actions' \
+      'all SHIFT Enter \x1b[13;2u' \
+      'all SHIFT PageUp \x1b[5;2~' \
+      'all SHIFT PageDown \x1b[6;2~' \
+      'all CTRL|SHIFT PageUp \x1b[5;6~' \
+      'all CTRL|SHIFT PageDown \x1b[6;6~' \
+      'all CTRL|SHIFT UpArrow \x1b[1;6A' \
+      'all CTRL|SHIFT DownArrow \x1b[1;6B' \
+      'all CTRL|SHIFT m \x1b[109;6u' \
+      'all CTRL|SHIFT e \x1b[101;6u' \
+      'all CTRL|SHIFT b \x1b[98;6u' \
+      'macos OPT LeftArrow \x1bb' \
+      'macos OPT RightArrow \x1bf' \
+      'macos CTRL LeftArrow \x1b[1;5D' \
+      'macos CTRL RightArrow \x1b[1;5C' \
+      'macos CTRL|SHIFT LeftArrow \x1b[1;6D' \
+      'macos CTRL|SHIFT RightArrow \x1b[1;6C'
   )
   _assert_eq "wezterm routes all four native Herdr tab keys without taking other controls" \
     "$expected" "$nvim_key_result"
