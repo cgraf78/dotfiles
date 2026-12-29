@@ -60,7 +60,8 @@ other end.
   the bindings forward into nested terminal apps, swap tmux windows only when
   the current window is not already at the edge, and route one-window
   boundaries through Termnav's native one-shot router. Vim, Neovim, and fzf
-  panes receive the chord too.
+  panes receive the chord too, and a remote side only while it uses the mouse:
+  a plain ssh shell has no tabs to move.
 - Copy-mode clipboard piping uses the dotfiles `clip` command, which falls
   back to platform clipboard tools. `copy-command` is `clip capture --history-only`, so
   double-click word selection and triple-click line selection join Enter,

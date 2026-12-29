@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import fcntl
 import os
 import pathlib
@@ -406,7 +407,8 @@ while IFS= read -r -s -n 1 -d '' c; do printf '%s' "$c" >>"$log"; done
 
 # The bindings run ~/.local/bin/termnav; this one appends each click record
 # follow-click would receive, and each image receiver's arguments, ended by a
-# "--" line, and ignores every other command. One write per record keeps a
+# "--" line, and the start of each navigation request on a line of its own. It
+# ignores every other command. One write per record keeps a
 # reader from seeing half of one. The receiver then stays open (as the real
 # popup does during a transfer) until the test releases it.
 TERMNAV_STUB = r"""#!/bin/sh
@@ -423,6 +425,8 @@ elif [ "$1 $2" = "paste-image receive" ]; then
   done
   : >"$DOT_TEST_PASTE_RELEASE.done"
   exit "${DOT_TEST_PASTE_STATUS:-0}"
+elif [ "$1" = navigate ]; then
+  printf '%s %s %s\n' "$2" "$3" "$4" >>"$DOT_TEST_NAVIGATE_LOG"
 fi
 """
 
@@ -467,6 +471,7 @@ class AppRoutingFixture(InterruptibleTest):
         self.follow_log = self.root / "follow.log"
         self.paste_log = self.root / "paste.log"
         self.paste_release = self.root / "paste.release"
+        self.navigate_log = self.root / "navigate.log"
         (self.home / ".local/bin").mkdir(parents=True)
         self.bin.mkdir()
         self.apps.mkdir()
@@ -491,6 +496,7 @@ class AppRoutingFixture(InterruptibleTest):
             DOT_TEST_FOLLOW_LOG=str(self.follow_log),
             DOT_TEST_PASTE_LOG=str(self.paste_log),
             DOT_TEST_PASTE_RELEASE=str(self.paste_release),
+            DOT_TEST_NAVIGATE_LOG=str(self.navigate_log),
         )
         # Start without the config and then load it, as the shell suites do:
         # an option an older tmux lacks is then a load error, not a message
@@ -523,15 +529,17 @@ class AppRoutingFixture(InterruptibleTest):
     def mode(self, pane: str) -> str:
         return self.tmux("display-message", "-p", "-t", pane, "#{pane_mode}").stdout.strip()
 
-    def app(self, name: str, mouse: bool, motion: bool = False) -> tuple[str, pathlib.Path]:
-        """Open a window running the fake app and wait until it is drawn."""
+    def app(
+        self, name: str, mouse: bool, motion: bool = False, before: str = ""
+    ) -> tuple[str, pathlib.Path]:
+        """Open a window running the fake app, after the shell code BEFORE, until it is drawn."""
         log = self.root / f"{name}-{len(list(self.root.glob('*.input')))}.input"
         log.touch()
         mode = "2" if mouse and motion else "1" if mouse else "0"
         program = self.bin / name
         if not program.exists():
             program = self.apps / name
-        command = shlex.join([str(program), "-c", APP_SCRIPT, name, str(log), mode])
+        command = shlex.join([str(program), "-c", before + APP_SCRIPT, name, str(log), mode])
         pane = self.tmux(
             "new-window", "-P", "-F", "#{pane_id}", "-t", f"{self.session}:", f"exec {command}"
         ).stdout.strip()
@@ -703,6 +711,218 @@ class ClickRoutingTest(AppRoutingFixture):
 # WezTerm's private image-paste trigger key (user-keys[14]).
 IMAGE_PASTE_TRIGGER = b"\x1b[777010u"
 CSI = re.compile(rb"\x1b\[[0-9;?]*[ -/]*[@-~]")
+
+
+class PressedKeyTest(AppRoutingFixture):
+    """Press the keys of daily use and look at what they do, not at their bindings."""
+
+    session = "keys"
+
+    def value(self, format: str, target: str = "") -> str:
+        where = ("-t", target) if target else ()
+        return self.tmux("display-message", "-p", *where, format).stdout.strip()
+
+    def press(self, *keys: bytes) -> None:
+        """Send keys one after another, each after tmux has had time to draw."""
+        assert self.client is not None
+        for key in keys:
+            self.client.send(key)
+            self.client.pump(0.08)
+
+    def assert_becomes(self, expected: str, format: str, target: str = "") -> None:
+        assert self.client is not None
+        deadline = time.monotonic() + 4.0
+        while (actual := self.value(format, target)) != expected and time.monotonic() < deadline:
+            self.client.pump(0.02)
+        self.assertEqual(expected, actual, format)
+
+    def assert_gets(self, log: pathlib.Path, key: bytes) -> None:
+        wait_until(lambda: len(log.read_bytes()) >= len(key), f"{key!r} in the program")
+        self.assertEqual(key, log.read_bytes())
+
+    def split(self, pane: str, flag: str) -> str:
+        """Open a pane right of or below PANE and leave PANE active."""
+        command = ("split-window", "-d", flag, "-t", pane, "-P", "-F", "#{pane_id}", "sleep 60")
+        return self.tmux(*command).stdout.strip()
+
+    def copied(self) -> str:
+        """Press Ctrl-C and return the text that reaches the terminal's clipboard."""
+        client = self.client
+        assert client is not None
+        output = bytearray()
+        clipboard = re.compile(rb"\x1b\]52;[a-z]*;([A-Za-z0-9+/=]+)[\x07\x1b]")
+
+        def arrived() -> bool:
+            output.extend(client.pump(0.02))
+            return clipboard.search(output) is not None
+
+        client.send(b"\x03")
+        wait_until(arrived, "copied text on its way to the terminal")
+        return base64.b64decode(clipboard.findall(output)[-1]).decode()
+
+    def test_shift_and_arrows_select_in_copy_mode(self) -> None:
+        left, right, up, down = (b"\x1b[1;2" + key for key in (b"D", b"C", b"A", b"B"))
+        word_left, word_right = b"\x1b[1;6D", b"\x1b[1;6C"
+        pane, _ = self.app("sh-shell", mouse=False)
+        # The cursor starts on the "p" of "L3 plain https://example.com/plain here".
+        for name, keys, copied in (
+            ("left", (left, left), "3 p"),
+            ("right", (right, right, right), "plai"),
+            ("back again", (right, right, left), "pl"),
+            ("word left", (word_left,), "L3 p"),
+            ("word right", (word_right,), "plain"),
+            ("up", (up,), "file-link end\nL3 p"),
+            ("down", (up, up, down), "file-link end\nL3 p"),
+        ):
+            with self.subTest(name):
+                self.tmux("copy-mode", "-t", pane)
+                self.tmux("send-keys", "-t", pane, "-X", "history-top")
+                self.tmux("send-keys", "-t", pane, "-N", "2", "-X", "cursor-down")
+                self.tmux("send-keys", "-t", pane, "-N", "3", "-X", "cursor-right")
+                self.press(*keys)
+                self.assert_becomes("1", "#{selection_present}", pane)
+                self.assertEqual(copied, self.copied())
+                self.assert_becomes("0", "#{pane_in_mode}", pane)
+
+    def test_tab_keys_switch_and_move_tabs(self) -> None:
+        # A plain remote shell has no tabs of its own, so the keys stay here.
+        for name in ("sh-shell", "ssh"):
+            with self.subTest(pane=name):
+                self.app("sh-shell", mouse=False)
+                pane, log = self.app(name, mouse=False)
+                here = int(self.value("#{window_index}"))
+                for key, target, index in (
+                    (b"\x1b[9;6u", "", here - 1),
+                    (b"\x1b[9;5u", "", here),
+                    (b"\x1b{", pane, here - 1),
+                    (b"\x1b}", pane, here),
+                ):
+                    self.press(key)
+                    self.assert_becomes(str(index), "#{window_index}", target)
+                self.assertEqual(b"", log.read_bytes())
+
+    def test_the_first_tab_does_not_move_further_left(self) -> None:
+        pane, log = self.app("sh-shell", mouse=False)
+        self.tmux("swap-window", "-d", "-s", pane, "-t", f"{self.session}:^")
+        self.tmux("select-window", "-t", f"{self.session}:^")
+        first = self.value("#{window_index}", pane)
+        self.press(b"\x1b{")  # once: a second swap would undo a wrong one
+        self.assertEqual(first, self.value("#{window_index}", pane))
+        self.assertEqual(b"", log.read_bytes())
+
+    def test_tab_keys_go_to_an_editor_behind_a_wrapper(self) -> None:
+        log = self.root / "wrapped.input"
+        log.touch()
+        editor = shlex.join([str(self.bin / "nvim"), "-c", APP_SCRIPT, "nvim", str(log), "0"])
+        # tmux sees the shell in front, so only the process list shows the editor.
+        pane = self.app("sh-shell", mouse=False)[0]
+        wrapper = shlex.join([str(self.bin / "sh-shell"), "-c", f"{editor}; :"])
+        self.tmux("respawn-pane", "-k", "-t", pane, f"exec {wrapper}")
+        wait_until(
+            lambda: "L3 plain" in self.tmux("capture-pane", "-p", "-t", pane).stdout,
+            "the wrapped editor",
+        )
+        self.assertEqual("sh-shell", self.value("#{pane_current_command}", pane))
+        # On Termux a program copied into app data starts through the Android
+        # linker, and ps lists that name instead of the copy's.
+        listed = subprocess.run(
+            ["ps", "-o", "ucomm=", "-t", self.value("#{pane_tty}", pane)],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.split()
+        if "nvim" not in listed:
+            self.skipTest(f"ps does not see the copied editor (it lists {listed})")
+        for key in (b"\x1b{", b"\x1b}"):
+            with self.subTest(key=key):
+                log.write_bytes(b"")
+                self.press(key)
+                self.assert_gets(log, key)
+
+    def test_tab_keys_go_to_an_editor_and_a_remote_program(self) -> None:
+        for name, mouse in (("nvim", False), ("ssh", True)):
+            for key in (b"\x1b[9;5u", b"\x1b[9;6u", b"\x1b{", b"\x1b}"):
+                with self.subTest(pane=name, key=key):
+                    _, log = self.app(name, mouse=mouse)
+                    here = self.value("#{window_index}")
+                    self.press(key)
+                    self.assert_gets(log, key)
+                    self.assertEqual(here, self.value("#{window_index}"))
+
+    def test_ctrl_hjkl_go_to_the_next_pane_and_past_the_edge(self) -> None:
+        for flag, back, forth in (
+            ("-h", ("left", b"\x08"), ("right", b"\x0c")),
+            ("-v", ("up", b"\x0b"), ("down", b"\n")),
+        ):
+            first, _ = self.app("sh-shell", mouse=False)
+            second = self.split(first, flag)
+            for (direction, key), target in ((forth, second), (back, first)):
+                with self.subTest(direction=direction):
+                    self.press(key)
+                    self.assert_becomes(target, "#{pane_id}")
+            with self.subTest(past_the_edge=back[0]):
+                self.navigate_log.write_text("")
+                self.press(back[1])
+                wait_until(self.navigate_log.read_text, "a request to the parent")
+                self.assertEqual(f"pane-select {back[0]} --parent\n", self.navigate_log.read_text())
+
+    def test_ctrl_hjkl_go_to_an_editor(self) -> None:
+        for key in (b"\x08", b"\n", b"\x0b", b"\x0c"):
+            with self.subTest(key=key):
+                pane, log = self.app("nvim", mouse=False)
+                self.split(pane, "-h")
+                self.press(key)
+                self.assert_gets(log, key)
+                self.assertEqual(pane, self.value("#{pane_id}"))
+
+    def test_prefix_splits_and_moves_by_direction(self) -> None:
+        for key, place in ((b"%", "0 1"), (b'"', "1 0")):
+            with self.subTest(key=key):
+                pane, _ = self.app("sh-shell", mouse=False)
+                self.press(b"\x02", key)
+                self.assert_becomes("2", "#{window_panes}")
+                self.assertEqual(place, self.value("#{pane_at_right} #{pane_at_bottom}", pane))
+                if key == b"%":
+                    other = self.value("#{pane_id}")
+                    self.press(b"\x02", b"\x1b[D")
+                    self.assert_becomes(pane, "#{pane_id}")
+                    self.press(b"\x02", b"\x1b[C")
+                    self.assert_becomes(other, "#{pane_id}")
+
+    def test_the_wheel_scrolls_a_full_screen_program_without_the_mouse(self) -> None:
+        up, down = b"\x1b[<64;20;10M", b"\x1b[<65;20;10M"
+        enter = "printf '\\033[?1049h'\n"
+        for name, mouse, screen, keys in (
+            ("sh-shell", False, enter, b"\x1b[A" * 3 + b"\x1b[B" * 3),
+            ("claude", False, enter, b""),
+            ("tmux", False, enter, b""),
+            ("sh-shell", False, "", b""),
+        ):
+            with self.subTest(pane=name, full_screen=bool(screen)):
+                pane, log = self.app(name, mouse=mouse, before=screen)
+                self.press(up)
+                in_copy_mode = "" if screen else "copy-mode"
+                self.assert_becomes(in_copy_mode, "#{pane_mode}", pane)
+                if screen:
+                    self.press(down)
+                if keys:
+                    self.assert_gets(log, keys)
+                self.assertEqual(keys, log.read_bytes())
+        with self.subTest(pane="synchronized"):
+            pane, log = self.app("sh-shell", mouse=False, before=enter)
+            self.split(pane, "-h")
+            self.tmux("set-option", "-w", "-t", pane, "synchronize-panes", "on")
+            self.press(up, down)
+            self.assertEqual(b"", log.read_bytes())
+        with self.subTest(pane="with the mouse"):
+            _, log = self.app("sh-shell", mouse=True, before=enter)
+            self.press(up, down)
+            wait_until(lambda: log.read_bytes().count(b"\x1b[<6") == 2, "the wheel itself")
+
+    def test_shift_enter_reaches_a_program_that_asked_for_nothing(self) -> None:
+        _, log = self.app("claude", mouse=False)
+        self.press(b"\x1b[13;2u")
+        self.assert_gets(log, b"\x1b[13;2u")
 
 
 class ImagePasteRoutingTest(AppRoutingFixture):
