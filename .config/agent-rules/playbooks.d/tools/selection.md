@@ -177,6 +177,10 @@ interfaces.
   initiating client. Native prefixed focus keys remain available. See the
   Core guide above for profile requirements. For exact public entry points,
   use `termnav navigate --help` and `termnav nvim open --help`.
+- `agent-ps`: lists local coding agents by multiplexer, session and workspace,
+  including standalone processes. Use `--check` to report large or long-idle
+  agents and `--json` for scripts. Discovery is read-only and does not start
+  stopped servers.
 - `tmux-agent-picker`: interactive tmux-tools popup (`prefix C-a`) for a human
   to pick an agent pane across sessions; not for agents to drive.
 - `tmux-pane`: send text or keys to an exact `%N` pane, read its output, or
