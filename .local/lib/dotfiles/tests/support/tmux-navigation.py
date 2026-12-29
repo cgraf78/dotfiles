@@ -1112,6 +1112,38 @@ class PressedKeyTest(AppRoutingFixture):
             self.press(up, down)
             wait_until(lambda: log.read_bytes().count(b"\x1b[<6") == 2, "the wheel itself")
 
+    @unittest.skipUnless(tmux_at_least(3, 5), "tmux before 3.5 cannot name the key")
+    def test_ctrl_backspace_deletes_the_word(self) -> None:
+        wezterm, outer_tmux = b"\x1b[27;5;8~", b"\x1b[27;5;127~"
+        extended, full_screen = "printf '\\033[>4;2m'\n", "printf '\\033[?1049h'\n"
+        for name, before, received in (
+            ("sh-shell", "", b"\x17"),
+            ("ssh", "", b"\x17"),
+            ("sh-shell", full_screen, b""),
+            ("nvim", full_screen + extended, b"\x1b[27;5;127~"),
+            ("claude", extended, b"\x1b[27;5;127~"),
+            ("claude", "printf '\\033[>4;1m'\n", b"\x1b[27;5;127~"),
+        ):
+            for key in (wezterm, outer_tmux):
+                with self.subTest(program=name, before=before, key=key):
+                    pane, log = self.app(name, mouse=False, before=before)
+                    self.press(key, b"z")
+                    self.assert_gets(log, received + b"z")
+                    self.assertEqual(pane, self.value("#{pane_id}"))
+        with self.subTest("synchronized panes"):
+            pane, log = self.app("sh-shell", mouse=False)
+            self.split(pane, "-h")
+            self.tmux("set-option", "-w", "-t", pane, "synchronize-panes", "on")
+            self.press(wezterm, b"z")
+            self.assert_gets(log, b"z")
+        with self.subTest("Ctrl-h stays a move to the left"):
+            pane, log = self.app("sh-shell", mouse=False)
+            right = self.split(pane, "-h")
+            self.tmux("select-pane", "-t", right)
+            self.press(b"\x1b[27;5;104~")
+            self.assert_becomes(pane, "#{pane_id}")
+            self.assertEqual(b"", log.read_bytes())
+
     def test_shift_enter_reaches_a_program_that_asked_for_nothing(self) -> None:
         _, log = self.app("claude", mouse=False)
         self.press(b"\x1b[13;2u")
