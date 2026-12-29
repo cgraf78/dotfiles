@@ -35,6 +35,31 @@ implementation belongs in its owning repository or under
   across every managed clone, driving `git cleanup-repo` from git-tools; its
   implementation lives in `~/.local/lib/dotfiles/worktree-gc.sh`.
 
+## Inspect coding agents
+
+`agent-ps` lists your local coding agents by terminal, grouped by
+multiplexer, session and workspace. It needs Linux with readable
+`/proc` and Python 3.9 or newer. Herdr, Herdr Core and tmux are optional.
+Agents without a known terminal appear under `standalone` by PID.
+Use `--mux herdr`, `--mux hc`, `--mux tmux` or `--session NAME` to narrow
+the report. The command never attaches to a terminal or starts a server.
+
+`agent-ps --check` prints one line for each agent over 8 GB of resident
+memory plus swap across its process tree, over 1 GB of transcript data,
+or idle or done with more than 24 hours since known activity. Choose
+limits with `--memory-gb`, `--transcript-gb` and `--idle-hours`.
+GB is decimal. A tree includes all descendants, so totals can overlap
+when one agent runs another. Sizes and activity use file metadata only.
+
+`--json` returns an object with `agents` and `errors`. Each agent includes
+`pid`, `mux`, `session`, `socket`, `workspace`, `place`, `name`, `agent`,
+`status`, `memory_bytes`, `transcript_bytes`, `activity_seconds` and
+`reasons`. Unavailable numbers are null. Unknown activity never triggers
+an idle warning. Exit 0 means the report completed, even with findings.
+Exit 1 means a requested tool was missing or the report was incomplete.
+For example, `agent-ps --check --session sketch --idle-hours 12 --json`
+uses a shorter idle limit for one session.
+
 The `dot` command itself is not tracked here: Shdeps installs the standalone
 Dot release and links its entry point into `~/.local/bin`.
 

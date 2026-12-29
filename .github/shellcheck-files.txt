@@ -97,6 +97,7 @@ program	.local/lib/dotfiles/shdeps-assets.sh
 program	.local/lib/dotfiles/shell-grok-rc.sh
 program	.local/lib/dotfiles/shell-loader.sh
 program	.local/lib/dotfiles/ssh-github-443
+program	.local/lib/dotfiles/tests/agent-ps-test
 program	.local/lib/dotfiles/tests/agent-rules-adapter-test
 program	.local/lib/dotfiles/tests/agent-rules-test
 program	.local/lib/dotfiles/tests/base-profile-boundary-test
