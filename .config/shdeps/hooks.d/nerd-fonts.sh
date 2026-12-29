@@ -200,19 +200,27 @@ install() {
       shdeps_warn "  warning: no install method for $name on $(shdeps_pkg_mgr)"
       continue
     fi
+    if ! command -v unzip >/dev/null 2>&1; then
+      shdeps_warn "  warning: unzip is needed to install $name"
+      continue
+    fi
     local url tmp
     url="https://github.com/ryanoasis/nerd-fonts/releases/latest/download/$nerd_zip.zip"
     tmp=$(mktemp -d) || continue
     local dest="$HOME/.local/share/fonts/$font_dir"
     if shdeps_curl -fsSL --no-netrc -H 'Authorization:' "$url" -o "$tmp/font.zip" 2>/dev/null; then
       mkdir -p "$dest"
-      unzip -qo "$tmp/font.zip" '*.ttf' -d "$dest" 2>/dev/null || true
+      unzip -qo "$tmp/font.zip" '*.ttf' -d "$dest" 2>/dev/null ||
+        shdeps_warn "  warning: failed to unpack $name"
       if command -v fc-cache &>/dev/null; then fc-cache -f "$dest" 2>/dev/null || true; fi
     else
       shdeps_warn "  warning: failed to download $name"
     fi
     rm -rf "$tmp"
   done < <(_nerd_fonts_entries)
+  # A download or an archive that failed must not count as installed, or every
+  # update tries again and reports a change.
+  exists
 }
 
 uninstall() {
@@ -233,9 +241,13 @@ uninstall() {
         fi
         ;;
     esac
-    # GitHub-installed fonts: remove font directory
-    if [[ -n "$font_dir" && -d "$HOME/.local/share/fonts/$font_dir" ]]; then
+    # GitHub-installed fonts: remove the font directory, unless the user keeps fonts
+    # of their own in it.
+    if _nerd_font_downloaded "$HOME/.local/share/fonts/$font_dir" "$font_dir"; then
       rm -rf "$HOME/.local/share/fonts/$font_dir"
+    elif [[ -n "$font_dir" && -d "$HOME/.local/share/fonts/$font_dir" ]] &&
+      ! rmdir "$HOME/.local/share/fonts/$font_dir" 2>/dev/null; then
+      shdeps_warn "  $name: other files are in ~/.local/share/fonts/$font_dir; remove it manually"
     fi
   done < <(_nerd_fonts_entries)
   if command -v fc-cache &>/dev/null; then fc-cache -f 2>/dev/null || true; fi

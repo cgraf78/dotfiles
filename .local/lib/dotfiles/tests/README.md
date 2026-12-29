@@ -107,6 +107,11 @@ The same flag makes agent-rules-test fail instead of skipping when
 tmux-tools' `tmux-pane` is missing: it checks every `tmux-pane` reference in
 the rules and playbooks against `tmux-pane --interface`.
 
+`with-relay-deps` also installs git-tools and names it in
+`DOT_TEST_GIT_TOOLS_ROOT`, so that worktree-gc-test runs its end-to-end sweep.
+Where that variable is set, the suite fails instead of skipping those cases when
+it finds no usable git-tools.
+
 The tmux suites settle their tmux once, through `_test_require_tmux` in
 `helpers.sh`: without a tmux that meets `tmux.conf`'s `# tmux minimum:`
 floor, their real-tmux coverage reports one skip, and every CI job that

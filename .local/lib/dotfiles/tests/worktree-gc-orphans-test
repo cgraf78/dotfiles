@@ -155,6 +155,27 @@ class Orphans(unittest.TestCase):
         saved = list(self.root.glob(".dot-worktree-gc-quarantine-*/checkout/arrived"))
         self.assertEqual(saved[0].read_text(), "valuable")
 
+    def test_edit_during_unlink_preserved(self):
+        unlink = os.unlink
+        edited = []
+        def edit(name, *args, **kwargs):
+            unlink(name, *args, **kwargs)
+            if not edited:
+                quarantine = next(self.root.glob(".dot-worktree-gc-quarantine-*/checkout"))
+                edited.append(quarantine / "nested" / "a")
+                edited[0].write_bytes(b"new work")
+        with patch.object(m, "idle"), patch.object(m.os, "unlink", side_effect=edit):
+            with self.assertRaises(m.RetirementFailed):
+                m.retire(str(self.checkout), self.common, self.oid, self.pointer)
+        self.assertEqual(edited[0].read_bytes(), b"new work")
+
+    def test_process_inside_is_noticed(self):
+        # The sweep looks for one first, so only a direct call shows this check.
+        if not os.path.isdir("/proc/self/cwd"): self.skipTest("no process inventory")
+        m.idle(str(self.checkout))
+        with subprocess.Popen(["cat"], stdin=subprocess.PIPE, cwd=self.checkout / "nested"):
+            with self.assertRaises(m.Unsafe): m.idle(str(self.checkout))
+
     def test_inventory_unavailable(self):
         with patch.object(m.os.path, "isdir", return_value=False):
             with self.assertRaises(m.Unsafe): m.idle(str(self.checkout))

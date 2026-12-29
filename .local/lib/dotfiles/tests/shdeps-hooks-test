@@ -227,6 +227,46 @@ _nerd_calls_dir=$(_tmpdir)
   : >"$_nerd_calls"
   HOME=$_nerd_test_home install
 )
+# With the real check for an installed font.
+# shellcheck disable=SC2329  # The sourced hook calls the test doubles below.
+_nerd_run() (
+  # Arguments: what the download gives (font, broken, none), then the hook call.
+  download=$1
+  shift
+  # shellcheck source=/dev/null
+  . "$REAL_HOME/.config/shdeps/hooks.d/nerd-fonts.sh"
+  shdeps_reinstall() { return 1; }
+  shdeps_pkg_mgr() { printf 'apt\n'; }
+  shdeps_warn() { printf '%s\n' "$*"; }
+  shdeps_platform() { printf 'linux\n'; }
+  shdeps_curl() { [[ $download != none ]]; }
+  unzip() { [[ $download == font ]] && : >"${!#}/JetBrainsMonoNerdFont-Regular.ttf"; }
+  fc-cache() { :; }
+  _nerd_fonts_unneeded() { return 1; }
+  HOME=$_nerd_run_home "$@"
+)
+_nerd_run_home=$(_tmpdir)
+_nerd_font_dir=$_nerd_run_home/.local/share/fonts/JetBrainsMono
+for _nerd_download in 'none|download' 'broken|unpack'; do
+  _nerd_status=0
+  _nerd_out=$(_nerd_run "${_nerd_download%|*}" install) || _nerd_status=$?
+  _assert_exit "nerd-fonts: a failed install fails (${_nerd_download%|*})" 1 "$_nerd_status"
+  _assert_contains "nerd-fonts: a failed install names the step (${_nerd_download%|*})" \
+    "failed to ${_nerd_download#*|}" "$_nerd_out"
+done
+_assert_eq "nerd-fonts: uninstall removes an empty folder without a word" "" \
+  "$(_nerd_run none uninstall)$(ls "$_nerd_run_home/.local/share/fonts")"
+_nerd_status=0
+_nerd_run font install || _nerd_status=$?
+_assert_exit "nerd-fonts: an install that worked succeeds" 0 "$_nerd_status"
+: >"$_nerd_font_dir/my-own.ttf"
+_assert_contains "nerd-fonts: uninstall names a folder that it keeps" "remove it manually" \
+  "$(_nerd_run font uninstall)"
+_assert_file_exists "nerd-fonts: uninstall keeps a folder with fonts of the user" "$_nerd_font_dir/my-own.ttf"
+rm -f "$_nerd_font_dir/my-own.ttf"
+_nerd_run font uninstall
+_assert_file_missing "nerd-fonts: uninstall removes the downloaded fonts" \
+  "$_nerd_font_dir/JetBrainsMonoNerdFont-Regular.ttf"
 _assert_file_missing "nerd-fonts: installed font needs no network or package call" "$_nerd_calls_dir/installed"
 _assert_file_content "nerd-fonts: native package route does not use GitHub" \
   "native pacman -S --noconfirm --needed ttf-jetbrains-mono-nerd" "$_nerd_calls_dir/native"
