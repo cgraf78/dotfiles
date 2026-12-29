@@ -332,6 +332,8 @@ merge() (
     base=$candidate
   fi
   _herdr_add_default "$base" "$temporary" ui.sidebar_start_collapsed true
+  # As in tmux, a new tab opens at once; prefix , names it later.
+  _herdr_add_default "$REPLY" "$temporary" ui.prompt_new_tab_name false
   _herdr_add_default "$REPLY" "$temporary" ui.agent_panel_sort '"priority"'
   _herdr_add_default "$REPLY" "$temporary" ui.status_indicators '"symbols"'
   _herdr_add_default "$REPLY" "$temporary" ui.toast.delivery '"herdr"' ui.toast.enabled

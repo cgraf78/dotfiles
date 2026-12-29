@@ -160,6 +160,10 @@ Herdr remembers the choice for that connection. To default to expanded on
 a host, set `sidebar_start_collapsed = false` under `[ui]` in `local.toml`.
 The default applies on the next attachment, not to clients already attached.
 
+`Ctrl+B c` opens a new tab at once, as in tmux, and `Ctrl+B ,` names it later.
+To be asked for a name first, set `prompt_new_tab_name = true` under `[ui]` in
+`local.toml`.
+
 The Agents panel sorts by priority by default so agents that need attention
 are easier to find. To group the panel by workspace instead, set
 `agent_panel_sort = "spaces"` under `[ui]` in `local.toml`. This does not
