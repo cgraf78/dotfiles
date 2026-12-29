@@ -30,7 +30,7 @@ DEPENDENCY_HOME="${DOT_TEST_HOST_HOME:-$REAL_HOME}"
 . "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 _test_prefer_system_git || exit 1
 # shellcheck source=fixtures.sh
-. "$REAL_HOME/.local/lib/dotfiles/tests/fixtures.sh"
+. "$REAL_HOME/.local/lib/dotfiles/tests/fixtures.sh" || exit 1
 
 _test_prepare_shdeps_snapshot "$REAL_HOME" "$DEPENDENCY_HOME" || exit 1
 
@@ -74,17 +74,19 @@ case "$_core_shard" in
     ;;
 esac
 
+# A module that does not load would only print "command not found" further down,
+# and the suite would pass without its checks.
 CORE_TEST_MODULE_DIR="$REAL_HOME/.local/lib/dotfiles/tests/core"
 # shellcheck source=core/static.sh
-. "$CORE_TEST_MODULE_DIR/static.sh"
+. "$CORE_TEST_MODULE_DIR/static.sh" || exit 1
 # shellcheck source=core/merges.sh
-. "$CORE_TEST_MODULE_DIR/merges.sh"
+. "$CORE_TEST_MODULE_DIR/merges.sh" || exit 1
 # shellcheck source=core/launchers.sh
-. "$CORE_TEST_MODULE_DIR/launchers.sh"
+. "$CORE_TEST_MODULE_DIR/launchers.sh" || exit 1
 # shellcheck source=core/doctor.sh
-. "$CORE_TEST_MODULE_DIR/doctor.sh"
+. "$CORE_TEST_MODULE_DIR/doctor.sh" || exit 1
 # shellcheck source=core/cron.sh
-. "$CORE_TEST_MODULE_DIR/cron.sh"
+. "$CORE_TEST_MODULE_DIR/cron.sh" || exit 1
 
 dot_core_setup() {
   dot_fixture_home

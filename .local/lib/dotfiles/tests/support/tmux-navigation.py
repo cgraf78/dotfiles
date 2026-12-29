@@ -23,6 +23,7 @@ import unittest
 import tmux_version
 from copied_bash import copy_bash
 from tmux_paths import short_temporary_parent
+from tmux_workers import InterruptibleTest, stop_on_signals
 
 
 def wait_until(predicate, description: str, timeout: float = 4.0) -> None:
@@ -52,6 +53,7 @@ def run_tmux(
         text=True,
         capture_output=True,
         check=False,
+        timeout=10,
     )
     if check and completed.returncode != 0:
         raise AssertionError(
@@ -168,7 +170,7 @@ class Client:
         os.close(self.master)
 
 
-class NavigationTest(unittest.TestCase):
+class NavigationTest(InterruptibleTest):
     """Check which layer receives navigation keys through real PTYs."""
 
     config: pathlib.Path
@@ -191,6 +193,8 @@ class NavigationTest(unittest.TestCase):
         ):
             self.environment.pop(variable, None)
         self.environment["XDG_RUNTIME_DIR"] = str(self.root)
+        # Before the start, so that a signal in between leaves no server.
+        self.addCleanup(self.tmux, "kill-server", check=False)
         self.tmux(
             "-f",
             "/dev/null",
@@ -200,7 +204,6 @@ class NavigationTest(unittest.TestCase):
             "navigation",
             self.idle_pane,
         )
-        self.addCleanup(self.tmux, "kill-server", check=False)
         self.tmux("source-file", str(self.config), check=False)
         self.active = self.active_pane()
         self.inactive = self.tmux(
@@ -443,7 +446,7 @@ def tmux_at_least(major: int, minor: int) -> bool:
     return tmux_version.at_least(text, (major, minor))
 
 
-class AppRoutingFixture(unittest.TestCase):
+class AppRoutingFixture(InterruptibleTest):
     """An isolated real tmux server whose windows run fake terminal apps."""
 
     config: pathlib.Path
@@ -492,6 +495,8 @@ class AppRoutingFixture(unittest.TestCase):
         # Start without the config and then load it, as the shell suites do:
         # an option an older tmux lacks is then a load error, not a message
         # tmux shows in view mode over the first pane.
+        # Before the start, so that a signal in between leaves no server.
+        self.addCleanup(self.tmux, "kill-server", check=False)
         self.tmux(
             "-f",
             "/dev/null",
@@ -505,7 +510,6 @@ class AppRoutingFixture(unittest.TestCase):
             "30",
             "sleep 60",
         )
-        self.addCleanup(self.tmux, "kill-server", check=False)
         self.tmux("source-file", str(self.config), check=False)
         self.client: Client | None = None
 
@@ -838,8 +842,8 @@ class ImagePasteRoutingTest(AppRoutingFixture):
         def inner(*arguments: str, check: bool = True) -> subprocess.CompletedProcess[str]:
             return run_tmux(inner_socket, self.environment, arguments, check)
 
-        inner("-f", "/dev/null", "new-session", "-d", "-s", "nested", "sleep 60")
         self.addCleanup(inner, "kill-server", check=False)
+        inner("-f", "/dev/null", "new-session", "-d", "-s", "nested", "sleep 60")
         inner("source-file", str(self.config), check=False)
         # Receive in a window opened after the load, like the outer fixture's
         # apps: tmux 3.4 and older show a failure of the config in view mode
@@ -900,6 +904,7 @@ def main() -> int:
     arguments, unittest_arguments = parser.parse_known_args()
     NavigationTest.config = arguments.config
     AppRoutingFixture.config = arguments.config
+    stop_on_signals()
     program = unittest.main(argv=[__file__, *unittest_arguments], verbosity=2, exit=False)
     return 0 if program.result.wasSuccessful() else 1
 

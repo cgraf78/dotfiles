@@ -224,6 +224,25 @@ else
 fi
 _assert_file_missing 'failed atomic publication never invokes gh' "$CALLS"
 
+# A write that ends in the middle, on a full disk for example, must not put half a
+# token in the place of a good one.
+mkdir "$FIXTURE/publish"
+printf 'old-token\n' >"$FIXTURE/publish/pat"
+publish_status=0
+(
+  # shellcheck source=/dev/null
+  . "$SOURCE_HOME/.local/lib/dotfiles/github-token.sh" || exit 9
+  # shellcheck disable=SC2329 # Called by the function under test.
+  cat() {
+    printf 'new-'
+    return 1
+  }
+  printf 'new-token\n' | _github_token_publish "$FIXTURE/publish/pat"
+) || publish_status=$?
+_assert_exit 'a write that ends early fails' 1 "$publish_status"
+_assert_file_content 'a write that ends early keeps the old token' old-token "$FIXTURE/publish/pat"
+_assert_eq 'a write that ends early leaves no other file' pat "$(ls -A "$FIXTURE/publish")"
+
 echo '=== hosts.yml follows the token file ==='
 HOSTS=$MERGE_HOME/.config/gh/hosts.yml
 RECORD=$MERGE_HOME/.local/state/dotfiles/github-token-copied.sha256

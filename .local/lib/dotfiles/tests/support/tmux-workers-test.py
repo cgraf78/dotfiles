@@ -15,7 +15,8 @@ import time
 import unittest
 from unittest.mock import patch
 
-from tmux_workers import run_workers
+from tmux_paths import short_temporary_parent
+from tmux_workers import clean_servers, run_workers
 
 
 class WorkerTest(unittest.TestCase):
@@ -227,6 +228,73 @@ class WorkerTest(unittest.TestCase):
                         with contextlib.suppress(ProcessLookupError):
                             os.kill(pid, signal.SIGKILL)
 
+    def test_an_interrupted_test_runs_its_cleanups(self) -> None:
+        script = (
+            "import pathlib, sys, time\n"
+            "import unittest\n"
+            "from tmux_workers import InterruptibleTest, stop_on_signals\n"
+            "def clean():\n"
+            " print('cleaning', flush=True)\n"
+            " time.sleep(0.5)\n"
+            " pathlib.Path(sys.argv[1]).touch()\n"
+            "class Case(InterruptibleTest):\n"
+            " def test(self):\n"
+            "  self.addCleanup(clean)\n"
+            "  print('ready', flush=True)\n"
+            "  time.sleep(float(sys.argv[2]))\n"
+            "stop_on_signals()\n"
+            "unittest.main(argv=['case'])\n"
+        )
+        for stop in (signal.SIGINT, signal.SIGTERM):
+            # In the test and again in its cleanup, or only in the cleanup.
+            for signalled in (("ready", "cleaning"), ("cleaning",)):
+                with (
+                    self.subTest(signal=stop, during=signalled),
+                    tempfile.TemporaryDirectory() as directory,
+                ):
+                    cleaned = pathlib.Path(directory) / "cleaned"
+                    length = "60" if "ready" in signalled else "0"
+                    with subprocess.Popen(
+                        [sys.executable, "-c", script, str(cleaned), length],
+                        cwd=pathlib.Path(__file__).parent,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL,
+                        text=True,
+                    ) as process:
+                        try:
+                            assert process.stdout is not None
+                            for state in ("ready", "cleaning"):
+                                self.assertEqual(f"{state}\n", process.stdout.readline())
+                                if state in signalled:
+                                    process.send_signal(stop)
+                            self.assertNotEqual(0, process.wait(timeout=20))
+                        finally:
+                            process.kill()
+                    self.assertTrue(cleaned.exists(), "the interrupted test left its fixture")
+
+    def test_an_unrecorded_tmux_daemon_does_not_survive(self) -> None:
+        with tempfile.TemporaryDirectory(dir=short_temporary_parent()) as directory:
+            root = pathlib.Path(directory)
+            socket = root / "orphan.sock"
+            environment = {**os.environ, "HOME": directory, "SHELL": "/bin/sh"}
+            tmux = ["tmux", "-S", str(socket), "-f", "/dev/null"]
+            subprocess.run([*tmux, "new-session", "-d", "sleep 60"], env=environment, check=True)
+            try:
+                clean_servers(root)
+                deadline = time.monotonic() + 10
+                while (
+                    subprocess.run(
+                        [*tmux, "has-session"], env=environment, capture_output=True, check=False
+                    ).returncode
+                    == 0
+                ):
+                    self.assertLess(time.monotonic(), deadline, "the daemon survived")
+                    time.sleep(0.01)
+            finally:
+                subprocess.run(
+                    [*tmux, "kill-server"], env=environment, capture_output=True, check=False
+                )
+
     def test_termination_unwinds_and_reaps_every_worker(self) -> None:
         for stop in (signal.SIGINT, signal.SIGTERM):
             with self.subTest(signal=stop), tempfile.TemporaryDirectory() as directory:
@@ -268,6 +336,8 @@ class WorkerTest(unittest.TestCase):
                                 output.seek(0)
                                 self.fail(f"workers did not start: {output.read()!r}")
                             time.sleep(0.01)
+                        coordinator.send_signal(stop)
+                        # The second one must not end the cleanup of the first.
                         coordinator.send_signal(stop)
                         self.assertNotEqual(0, coordinator.wait(timeout=10))
                         self.assertEqual(2, len(list(root.glob("*.cleaned"))))

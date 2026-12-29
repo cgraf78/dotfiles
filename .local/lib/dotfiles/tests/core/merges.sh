@@ -1399,6 +1399,9 @@ EOF
     _assert_eq "karabiner merge: unchanged config leaves no temporary file" \
       "karabiner.json" "$(ls -A "$karabiner_home/.config/karabiner")"
 
+    printf '%s\n' '{"global": {"mine": 1}, "profiles": [{"name": "Local Only"}]}' >"$karabiner_home/.config/karabiner/karabiner.json"
+    HOME="$karabiner_home" PATH="$karabiner_bin:$PATH" _run_karabiner_merge_for_test
+    _assert_eq "karabiner: keeps the owner's other settings" '{"mine":1}' "$(jq -c .global "$karabiner_home/.config/karabiner/karabiner.json")"
     # A profile without the key is not selected; a new one brings its own value.
     printf '%s\n' '{"profiles": [{"name": "Local Only", "selected": true}, {"name": "Source Only"}]}' \
       >"$karabiner_home/.config/karabiner/karabiner.json"
@@ -2280,6 +2283,8 @@ SSH
   _assert_contains "ssh hook multi: extra end" "dot-managed:ssh:20-extra.ssh-config end" "$ssh_content"
   _assert_contains "ssh hook multi: personal host" "Host personal" "$ssh_content"
   _assert_contains "ssh hook multi: extra host" "Host extra" "$ssh_content"
+  _assert_eq "ssh hook: fragments keep their order" "personal extra" \
+    "$(awk '$1 == "Host" { printf "%s%s", s, $2; s = " " }' "$SSH_CONFIG")"
   rm -f "$TEST_HOME/.config/dot/merge-hooks.d/ssh/config.d/20-extra.ssh-config"
 
   # Source migration: replacing one family source with another should remove the
@@ -2330,6 +2335,15 @@ EXISTING
   ssh_content=$(cat "$SSH_CONFIG")
   _assert_contains "ssh hook preserve: manual host kept" "Host mymanual" "$ssh_content"
   _assert_contains "ssh hook preserve: managed blocks present" "dot-managed:ssh" "$ssh_content"
+
+  {
+    printf 'Include ~/.ssh/own.d/*\n\n'
+    cat "$SSH_CONFIG"
+  } >"$SSH_CONFIG.n"
+  mv "$SSH_CONFIG.n" "$SSH_CONFIG"
+  printf 'Host restored2\n' >>"$TEST_HOME/.config/dot/merge-hooks.d/ssh/config.d/10-primary.ssh-config"
+  _run_ssh_merge 2>/dev/null
+  _assert_eq "ssh hook: keeps the owner's Include first" 'Include ~/.ssh/own.d/*' "$(head -n 1 "$SSH_CONFIG")"
 
   # Hand-managed entries come first (can override managed hosts)
   first_host=$(grep -m1 '^Host ' "$SSH_CONFIG")
@@ -2670,6 +2684,17 @@ SH
 exit 0
 SH
 
+  # A write in place would leave half a file on a full disk.
+  printf 'Host mine\n' >"$SSH_CONFIG"
+  _ssh_inode() { stat -c '%i' "$SSH_CONFIG" 2>/dev/null || stat -f '%i' "$SSH_CONFIG"; }
+  ssh_inode=$(_ssh_inode)
+  PATH="$ssh_mock_bin:$PATH" _run_ssh_merge 2>/dev/null
+  _assert_contains "ssh hook: the config was written" "dot-managed:ssh:" "$(cat "$SSH_CONFIG")"
+  if [[ $(_ssh_inode) != "$ssh_inode" ]]; then
+    _pass "ssh hook: replaces the config, never rewrites it in place"
+  else
+    _fail "ssh hook: replaces the config, never rewrites it in place"
+  fi
   # Install failure keeps the existing destination untouched, reports the
   # failure, and leaves no staging file behind. A symlinked destination
   # deterministically rejects the atomic install.
@@ -2742,6 +2767,10 @@ EOF
   _assert_contains "ignore hook: prefixed pattern merged" \
     "build-output/" "$ignore_content"
 
+  printf 'owner-pattern/\n%s\n' "$ignore_content" | sed 's|^.cache/$|old/|' >"$IGNORE_FILE"
+  _run_ignore_merge 2>/dev/null
+  _assert_file_content "ignore hook: keeps the owner's patterns" $'owner-pattern/\n\n'"$ignore_content" "$IGNORE_FILE"
+  printf '%s\n' "$ignore_content" >"$IGNORE_FILE"
   # A source that cannot be read must not pass for an empty one.
   if _test_make_unreadable "$TEST_HOME/.config/dot/merge-hooks.d/ignore/ignore.d/80-work"; then
     ignore_status=0

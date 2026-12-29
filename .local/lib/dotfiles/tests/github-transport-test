@@ -253,6 +253,19 @@ _assert_file_missing 'a broader store helper never receives the GitHub token' \
 fill=$(printf 'protocol=https\nhost=github.com:443\n\n' | _account_git credential fill 2>/dev/null)
 _assert_contains 'an explicit :443 GitHub URL still gets the token' 'password=fixture-token' "$fill"
 
+# The block resets the helpers for GitHub only: the owner's own helper must still
+# answer for every other host.
+cp "$GITCONFIG" "$FIXTURE/gitconfig.saved"
+printf '[credential]\n\thelper = "!f() { echo username=me; echo password=own; }; f"\n' >"$GITCONFIG"
+_merge_ok
+fill=$(printf 'protocol=https\nhost=git.example.com\n\n' | _account_git credential fill 2>/dev/null)
+_assert_contains 'another host still gets the answer of the own helper' 'password=own' "$fill"
+fill=$(printf 'protocol=https\nhost=github.com\n\n' | _account_git credential fill 2>/dev/null)
+_assert_contains 'GitHub does not ask the own helper' 'password=fixture-token' "$fill"
+_assert_eq 'an SSH host alias keeps its URL' 'git@github.com-work:o/r.git' \
+  "$(_effective_url git@github.com-work:o/r.git)"
+mv "$FIXTURE/gitconfig.saved" "$GITCONFIG"
+
 rm -f "$MERGE_HOME/.config/gh/github-pat"
 fill_status=0
 printf 'protocol=https\nhost=github.com\n\n' | _account_git credential fill >/dev/null 2>&1 ||
@@ -368,6 +381,12 @@ _assert_eq 'get tolerates newer protocol attributes' 'password=helper-token' \
     _helper get | sed -n 2p)"
 _assert_eq 'get ignores other hosts' '' \
   "$(printf 'protocol=https\nhost=example.com\n\n' | _helper get)"
+for host in evilgithub.com github.com.example github.com.example:443 gist.github.com; do
+  _assert_eq "get gives no token to $host" '' \
+    "$(printf 'protocol=https\nhost=%s\n\n' "$host" | _helper get)"
+done
+_assert_eq 'get says nothing beside its answer' '' \
+  "$(printf 'protocol=https\nhost=github.com\n\n' | _helper get 2>&1 >/dev/null)"
 _assert_eq 'get ignores plain HTTP' '' \
   "$(printf 'protocol=http\nhost=github.com\n\n' | _helper get)"
 _assert_eq 'store is ignored' '' \

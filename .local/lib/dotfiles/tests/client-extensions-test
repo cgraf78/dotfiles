@@ -453,6 +453,53 @@ _assert_file_content 'successful retry publishes the updated hyperlink extension
 _assert_file_content 'completed WSL update does not republish an unchanged main config' \
   $'published\npublished' "$windows_home/publications"
 
+# The loop above runs the hooks in an almost empty home, where they end early, and
+# the core suites call merge() without the worker's `set -euo pipefail`. A command
+# that only fails there would stop every real update, so give two hooks work.
+worker_hooks=$HOME/.config/dot/merge-hooks.d
+worker_tab=$(_tmpfile)
+worker_crontab=$(_tmpdir)/crontab
+cat >"$worker_crontab" <<CRONTAB
+#!/usr/bin/env bash
+case \$1 in
+  -l) cat "$worker_tab" ;;
+  -) cat >"$worker_tab" ;;
+  *) exit 64 ;;
+esac
+CRONTAB
+chmod +x "$worker_crontab"
+printf '0 1 * * * own-job\n' >"$worker_tab"
+mkdir -p "$worker_hooks/cron/cron.d" "$worker_hooks/ssh/config.d" "$HOME/.ssh"
+printf '0 2 * * * worker-job\n' >"$worker_hooks/cron/cron.d/90-worker.cron"
+printf 'Host worker-host\n  User worker\n' >"$worker_hooks/ssh/config.d/90-worker.ssh_config"
+worker_ssh_saved=$(_tmpfile)
+[[ ! -f $HOME/.ssh/config ]] || cp -p "$HOME/.ssh/config" "$worker_ssh_saved"
+printf 'Host own-host\n' >"$HOME/.ssh/config"
+for worker_hook in cron ssh; do
+  worker_status=0
+  # The hook does nothing on a host without a crontab command.
+  DOT_TEST_CRONTAB=$worker_crontab CLIENT_WORKER_OUTPUT=$(_tmpfile) \
+    CLIENT_WORKER_PATH=${worker_crontab%/*}:$DOT_TEST_SYSTEM_PATH \
+    _client_worker_run merge "$client_root/merge-hooks.d/$worker_hook.sh" none || worker_status=$?
+  _assert_exit "client $worker_hook hook with work to do succeeds in the worker" 0 "$worker_status"
+done
+_assert_contains 'client cron hook installs its job in the worker' worker-job "$(<"$worker_tab")"
+_assert_contains 'client cron hook keeps the own job in the worker' own-job "$(<"$worker_tab")"
+_assert_contains 'client ssh hook installs its host in the worker' 'Host worker-host' "$(<"$HOME/.ssh/config")"
+_assert_contains 'client ssh hook keeps the own host in the worker' 'Host own-host' "$(<"$HOME/.ssh/config")"
+rm -f "$worker_hooks/cron/cron.d/90-worker.cron" "$worker_hooks/ssh/config.d/90-worker.ssh_config" "$HOME/.ssh/config"
+[[ ! -s $worker_ssh_saved ]] || cp -p "$worker_ssh_saved" "$HOME/.ssh/config"
+
+printf 'owner rule\n' >"$windows_home/hyperlink-rules.d/own.lua"
+printf 'owner main\n' >"$windows_home/.wezterm.lua"
+rm -f "$windows_home"/.wezterm.lua.bak.*
+_client_wezterm_merge
+_assert_file_content 'client WezTerm merge keeps a rule file of the owner' 'owner rule' "$windows_home/hyperlink-rules.d/own.lua"
+_assert_eq 'client WezTerm merge backs up a replaced main config' 'owner main' "$(cat "$windows_home"/.wezterm.lua.bak.*)"
+printf 'owner main\n' >"$windows_home/.wezterm.lua"
+WSL_DISTRO_NAME=Ubuntu DOT_TEST_WINDOWS_HOME=$windows_home DOT_TEST_WSL_PAIRED_ACCOUNT=0 CLIENT_WORKER_PATH="$wezterm_worker_bin:$DOT_TEST_SYSTEM_PATH" _client_worker_run merge "$client_root/merge-hooks.d/wezterm.sh" none "${client_active_overlay_records[@]+"${client_active_overlay_records[@]}"}"
+_assert_file_content 'client WezTerm merge of an unpaired account writes nothing' 'owner main' "$windows_home/.wezterm.lua"
+
 for extension in "$client_root/doctor.d"/[0-9]*.sh; do
   [[ ! -L $extension ]] || continue
   if _client_worker_run doctor "$extension" none \

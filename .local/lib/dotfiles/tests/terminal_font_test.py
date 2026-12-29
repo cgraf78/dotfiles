@@ -170,6 +170,27 @@ class TerminalProfileTest(unittest.TestCase):
                     self.module.apply("defaults", APPEARANCE, POLICY)
                 run.assert_not_called()
 
+    def test_unreadable_preferences_are_not_replaced(self):
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        home = Path(folder.name)
+        (home / "Library/Preferences").mkdir(parents=True)
+        (home / "Library/Preferences/com.apple.Terminal.plist").touch()
+        calls = []
+
+        def run(args, **kwargs):
+            calls.append(args[1])
+            return subprocess.CompletedProcess(args, 1, b"", b"")
+
+        with (
+            patch.object(self.module.Path, "home", return_value=home),
+            patch.object(self.module.subprocess, "run", side_effect=run),
+        ):
+            with self.assertRaisesRegex(ValueError, "could not read existing"):
+                self.module.apply("defaults", APPEARANCE, POLICY)
+        self.assertNotIn("write", calls)
+
 
 if __name__ == "__main__":
     unittest.main()
