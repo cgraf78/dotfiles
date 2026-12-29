@@ -2497,6 +2497,23 @@ SSH
   rmdir "${ssh_hidden%/*}/30-group.replace"
   _assert_file_content "ssh hook group that is gone: keeps its hosts" \
     "$ssh_content" "$SSH_CONFIG"
+  # The same one and two levels up.
+  mv "${ssh_hidden%/*}" "$TEST_HOME/config.d.saved"
+  ln -s "$TEST_HOME/gone" "${ssh_hidden%/*}"
+  ssh_status=0
+  _run_ssh_merge 2>/dev/null || ssh_status=$?
+  _assert_exit "ssh hook link without its folder: fails the hook" 1 "$ssh_status"
+  rm -f "${ssh_hidden%/*}"
+  mv "$TEST_HOME/config.d.saved" "${ssh_hidden%/*}"
+  ssh_parent=$TEST_HOME/.config/dot/merge-hooks.d/ssh
+  if _test_make_unreadable "$ssh_parent"; then
+    ssh_status=0
+    _run_ssh_merge 2>/dev/null || ssh_status=$?
+    _assert_exit "ssh hook unreadable parent folder: fails the hook" 1 "$ssh_status"
+  fi
+  chmod 700 "$ssh_parent"
+  _assert_file_content "ssh hook folder that is gone: keeps its hosts" \
+    "$ssh_content" "$SSH_CONFIG"
   if _test_make_unreadable "${ssh_hidden%/*}"; then
     ssh_status=0
     ssh_output=$(_run_ssh_merge 2>&1) || ssh_status=$?

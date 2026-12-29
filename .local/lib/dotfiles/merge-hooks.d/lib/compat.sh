@@ -14,7 +14,7 @@ dot_hook_source merge-hooks.d/lib/shdeps-assets.sh || return
 # vanish without a word. No folder at all means no sources. Args: folder, suffix...
 _dot_family_sources_resolve() {
   local folder=$1 suffix file
-  local -a links=("$1" "$1"/*.replace)
+  local -a links=("${1%/*}" "$1" "$1"/*.replace)
   shift
 
   # A closed parent hides the folder itself.

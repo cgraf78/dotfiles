@@ -596,25 +596,32 @@ for pre_sync_stage in prepare reconcile blank crlf end; do
   _assert_file_content "client pre-sync SSH policy keeps a damaged alias block ($damage)" \
     "$damaged_text" "$fixture_home/.ssh/config"
 done
-# The stripper of the prepare stage finds a begin marker anywhere in a line, also in
-# a comment of the owner, so that stage waits and reconcile writes the alias.
+# A comment of the owner that quotes a begin marker starts no block, whether the
+# alias is new or already there. The alias of another overlay stays too.
 quoted_config='# "# dot-managed:overlay-ssh:private begin" starts the aliases
 Host mine
-  User keepme'
+  User keepme
+
+# dot-managed:overlay-ssh:private2 begin
+Host other
+# dot-managed:overlay-ssh:private2 end'
 printf '%s\n' "$quoted_config" >"$fixture_home/.ssh/config"
-CLIENT_WORKER_OUTPUT=$fixture_home/pre-sync.out \
-  _client_worker_run pre-sync "$pre_sync" prepare "$private_record" ||
-  _fail 'client pre-sync SSH policy accepts a quoted marker'
-_assert_contains 'client pre-sync SSH policy reports a quoted marker' \
-  'reword that line' "$(<"$fixture_home/pre-sync.out")"
-_assert_file_content 'client pre-sync SSH policy keeps the hosts below a quoted marker' \
-  "$quoted_config" "$fixture_home/.ssh/config"
-_client_worker_run pre-sync "$pre_sync" reconcile "$private_record" ||
-  _fail 'client pre-sync SSH policy reconciles beside a quoted marker'
-_assert_contains 'client pre-sync SSH reconcile keeps the hosts below a quoted marker' \
-  "$quoted_config" "$(<"$fixture_home/.ssh/config")"
-_assert_contains 'client pre-sync SSH reconcile writes the alias beside a quoted marker' \
-  $'\n# dot-managed:overlay-ssh:private begin\n' "$(<"$fixture_home/.ssh/config")"
+for quoted_run in new current changed; do
+  [[ $quoted_run != changed ]] ||
+    printf '%s\n' "${ssh_config/'  HostName'/'  # old'$'\n''  HostName'}" >"$fixture_home/.ssh/config"
+  if _client_worker_run pre-sync "$pre_sync" prepare "$private_record"; then
+    _pass "client pre-sync SSH policy runs beside a quoted marker ($quoted_run)"
+  else
+    _fail "client pre-sync SSH policy runs beside a quoted marker ($quoted_run)"
+  fi
+  ssh_config=$(<"$fixture_home/.ssh/config")
+  _assert_contains "client pre-sync SSH policy keeps the hosts below a quoted marker ($quoted_run)" \
+    "$quoted_config" "$ssh_config"
+  _assert_eq "client pre-sync SSH policy writes the alias once beside a quoted marker ($quoted_run)" \
+    1 "$(grep -cx '# dot-managed:overlay-ssh:private begin' <<<"$ssh_config")"
+  _assert_not_contains "client pre-sync SSH policy leaves no old alias ($quoted_run)" \
+    '# old' "$ssh_config"
+done
 mv "$fixture_home/ssh-config.saved" "$fixture_home/.ssh/config"
 
 rm -f "$fixture_home/.config/dot/overlays.d/10-private.ssh"
