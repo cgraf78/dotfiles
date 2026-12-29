@@ -586,6 +586,28 @@ fi
 _assert_eq 'client pre-sync SSH policy publishes the changed alias once' \
   '1 1' "$(grep -c 'Port 443' "$fixture_home/.ssh/config") $(grep -c 'overlay-ssh:private begin' "$fixture_home/.ssh/config")"
 
+# The hook looks up the host of the alias and stops reading there. Whatever
+# still writes the rest of the file into a pipe then dies of SIGPIPE, which
+# fails the hook. With a few lines that is a rare race. 120 KB makes it certain
+# where a pipe holds 64 KiB; with memory pages of 16 KiB it holds more, and this
+# proves nothing there. A longer file would make the hook take seconds.
+{
+  printf 'Host github-long\n  HostName github.com\n'
+  for ((long_line = 0; long_line < 2000; long_line++)); do
+    printf '  # %055d\n' "$long_line"
+  done
+} >"$fixture_home/.config/dot/overlays.d/20-long.ssh"
+long_record="long|$fixture_home/.dotfiles-long|https://example.invalid/long.git|$fixture_home/.config/dot/overlays.d/20-long.conf|true|git"
+if _client_worker_run pre-sync "$pre_sync" prepare "$long_record"; then
+  _pass 'client pre-sync SSH policy reads the host of a long alias file'
+else
+  _fail 'client pre-sync SSH policy reads the host of a long alias file'
+fi
+_assert_eq 'client pre-sync SSH policy publishes a long alias with the inherited proxy' \
+  '  ProxyCommand ssh proxy.example -W %h:%p' \
+  "$(grep -A1 "^  # $(printf %055d 1999)\$" "$fixture_home/.ssh/config" | tail -1)"
+rm -f "$fixture_home/.config/dot/overlays.d/20-long.ssh"
+
 # A managed `Match` block can follow the hand-written `Host github.com`. Its
 # conditional proxy must not be copied into the alias, where it has no condition.
 cp "$fixture_home/.ssh/config" "$fixture_home/ssh-config.saved"

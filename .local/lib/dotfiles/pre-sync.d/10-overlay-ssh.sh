@@ -69,8 +69,11 @@ prepare() {
     body=${body%$'\n'}
 
     if [[ $body != *ProxyCommand* ]]; then
-      target_host=$(printf '%s\n' "$body" |
-        awk '/^[[:space:]]+HostName / { print $2; exit }')
+      # Read the file itself. This awk stops at its match, and the worker runs
+      # with `pipefail`: a `printf` that still had a line to write would die of
+      # SIGPIPE and end the hook, now and then, before it wrote anything.
+      target_host=$(awk '/^[[:space:]]+HostName / { print $2; exit }' \
+        <"$companion")
       if [[ -n $target_host && -f $destination && ! -L $destination ]]; then
         proxy_cmd=$(awk -v host="$target_host" '
           /^(Host|Match) / { active=($1 == "Host" && $2 == host) }
