@@ -182,6 +182,9 @@ def clean_servers(root: pathlib.Path) -> None:
             if command.lstrip().startswith("tmux") and f"{root}/" in command:
                 with contextlib.suppress(ProcessLookupError):
                     os.kill(int(number), signal.SIGKILL)
+    except FileNotFoundError:
+        # Without ps there is no way to tell, and no reason to fail a good run.
+        pass
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         errors.append(f"{root}: {error}")
     if errors:
@@ -203,13 +206,14 @@ def run_workers(commands: list[list[str]]) -> int:
 
     def cancel(_signal: int, _frame: object) -> None:
         nonlocal cancelled
-        # The next signal can come before the cleanup below has begun.
-        ignore_stop_signals()
         if launching:
             # Returning lets Popen finish and lets us register the child.
             # Raising in this window could lose a successfully forked worker.
+            # A worker started while signals are ignored would ignore them too.
             cancelled = True
         else:
+            # The next signal can come before the cleanup below has begun.
+            ignore_stop_signals()
             raise KeyboardInterrupt
 
     previous = {stop: signal.signal(stop, cancel) for stop in STOP_SIGNALS}
@@ -236,6 +240,7 @@ def run_workers(commands: list[list[str]]) -> int:
                     finally:
                         launching = False
                     if cancelled:
+                        ignore_stop_signals()
                         raise KeyboardInterrupt
                 for worker, _, _ in workers:
                     wait_for_worker(worker.pid)
