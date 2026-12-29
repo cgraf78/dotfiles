@@ -94,14 +94,18 @@ expect_call() {
 run_et direct
 expect_call 'direct alias passes through' direct
 # A client found on PATH can be a wrapper that calls `et` again.
+# This one gives up after 100 calls, so a missing guard cannot loop forever.
 mv "$bin/et" "$work/et.saved"
 cat >"$bin/et" <<'EOF'
 #!/bin/sh
+CLIENT_CALLS=$((${CLIENT_CALLS:-0} + 1))
+export CLIENT_CALLS
+[ "$CLIENT_CALLS" -le 100 ] || exit 99
 exec et "$@"
 EOF
 chmod +x "$bin/et"
 rc=0
-_with_timeout 60 "${DOT_TEST_ENV_CLEAN[@]}" HOME="$home" PATH="$home/.local/bin:$bin" \
+"${DOT_TEST_ENV_CLEAN[@]}" HOME="$home" PATH="$home/.local/bin:$bin" \
   et direct 2>"$home/errors" || rc=$?
 mv -f "$work/et.saved" "$bin/et"
 _assert_exit 'a client that calls the launcher again fails' 1 "$rc"
