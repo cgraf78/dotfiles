@@ -1098,6 +1098,29 @@ com.github.wez.wezterm 4 ["command"] raw
 com.parallels.desktop.console 4 ["command"] raw
 CHORDS
 
+    # Editors in VS Code open suggestions with Ctrl+Space. The general rule
+    # below it still serves every other app, and Ctrl+Shift+Space.
+    while read -r karabiner_app karabiner_mods karabiner_want; do
+      _assert_eq "karabiner: $karabiner_mods + space in $karabiner_app" \
+        "$karabiner_want" "$(_karabiner_chord "$karabiner_app" spacebar "$karabiner_mods")"
+    done <<'CHORDS'
+com.facebook.fbvscode ["control"] control+spacebar
+com.facebook.fbvscode-insiders ["control"] control+spacebar
+com.microsoft.VSCode ["control"] control+spacebar
+com.microsoft.VSCodeInsiders ["control"] control+spacebar
+com.todesktop.230313mzl4w4u92 ["control"] control+spacebar
+com.vscodium ["control"] control+spacebar
+CHORDS
+
+    _assert_eq "karabiner: the Ctrl+Space exception names the VS Code apps and nothing else" \
+      'true' \
+      "$(jq '
+        [.profiles[] | select(.name == "Windows (Dotfiles)") | .complex_modifications.rules[]] as $rules
+        | ($rules[] | select(.description == "Space (Ctrl) [Only VS Code]") | .manipulators[0]) as $space
+        | ($rules[] | select(.description == "Alt-Shift-H/J/K/L [Only VS Code]") | .manipulators[0]) as $pane
+        | $space.conditions == $pane.conditions and $space.from.modifiers.optional == ["caps_lock"]
+      ' "$karabiner_src")"
+
     karabiner_ctrl_arrow_vscode_exemptions=$(
       jq -r '
         def vscode_bundle_ids:
