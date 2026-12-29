@@ -124,6 +124,9 @@ _github_transport_resolve() {
 
   current_user=$(id -un) || return 1
   family=$(dot_hook_family "$_GITHUB_TRANSPORT_FAMILY") || return 1
+  # Without the record that selects HTTPS, an account without an SSH key could no
+  # longer fetch the overlay that brings the record back.
+  _dot_family_sources_resolve "$family" conf || return 1
   while IFS= read -r file; do
     relative=${file#"$family"/}
     is_default=false

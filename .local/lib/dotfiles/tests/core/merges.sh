@@ -2440,6 +2440,16 @@ Host alias
 Host mine
   User keepme
 EXISTING
+  # A comment that quotes a marker is no block: it costs nothing and stops nothing.
+  cat >"$SSH_CONFIG" <<'EXISTING'
+# "# dot-managed:ssh:10-primary.ssh-config begin" starts the generated hosts
+Host mine
+  User keepme
+EXISTING
+  ssh_status=0
+  _run_ssh_merge 2>/dev/null || ssh_status=$?
+  _assert_exit "ssh hook quoted marker: the hook succeeds" 0 "$ssh_status"
+  _assert_contains "ssh hook quoted marker: keeps the hosts below" "User keepme" "$(cat "$SSH_CONFIG")"
   # A source that cannot be read must not pass for one without hosts, or the
   # merge would remove the hosts it owns.
   cat >"$TEST_HOME/.config/dot/merge-hooks.d/ssh/config.d/20-hidden.ssh-config" <<'SSH'
@@ -2460,6 +2470,62 @@ SSH
   else
     echo "  SKIP: unreadable SSH source (this account reads every file)"
   fi
+  # Nor may a link to nothing, or a folder that cannot be listed.
+  ssh_hidden=$TEST_HOME/.config/dot/merge-hooks.d/ssh/config.d/20-hidden.ssh-config
+  rm -f "$ssh_hidden"
+  ln -s "$TEST_HOME/gone.ssh-config" "$ssh_hidden"
+  ssh_status=0
+  ssh_output=$(_run_ssh_merge 2>&1) || ssh_status=$?
+  _assert_exit "ssh hook source without its file: fails the hook" 1 "$ssh_status"
+  _assert_contains "ssh hook source without its file: is named" \
+    "link to nothing: $ssh_hidden" "$ssh_output"
+  _assert_file_content "ssh hook source without its file: keeps its hosts" \
+    "$ssh_content" "$SSH_CONFIG"
+  rm -f "$ssh_hidden"
+  ln -s "$TEST_HOME/gone" "${ssh_hidden%/*}/30-group.replace"
+  ssh_status=0
+  _run_ssh_merge 2>/dev/null || ssh_status=$?
+  rm -f "${ssh_hidden%/*}/30-group.replace"
+  _assert_exit "ssh hook group without its folder: fails the hook" 1 "$ssh_status"
+  mkdir "${ssh_hidden%/*}/30-group.replace"
+  if _test_make_unreadable "${ssh_hidden%/*}/30-group.replace"; then
+    ssh_status=0
+    _run_ssh_merge 2>/dev/null || ssh_status=$?
+    _assert_exit "ssh hook unreadable group: fails the hook" 1 "$ssh_status"
+  fi
+  chmod 700 "${ssh_hidden%/*}/30-group.replace"
+  rmdir "${ssh_hidden%/*}/30-group.replace"
+  _assert_file_content "ssh hook group that is gone: keeps its hosts" \
+    "$ssh_content" "$SSH_CONFIG"
+  # The same one and two levels up.
+  mv "${ssh_hidden%/*}" "$TEST_HOME/config.d.saved"
+  ln -s "$TEST_HOME/gone" "${ssh_hidden%/*}"
+  ssh_status=0
+  _run_ssh_merge 2>/dev/null || ssh_status=$?
+  _assert_exit "ssh hook link without its folder: fails the hook" 1 "$ssh_status"
+  rm -f "${ssh_hidden%/*}"
+  mv "$TEST_HOME/config.d.saved" "${ssh_hidden%/*}"
+  ssh_parent=$TEST_HOME/.config/dot/merge-hooks.d/ssh
+  if _test_make_unreadable "$ssh_parent"; then
+    ssh_status=0
+    _run_ssh_merge 2>/dev/null || ssh_status=$?
+    _assert_exit "ssh hook unreadable parent folder: fails the hook" 1 "$ssh_status"
+  fi
+  chmod 700 "$ssh_parent"
+  _assert_file_content "ssh hook folder that is gone: keeps its hosts" \
+    "$ssh_content" "$SSH_CONFIG"
+  if _test_make_unreadable "${ssh_hidden%/*}"; then
+    ssh_status=0
+    ssh_output=$(_run_ssh_merge 2>&1) || ssh_status=$?
+    _assert_exit "ssh hook unreadable folder: fails the hook" 1 "$ssh_status"
+    _assert_contains "ssh hook unreadable folder: is named" \
+      "cannot be read: ${ssh_hidden%/*}" "$ssh_output"
+    _assert_file_content "ssh hook unreadable folder: keeps its hosts" \
+      "$ssh_content" "$SSH_CONFIG"
+  else
+    echo "  SKIP: unreadable SSH folder (this account reads every folder)"
+  fi
+  chmod 700 "${ssh_hidden%/*}"
   rm -f "$TEST_HOME/.config/dot/merge-hooks.d/ssh/config.d/20-hidden.ssh-config"
 
   # Without any source the hook only prunes, which strips the same way.

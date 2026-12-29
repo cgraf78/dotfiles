@@ -93,8 +93,14 @@ prepare() {
   _overlay_ssh_current "$destination" "$stage" "${blocks[@]}" && return 0
   if [[ $stage == prepare ]]; then
     # Phase one does not yet know the final profile, so it may refresh only the
-    # supplied blocks and must preserve other members of the managed family.
-    dot_managed_block_merge "$destination" "${blocks[@]}"
+    # supplied blocks and must preserve other members of the managed family. The
+    # single-block merge would find a marker anywhere in a line, so a comment that
+    # quotes one would take the hosts below it along. The family merge needs an
+    # exact line, and with the blank behind the name it finds that block alone.
+    for block in "${blocks[@]}"; do
+      name=${block%%$'\n'*}
+      dot_managed_block_merge_family "$destination" "${name%begin}" "$block" || return
+    done
   else
     dot_managed_block_merge_family \
       "$destination" '# dot-managed:overlay-ssh:' "${blocks[@]}"

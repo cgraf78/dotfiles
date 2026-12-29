@@ -209,11 +209,17 @@ _cron_parse_file() {
 #
 # Appends source paths to $_cron_sources. The caller must declare/initialize that
 # array so this sourced hook can avoid leaking a global when tests invoke helpers
-# directly.
+# directly. Fails when a source is there but cannot be read: its jobs, `dot update`
+# among them, would leave the crontab.
 _cron_source_files() {
   _cron_sources=()
 
   local source
+  source=$(dot_hook_family cron/cron.d) || return 1
+  _dot_family_sources_resolve "$source" cron || return 1
+  # Without a folder of their PATH, the jobs would stay but not find their programs.
+  source=$(dot_hook_family cron/path.d) || return 1
+  _dot_family_sources_resolve "$source" txt pathlist || return 1
   while IFS= read -r source; do
     _cron_sources+=("$source")
   done < <(dot_hook_family_files_matching cron/cron.d '*.cron' '*.replace/*.cron')
@@ -263,7 +269,7 @@ merge() {
   local cron_marker=$_CRON_MARKER
 
   local -a _cron_sources
-  _cron_source_files
+  _cron_source_files || return 1
   ((${#_cron_sources[@]} > 0)) || return 0
 
   dot_hook_log "  cron"

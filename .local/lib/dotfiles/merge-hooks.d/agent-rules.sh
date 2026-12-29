@@ -31,23 +31,8 @@ _dot_agent_rules_expand_target() {
   esac
 }
 
-# Fail when a file that FOLDER should give is a link to nothing. The family
-# helpers list only files that exist, so without this the rule or the target
-# list of an overlay would vanish without a word. Args: folder, suffix...
-_dot_agent_rules_links_resolve() {
-  local folder="$1" suffix file
-  shift
-  for suffix in "$@"; do
-    for file in "$folder"/*."$suffix" "$folder"/*.replace/*."$suffix"; do
-      [[ -L "$file" && ! -e "$file" ]] || continue
-      dot_hook_warn "    warning: agent rule source is a link to nothing: $file"
-      return 1
-    done
-  done
-}
-
 _dot_agent_rules_sources() {
-  _dot_agent_rules_links_resolve "$HOME/.config/agent-rules/rules.d" md || return 1
+  _dot_family_sources_resolve "$HOME/.config/agent-rules/rules.d" md || return 1
   # The prose has a first-class config home; only target-profile selection
   # remains merge-hook config. The generic family helper still provides the
   # established numeric ordering and .replace semantics at this new root.
@@ -58,7 +43,7 @@ _dot_agent_rules_sources() {
 }
 
 _dot_agent_rules_target_confs() {
-  _dot_agent_rules_links_resolve \
+  _dot_family_sources_resolve \
     "$HOME/.config/dot/merge-hooks.d/agent-rules/targets.d" txt conf || return 1
   dot_hook_family_files_matching \
     agent-rules/targets.d \
