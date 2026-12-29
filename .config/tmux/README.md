@@ -66,6 +66,11 @@ other end.
   back to platform clipboard tools. `copy-command` is `clip capture --history-only`, so
   double-click word selection and triple-click line selection join Enter,
   Ctrl-c, and vi-style `v`/`y`.
+- A double click takes the whole word or path, such as `beta-gamma` or
+  `/tmp/foo.txt:80`. Spaces, quotes, brackets, `,`, `;` and `|` end it, and a
+  final `.`, `:`, `?` or `!` is left out, as in Herdr (not on a line with tabs).
+  The copy-mode keys `w`, `b`, and `e` keep tmux's shorter steps. tmux before 3.6
+  keeps its own double click.
 - `prefix Tab` opens extrakto, a shdeps-managed checkout started directly (in
   one background job, so config load does not wait on it), to fuzzy-pick a
   path, URL, hash, or word from the pane. Enter uses stock `tmux_osc52` mode to

@@ -806,6 +806,75 @@ class PressedKeyTest(AppRoutingFixture):
                 self.assertEqual(copied, self.copied())
                 self.assert_becomes("0", "#{pane_in_mode}", pane)
 
+    @unittest.skipUnless(tmux_at_least(3, 6), "tmux before 3.6 keeps its own double click")
+    def test_a_double_click_copies_the_whole_word_or_path(self) -> None:
+        words = (
+            # First, because the next lines hold it too.
+            ("...", "..."),
+            ("beta-gamma", "beta-gamma"),
+            ("/tmp/foo.txt:80", "/tmp/foo.txt:80"),
+            ("(in-brackets)", "in-brackets"),
+            ('"in-quotes"', "in-quotes"),
+            ("first-one,b", "first-one"),
+            ("`x-y`", "x-y"),
+            ("abc-d;e", "abc-d"),
+            ("{in-braces}", "in-braces"),
+            ("<in-angles>", "in-angles"),
+            ("abc-d|e", "abc-d"),
+            ("key=one-two", "key=one-two"),
+            ("the-end.", "the-end"),
+            ("wait-for-it...", "wait-for-it"),
+            ("foo.py:12:", "foo.py:12"),
+            ("is-it?", "is-it"),
+            ("(see-it.now).", "see-it.now"),
+            ("do-it!", "do-it"),
+            ("../..", "../.."),
+            ("## in-title.", "in-title"),
+        )
+        # The rest of each line ends in the punctuation that is left out.
+        lines = "".join(f"echo {shlex.quote(f'  {text} end b. c')}\n" for text, _ in words)
+        lines += "printf '\\treturn-it x:\\n#[x] a-word is.\\n'\n"
+        pane, _ = self.app("sh-shell", mouse=False, before=lines)
+        for text, word in words:
+            # Copy mode has a binding of its own with the same steps.
+            for copy_mode in (False, True) if text in ("beta-gamma", "the-end.") else (False,):
+                with self.subTest(text, copy_mode=copy_mode):
+                    if copy_mode:
+                        self.tmux("copy-mode", "-t", pane)
+                    self.click(pane, text.split()[-1], times=2)
+                    self.assertEqual(word, self.clipboard())
+                    self.assert_becomes("0", "#{pane_in_mode}", pane)
+                    self.assertEqual("", self.tmux("show-options", "word-separators").stdout)
+        # Text that tmux does not count, or counts twice, when it measures a line.
+        for word in ("return-it", "a-word"):
+            with self.subTest(word):
+                self.click(pane, word, times=2)
+                self.assertEqual(word, self.clipboard())
+        with self.subTest("the word keys keep their stops"):
+            self.tmux("copy-mode", "-t", pane)
+            self.tmux("send-keys", "-t", pane, "-X", "search-backward", "beta-gamma")
+            start = int(self.value("#{copy_cursor_x}", pane))
+            self.press(b"w")
+            self.assert_becomes(str(start + len("beta")), "#{copy_cursor_x}", pane)
+        # The order that keeps tmux from reading the old text of the option after
+        # it is freed. A wrong order crashes only now and then.
+        order = ("select-word", "selection-mode char", "set-option -u")
+        for table in ("root", "copy-mode-vi"):
+            with self.subTest("order", table=table):
+                keys = self.tmux("list-keys", "-T", table).stdout.splitlines()
+                (binding,) = [key for key in keys if " DoubleClick1Pane " in key]
+                places = [binding.find(command) for command in order]
+                self.assertNotIn(-1, places)
+                self.assertEqual(sorted(places), places)
+        with self.subTest("a program with the mouse gets the clicks"):
+            pane, log = self.app("nvim", mouse=True)
+            self.click(pane, "plain", times=2)
+            wait_until(lambda: log.read_bytes().count(b"M") == 2, "both presses in the program")
+            # tmux raises the double click only when no third press can follow.
+            assert self.client is not None
+            self.client.pump(0.5)
+            self.assertEqual("", self.mode(pane))
+
     def test_tab_keys_switch_and_move_tabs(self) -> None:
         # A plain remote shell has no tabs of its own, so the keys stay here.
         for name in ("sh-shell", "ssh"):
