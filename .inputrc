@@ -16,7 +16,8 @@
 
 # Ignore every other key without a binding, such as Shift-Enter or F5, instead
 # of typing the end of its sequence. Older readlines lack the function (and
-# this test), and would lose their bindings below Esc [ to an unknown one.
+# this test), and would lose their bindings below Esc [ to an unknown one. The
+# test is known to hold in bash; other programs can skip this block.
 $if version >= 8.0
 "\e[": skip-csi-sequence
 $endif
