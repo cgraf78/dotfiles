@@ -511,8 +511,12 @@ nested tmux. A program that reads extended keys, such as Neovim, receives the
 key itself. A shell receives Ctrl-W. A full-screen program that does not read
 extended keys receives nothing, and neither do synchronized panes. The command
 prompt of tmux ignores the key. It needs tmux 3.5 or newer and a terminal that
-reports the key apart from Ctrl-h, as WezTerm does. A Herdr pane does not, so a
-tmux inside one still sees Ctrl-h.
+reports the key apart from Ctrl-h, as WezTerm does.
+
+In a Herdr pane, Ctrl-Backspace deletes one letter in a shell, also in one
+reached over ssh, and does nothing in a tmux. Herdr sends Ctrl-Backspace and
+Ctrl-h as the same byte to every program that does not ask for extended keys, so
+neither can tell them apart. Neovim asks for them and deletes the word.
 
 Alt-Shift-H/J/K/L uses the same ownership detection to move the current
 Neovim split or tmux pane one directional step. Termnav owns the guarded tmux
