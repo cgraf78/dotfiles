@@ -63,6 +63,7 @@ if [[ $* == --version ]]; then
   printf 'hc-tui %s\n' "${TEST_HC_TUI_VERSION:-0.1.58}"
 else
   printf '%s\n%s\n%s\n' "$HERDR_CONFIG_PATH" "$HC_TUI_NO_UPDATE_CHECK" "$*"
+  [[ ${TEST_HC_REPORT_MANAGED:-0} != 1 ]] || printf '%s\n' "$HC_TUI_MANAGED_RESTART"
 fi
 EOF
 tar -czf "$fixture/hc.tar.gz" -C "$fixture/archive" herdr-core || exit 1
@@ -675,6 +676,9 @@ _assert_exit 'official pin rolls back through same managed payload' 0 "$(
 
 out=$(HOME=$home HERDR_CONFIG_PATH=$legacy XDG_CONFIG_HOME=$fixture/xdg "$bin/hc-tui" --session example)
 _assert_eq 'launcher overrides inherited legacy config and forwards session' "$conf"$'\n1\n--session example' "$out"
+_assert_eq 'launcher opts in only its managed client path' "$conf"$'\n1\n--session example\n'"$fixture_payloads/followcat/hc-tui/hc-tui" "$(
+  HOME=$home XDG_CONFIG_HOME=$fixture/xdg HC_TUI_MANAGED_RESTART=/unmanaged TEST_HC_REPORT_MANAGED=1 "$bin/hc-tui" --session example
+)"
 out=$(HOME=$home XDG_CONFIG_HOME=relative "$bin/hc-tui" --session example)
 _assert_eq 'launcher and Dot disregard relative XDG config roots' "$home/.config/hc-tui/config.toml"$'\n1\n--session example' "$out"
 mkdir -p "${conf%/*}"
@@ -728,10 +732,64 @@ _merge() (
   unset TERMUX_VERSION ANDROID_ROOT PREFIX
   [[ ${OSTYPE:-} != linux-android* ]] || OSTYPE=linux-gnu
   [[ -z ${TEST_HC_OSTYPE:-} ]] || OSTYPE=$TEST_HC_OSTYPE
+  if [[ -n ${TEST_HC_MERGE_SYSTEM:-} ]]; then
+    # shellcheck disable=SC2329
+    uname() {
+      case $1 in
+        -s) printf '%s\n' "$TEST_HC_MERGE_SYSTEM" ;;
+        -m) printf '%s\n' "${TEST_HC_MERGE_ARCH:-x86_64}" ;;
+        *) command uname "$@" ;;
+      esac
+    }
+  fi
   # shellcheck source=/dev/null
   . "$source_home/.local/lib/dotfiles/merge-hooks.d/hc-tui.sh" || return
   merge
 )
+if [[ $hardlinks == true ]]; then
+  # Model a verified patched release on each native platform without
+  # requiring a real TUI in the installer fixture.
+  payload=$fixture_payloads/followcat/hc-tui
+  active=$payload/active/hc-tui
+  sed 's/^hc-tui 0.1.58$/hc-tui 0.1.67+cgraf78.nav.2/' "$fixture/official.lock" >"$hooks/hc-stack-build.lock"
+  sed -n 's/^hc-tui linux-x86_64 /hc-tui macos-aarch64 /p' "$fixture/official.lock" >>"$hooks/hc-stack-build.lock"
+  printf 'hc-tui source cgraf78/hc-tui-builds v0.1.67-nav.2\n' >>"$hooks/hc-stack-build.lock"
+  _activate_merge() {
+    TEST_HC_TUI_VERSION=0.1.67+cgraf78.nav.2 TEST_HC_MERGE_SYSTEM="${1:-Linux}" \
+      TEST_HC_MERGE_ARCH="${2:-x86_64}" _merge
+  }
+  DOTFILES_KEEP_SESSIONS=1 _activate_merge >/dev/null || exit 1
+  _assert_file_missing 'keep sessions defers activation' "$active"
+  _activate_merge >/dev/null || exit 1
+  _assert_eq 'verified Linux client is approved' yes "$([[ $active -ef $payload/hc-tui ]] && echo yes || echo no)"
+  _assert_eq 'repeated activation leaves the link unchanged' '' "$(_activate_merge)"
+  cp -p "$payload/hc-tui" "$payload/replacement"
+  printf '\n# Unverified bytes\n' >>"$payload/replacement"
+  mv "$payload/replacement" "$payload/hc-tui"
+  _activate_merge >/dev/null || exit 1
+  _assert_eq 'unverified replacement is not approved' no "$([[ $active -ef $payload/hc-tui ]] && echo yes || echo no)"
+  cp -p "$active" "$payload/replacement"
+  mv "$payload/replacement" "$payload/hc-tui"
+  DOTFILES_KEEP_SESSIONS=1 _activate_merge >/dev/null || exit 1
+  _assert_eq 'deferred replacement retains the earlier approval' no "$([[ $active -ef $payload/hc-tui ]] && echo yes || echo no)"
+  printf '%s\n' "$(_sha "$payload/hc-tui" | awk '{print $1}')" >"$tools/refuse"
+  TEST_HC_OSTYPE=darwin25 _activate_merge Darwin arm64 >/dev/null || exit 1
+  _assert_eq 'Santa refusal preserves prior approval' no "$([[ $active -ef $payload/hc-tui ]] && echo yes || echo no)"
+  rm "$tools/refuse"
+  TEST_HC_OSTYPE=darwin25 _activate_merge Darwin arm64 >/dev/null || exit 1
+  _assert_eq 'verified macOS client is approved' yes "$([[ $active -ef $payload/hc-tui ]] && echo yes || echo no)"
+  mkdir "$payload/active/.activation-interrupted"
+  _assert_exit 'uninstall with interrupted activation can be retried' 1 "$(
+    _hook hc-tui "$fixture/hc-tui.tar.gz" uninstall 2>/dev/null
+    echo $?
+  )"
+  _assert_eq 'interrupted cleanup retains installation ownership' hc-tui "$(cat "$payload/.dotfiles-hc-build")"
+  rmdir "$payload/active/.activation-interrupted"
+  cp "$fixture/official.lock" "$hooks/hc-stack-build.lock"
+  _hook hc-tui "$fixture/hc-tui.tar.gz" uninstall || exit 1
+  _assert_file_missing 'uninstall removes managed activation link' "$active"
+  _hook hc-tui "$fixture/hc-tui.tar.gz" install || exit 1
+fi
 _assert_exit 'missing profile defers configuration' 0 "$(
   _merge
   echo $?

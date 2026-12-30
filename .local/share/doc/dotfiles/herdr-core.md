@@ -78,13 +78,16 @@ so that Santa shows its window. Approve it there and run `dot update` again. An
 update from cron, with `--cron` or `--quiet`, or without a terminal never opens
 that window.
 
-After updating hc-tui, detach and attach again to load the new client
-binary. `dot update` also activates a newer verified Core in running managed
-sessions using Core's graceful restart. Terminal holders keep programs alive
-during the server handoff; connected clients may briefly reconnect. With a
-remote attachment, update the client on the machine running hc-tui and Core on the
-machine hosting the session. Probe installed versions using `hc-tui
---version` and `hc --version`.
+`dot update` activates newer verified releases of both Core and the managed
+hc-tui. Terminal holders keep programs alive during a Core server handoff.
+Managed hc-tui clients wait for an idle input and layout state, then use their
+native graceful restart to reconnect to Core inside the same outer terminal.
+An older hc-tui client needs one detach and reattach to acquire this feature.
+Client-local focus and other transient UI state may reset to the normal
+startup view. For `ds nas` over ET or SSH to NAS followed by `ds`, both
+programs run on NAS. For `hc-tui --remote`, update the client on the machine
+where it runs and Core on the machine hosting the session. Probe installed
+versions using `hc-tui --version` and `hc --version`.
 
 From a live Core terminal, the running server version can be checked with
 `HC_SOCKET="$HC_TERMINAL_SOCKET" hc server status --json` (the `version`
@@ -235,8 +238,11 @@ The `hc-tui` navigation build comes from
 [hc-tui Builds](https://github.com/cgraf78/hc-tui-builds). When adopting a
 new verified immutable release, take its reported version, release tag and
 four platform digests from the published `snapshot.lock` and update them
-together in the Dotfiles lock. Prefer an official release once upstream
-provides equivalent directional navigation. Each platform row records the
+together in the Dotfiles lock. The existing release automation builds new
+upstream stable releases, and Argus adopts eligible complete immutable patch
+releases in the same major/minor and delta under the standing approval.
+Prefer an official release once upstream provides equivalent directional
+navigation and package-managed live restart. Each platform row records the
 SHA-256 of the archive and the executable
 inside it. Shdeps checks both digests and the program's reported version
 before installing the executable. A command or payload directory owned
@@ -259,8 +265,14 @@ Shdeps. After Shdeps installs the selected Core, Dot asks
 local sessions. It permits a deliberate selected-channel switch at the same
 or a newer upstream base and compares fork revisions numerically. Equal or
 newer versions, stopped sessions and independently installed instances are skipped.
+After client configuration convergence, Dot publishes a hard link to the
+verified hc-tui executable in its managed payload directory. The launcher
+opts clients into checking that approval every ten seconds. A strictly newer
+patched version can activate once the client is idle, and equal versions,
+older versions, unapproved or deferred installs and unmanaged clients are
+skipped. This works on supported Linux, WSL and macOS installations.
 Scheduled updates follow the same policy. Set `DOTFILES_KEEP_SESSIONS=1` to
-defer activation; the next ordinary update can activate the release.
+defer both activations; the next ordinary update can activate the releases.
 Existing terminal holders retain their original executable until their
 terminals exit. The Core server itself runs the new version immediately
 after a successful handoff.
