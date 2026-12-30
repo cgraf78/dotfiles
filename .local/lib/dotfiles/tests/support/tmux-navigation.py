@@ -656,13 +656,10 @@ class ClickRoutingTest(AppRoutingFixture):
                 self.assertEqual(self.click(pane, "example.com/plain", log), "termnav")
                 self.assertEqual(self.records()[-1][4], str(folder))
 
-    def test_a_click_leaves_out_a_folder_that_is_not_text(self) -> None:
-        folder = os.fsencode(self.root.resolve()) + b"/not-text-\xff"
-        try:
-            os.mkdir(folder)
-        except OSError:
-            self.skipTest("this file system stores only text")
-        before = 'cd "$(dirname "$1")"/not-text-* || exit; '
+    def test_a_click_leaves_out_a_folder_name_that_does_not_fit(self) -> None:
+        folder = self.root / "two\nlines"
+        folder.mkdir()
+        before = f"cd {shlex.quote(str(folder))} || exit; "
         pane, log = self.app("sh-shell", mouse=False, before=before)
         self.assertEqual(self.click(pane, "example.com/plain", log), "termnav")
         record = self.records()[-1]
