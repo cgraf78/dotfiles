@@ -794,11 +794,18 @@ if [[ $hardlinks == true ]]; then
   _assert_file_missing 'uninstall removes managed activation link' "$active"
   _hook hc-tui "$fixture/hc-tui.tar.gz" install || exit 1
 fi
+core_config=$fixture/xdg/herdr-core/config.toml
+# Exercise initial Core config creation here even when an earlier activation
+# case ran on a filesystem supporting hard links.
+if [[ -f $core_config ]]; then
+  rm "$core_config"
+fi
 _assert_exit 'missing profile defers configuration' 0 "$(
-  _merge
+  _merge >/dev/null
   echo $?
 )"
 _assert_file_missing 'missing profile does not publish partial config' "$conf"
+_assert_file_content 'missing TUI profile still seeds Core history budget' 'history_mb = 16' "$core_config"
 printf '# termnav-hc-native-tabs-v1\n[keys]\ndetach = ["prefix+d", "prefix+q"]\n' >"$fixture/profile.toml"
 _assert_exit 'profile initialization succeeds' 0 "$(
   _merge >/dev/null
@@ -809,7 +816,6 @@ _assert_contains 'seed enables native Core TUI notifications' 'ui.toast.delivery
 _assert_contains 'seed includes the Termnav Core profile' 'detach = ["prefix+d", "prefix+q"]' "$(cat "$conf")"
 managed_preferences=$'ui.prompt_new_tab_name = false\nadvanced.attach_history_lines = 10000\nadvanced.scrollback_limit_bytes = 20000000'
 _assert_eq 'initial Core TUI receives the managed preferences' "$managed_preferences" "$(head -n 3 "$conf")"
-core_config=$fixture/xdg/herdr-core/config.toml
 _assert_file_content 'initial Core gets managed history budget' 'history_mb = 16' "$core_config"
 cat >"$fixture/attach" <<'EOF'
 #!/usr/bin/env bash
