@@ -757,7 +757,6 @@ class LeafStyleTest(InterruptibleTest):
         return red, green, blue
 
     def test_focus_hooks_are_client_scoped_and_ignore_control_mode(self) -> None:
-        start_hooks = self.hook("client-attached") + "\n" + self.hook("client-focus-in")
         stop_hooks = self.hook("client-focus-out") + "\n" + self.hook("client-detached")
         sync_hooks = (
             self.hook("after-select-pane")
@@ -788,7 +787,12 @@ class LeafStyleTest(InterruptibleTest):
         self.assertIn("#{==:#{client_control_mode},0}", command_hooks)
         self.assertIn("--client-pid #{client_pid}", command_hooks)
         self.assertIn("--client-tty #{q:client_tty}", command_hooks)
-        self.assertIn("termnav tmux focus watch", start_hooks)
+        # tmux reports a client that creates its session as changed, not attached.
+        for name in ("client-attached", "client-focus-in", "client-session-changed"):
+            with self.subTest(starts=name):
+                self.assertIn("termnav tmux focus watch", self.hook(name))
+        # A client that only switches has a publisher, or none while unfocused.
+        self.assertIn("#{==:#{client_last_session},}", self.hook("client-session-changed"))
         self.assertIn("termnav tmux focus stop", stop_hooks)
         self.assertIn("termnav tmux focus sync", sync_hooks)
         self.assertIn("#{!=:#{@termnav_client_unfocused},}", sync_hooks)
