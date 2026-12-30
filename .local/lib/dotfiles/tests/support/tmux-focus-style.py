@@ -1229,6 +1229,18 @@ class LeafStyleTest(InterruptibleTest):
 
         return runs
 
+    def attach_published(self, runs) -> Client:
+        """Attach a client and wait for the publish that this starts.
+
+        It runs in the background. On a busy machine it could end so late that
+        it counts for the first change of a test.
+        """
+        before = len(runs())
+        client = Client(self)
+        self.clients.append(client)
+        wait_until(lambda: len(runs()) > before, "publish on attach")
+        return client
+
     def test_view_changes_publish_their_session_at_once(self) -> None:
         """The terminal's attention must not wait for the deduplicated status job."""
         runs = self.stub_session_publisher()
@@ -1245,8 +1257,7 @@ class LeafStyleTest(InterruptibleTest):
             time.sleep(0.5)
             self.assertEqual(before, len(runs()), description)
 
-        client = Client(self)
-        self.clients.append(client)
+        client = self.attach_published(runs)
 
         def modes() -> list[str]:
             listing = self.tmux("list-panes", "-a", "-F", "#{pane_id} #{pane_mode}").stdout
@@ -1316,8 +1327,7 @@ class LeafStyleTest(InterruptibleTest):
     def test_child_lease_changes_publish_their_session_at_once(self) -> None:
         """A nested layer's new counts must not wait for this layer's status job."""
         runs = self.stub_session_publisher()
-        client = Client(self)
-        self.clients.append(client)
+        client = self.attach_published(runs)
 
         def modes() -> list[str]:
             listing = self.tmux("list-panes", "-a", "-F", "#{pane_id} #{pane_mode}").stdout
@@ -1407,8 +1417,7 @@ class LeafStyleTest(InterruptibleTest):
         )
         stays_quiet("detached work", lambda: lease(returning, "1:0:0"))
         stays_quiet("detached done", lambda: lease(returning, "0:1:0"))
-        client = Client(self)
-        self.clients.append(client)
+        client = self.attach_published(runs)
         # Attaching publishes through its own hooks; let those settle first.
         # The fixture lacks the attach hook's helper, whose failure opens view
         # mode, as at startup.
