@@ -453,6 +453,10 @@ def tmux_at_least(major: int, minor: int) -> bool:
     return tmux_version.at_least(text, (major, minor))
 
 
+# The line that ends the record of a click.
+CLICK_MARK = "__DOT_TMUX_CLICK__"
+
+
 class AppRoutingFixture(InterruptibleTest):
     """An isolated real tmux server whose windows run fake terminal apps."""
 
@@ -597,6 +601,12 @@ class ClickRoutingTest(AppRoutingFixture):
         # that long out first.
         self.double_click_wait = 0.35
 
+    def assert_no_command_ran(self) -> None:
+        """No name or text of these tests was run as a command."""
+        # tmux runs the commands of a binding in the folder that its server began in.
+        self.assertFalse(pathlib.Path("RAN").exists())
+        self.assertEqual(list(self.root.rglob("RAN")), [])
+
     def records(self) -> list[list[str]]:
         """Every complete follow-click record so far, as its fields."""
         text = self.follow_log.read_text() if self.follow_log.exists() else ""
@@ -646,7 +656,8 @@ class ClickRoutingTest(AppRoutingFixture):
         self.assertEqual(self.click(pane, "example.com/plain", log), "termnav")
 
     def test_a_click_names_the_folder_of_its_pane(self) -> None:
-        for name in ("plain", "two words", "日本", "a,b{c}#d", "it's 100%"):
+        command = "$(touch RAN) `touch RAN` #(touch RAN)"
+        for name in ("plain", "two words", "日本", "a,b{c}#d", "it's 100%", command):
             with self.subTest(folder=name):
                 # tmux reports the folder without symlinks.
                 folder = self.root.resolve() / "folders" / name
@@ -655,15 +666,34 @@ class ClickRoutingTest(AppRoutingFixture):
                 pane, log = self.app("sh-shell", mouse=False, before=before)
                 self.assertEqual(self.click(pane, "example.com/plain", log), "termnav")
                 self.assertEqual(self.records()[-1][4], str(folder))
+        self.assert_no_command_ran()
 
     def test_a_click_leaves_out_a_folder_name_that_does_not_fit(self) -> None:
-        folder = self.root / "two\nlines"
-        folder.mkdir()
-        before = f"cd {shlex.quote(str(folder))} || exit; "
-        pane, log = self.app("sh-shell", mouse=False, before=before)
-        self.assertEqual(self.click(pane, "example.com/plain", log), "termnav")
-        record = self.records()[-1]
-        self.assertEqual((record[4], record[6]), ("", pane))
+        lines = f"\n{CLICK_MARK}\ntouch RAN\nb"
+        # The last name is no text.
+        for name in ("two\nlines", f"a{lines}", os.fsdecode(b"\xff") + lines):
+            with self.subTest(folder=name):
+                folder = self.root / name
+                try:
+                    folder.mkdir()
+                except OSError as error:
+                    self.skipTest(f"no such name here: {error}")
+                before = f"cd {shlex.quote(str(folder))} || exit; "
+                pane, log = self.app("sh-shell", mouse=False, before=before)
+                self.assertEqual(self.click(pane, "example.com/plain", log), "termnav")
+                record = self.records()[-1]
+                self.assertEqual((record[4], record[6]), ("", pane))
+        self.assert_no_command_ran()
+
+    def test_a_click_sends_the_text_of_the_pane_as_it_is(self) -> None:
+        for text in (CLICK_MARK, f"={CLICK_MARK}", "touch $(touch RAN) `touch RAN` #(touch RAN)"):
+            with self.subTest(text=text):
+                before = f"printf '%s\\n' {shlex.quote(text)}; "
+                pane, log = self.app("sh-shell", mouse=False, before=before)
+                self.assertEqual(self.click(pane, text[:18], log), "termnav")
+                record = self.records()[-1]
+                self.assertEqual((record[2], record[6]), (text, pane))
+        self.assert_no_command_ran()
 
     def test_a_copy_mode_click_goes_to_termnav(self) -> None:
         pane, log = self.app("nvim", mouse=True)
