@@ -172,8 +172,9 @@ Dot initializes this separate client config from the Core profile shipped
 with Termnav when that asset becomes available. The compatible 0.1.59
 profile refresh also migrates an exact, unmodified initial profile from the
 original Termnav asset. Customized profiles, including changes made from
-the hc-tui Settings interface, remain user-owned; merge the wanted bindings
-and settings from `termnav asset-path examples/hc-tui.toml` in that case.
+the hc-tui Settings interface, retain user-owned settings outside the
+managed preferences below. Merge wanted bindings from
+`termnav asset-path examples/hc-tui.toml` when customizing the profile.
 If the profile is absent the client uses its built-in defaults until the
 next update, or until Settings creates its own configuration. The new
 profile requires hc-tui 0.1.59 or later, so offline updates that retain an
@@ -185,10 +186,25 @@ the compact sidebar with search, letter workspace marks, and a five-column
 folded rail. Ctrl+B then `f` turns the focused split between side-by-side
 and stacked panes without restarting their terminals. An exact stock
 profile receives this contribution on upgrade and drops it if the installed
-compatible client rolls back below 0.1.66. Customized profiles remain
-owned by the user, including any changes made from Settings. The split
+compatible client rolls back below 0.1.66. Customized profiles retain
+user-owned presentation and bindings. The split
 shortcut changes hc-tui's own layout; it does not synchronize the desktop
 Herdr.app split tree.
+
+Dot manages Core's `history_mb = 16` and three hc-tui preferences,
+including on customized profiles: `ui.prompt_new_tab_name = false`,
+`advanced.attach_history_lines = 10000`, and
+`advanced.scrollback_limit_bytes = 20000000`. The hook seeds new managed
+configurations and updates these fields in existing TOML, preserving other
+settings and comments. Customized configurations need Python 3.11+ for the
+validated in-place edit; the development overlay provides it. A base-only
+host lacking the parser keeps its customized file and reports the deferred
+merge. Stock profiles can converge without Python.
+
+The Core budget applies to new or restored terminal screens. Reloading
+hc-tui's config with Ctrl+B then Shift+R applies the tab prompt behavior
+and the advanced settings for subsequent cold attachments and VT creations.
+No service restart is required to install these preferences.
 
 With the managed navigation build of hc-tui and the matching Termnav
 release installed, Dot also adds the separate
