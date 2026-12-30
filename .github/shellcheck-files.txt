@@ -74,6 +74,7 @@ program	.local/lib/dotfiles/merge-hooks.d/agent-rules.sh
 program	.local/lib/dotfiles/merge-hooks.d/cron.sh
 program	.local/lib/dotfiles/merge-hooks.d/gh-token.sh
 program	.local/lib/dotfiles/merge-hooks.d/github-transport.sh
+program	.local/lib/dotfiles/merge-hooks.d/hc-restart.sh
 program	.local/lib/dotfiles/merge-hooks.d/hc-tui.sh
 program	.local/lib/dotfiles/merge-hooks.d/herdr.sh
 program	.local/lib/dotfiles/merge-hooks.d/grok-rc.sh

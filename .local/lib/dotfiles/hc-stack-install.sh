@@ -39,13 +39,10 @@ _hc_locations() {
 _hc_prepare() {
   local target=$2 triple version source extra
   _hc_locations "$1" || return
-  HC_PIN=$(awk -v name="$HC_NAME" '$1 == name && NF == 2 {print $2}' "$_HC_LOCK") || return
+  _hc_release_pin "$HC_NAME" "$target" "$_HC_LOCK" || return
   version=${HC_PIN%%+*}
   [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
   HC_SOURCE_REPO=$HC_REPO
-  read -r HC_ARCHIVE_SHA HC_BINARY_SHA <<<"$(awk -v name="$HC_NAME" -v target="$target" \
-    '$1 == name && $2 == target && NF == 4 {print $3, $4}' "$_HC_LOCK")" || return
-  [[ $HC_ARCHIVE_SHA =~ ^[0-9a-f]{64}$ && $HC_BINARY_SHA =~ ^[0-9a-f]{64}$ ]] || return 1
   case $HC_NAME in
     hc)
       [[ $HC_PIN == "$version" ]] || return 1
@@ -75,16 +72,6 @@ _hc_prepare() {
       HC_URL="https://github.com/$HC_SOURCE_REPO/releases/download/$HC_TAG/$HC_ASSET"
       ;;
   esac
-}
-
-_hc_sha_matches() {
-  local actual
-  if command -v sha256sum >/dev/null 2>&1; then
-    actual=$(sha256sum <"$1") || return
-  else
-    actual=$(shasum -a 256 <"$1") || return
-  fi
-  [[ ${actual%%[[:space:]]*} == "$2" ]]
 }
 
 _hc_owned_root() {

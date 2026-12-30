@@ -231,6 +231,88 @@ _assert_exit 'hc: no nested executable link in user directory' 0 "$(
 rmdir "$bin/herdr-core"
 _hook hc "$fixture/corrupt" install || exit 1
 
+echo '=== activate the pinned Core through ds ==='
+_test_load_dot_merge_api || exit 1
+cat >"$bin/ds" <<'EOF'
+#!/usr/bin/env bash
+if [[ $* == --help ]]; then
+  [[ ${TEST_HC_DS_OLD:-0} == 1 ]] || echo '--restart-older BINARY'
+  exit 0
+fi
+printf '%s\n' "$@" >>"$TEST_HC_RESTART_CALLS"
+exit "${TEST_HC_DS_STATUS:-0}"
+EOF
+chmod +x "$bin/ds"
+export TEST_HC_RESTART_CALLS=$fixture/restart-calls
+_restart_merge() (
+  export HOME=$home PATH="$tools:$bin:$DOT_TEST_SYSTEM_PATH"
+  unset ANDROID_ROOT TERMUX_VERSION PREFIX
+  OSTYPE=${TEST_HC_RESTART_OSTYPE:-linux-gnu}
+  # shellcheck disable=SC2329
+  uname() {
+    case $1 in
+      -s) printf '%s\n' Linux ;;
+      -m) printf '%s\n' "${TEST_HC_ARCH:-x86_64}" ;;
+      *) return 1 ;;
+    esac
+  }
+  # shellcheck source=/dev/null
+  . "$source_home/.local/lib/dotfiles/merge-hooks.d/hc-restart.sh" || return
+  merge
+)
+_assert_exit 'activation: keep-sessions skips ds' 0 "$(
+  DOTFILES_KEEP_SESSIONS=1 _restart_merge
+  echo $?
+)"
+_assert_exit 'activation: unsupported platform skips ds' 0 "$(
+  TEST_HC_ARCH=riscv64 _restart_merge
+  echo $?
+)"
+_assert_exit 'activation: old ds skips activation' 0 "$(
+  TEST_HC_DS_OLD=1 _restart_merge
+  echo $?
+)"
+_assert_file_missing 'activation: deferred updates never call ds action' "$TEST_HC_RESTART_CALLS"
+printf '%s\n' "$(_sha "$alias_target" | awk '{print $1}')" >"$tools/refuse"
+_assert_exit 'activation: Santa refusal skips ds' 0 "$(
+  TEST_HC_RESTART_OSTYPE=darwin _restart_merge
+  echo $?
+)"
+_assert_file_missing 'activation: Santa refusal never calls ds' "$TEST_HC_RESTART_CALLS"
+rm "$tools/refuse"
+cp "$hooks/hc-stack-build.lock" "$fixture/activation.lock"
+sed 's/^hc linux-x86_64 .*/hc linux-x86_64 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/' \
+  "$fixture/activation.lock" >"$hooks/hc-stack-build.lock"
+_assert_exit 'activation: retained or unverified binary skips ds' 0 "$(
+  SHDEPS_RELEASE_DIR=$fixture/absent _restart_merge
+  echo $?
+)"
+_assert_file_missing 'activation: unavailable pin never calls ds' "$TEST_HC_RESTART_CALLS"
+cp "$fixture/activation.lock" "$hooks/hc-stack-build.lock"
+mv "$bin/hc" "$bin/hc-managed"
+cp "$alias_target" "$bin/hc"
+_assert_exit 'activation: unmanaged command skips ds' 0 "$(
+  _restart_merge
+  echo $?
+)"
+_assert_file_missing 'activation: unmanaged command never calls ds' "$TEST_HC_RESTART_CALLS"
+rm "$bin/hc"
+mv "$bin/hc-managed" "$bin/hc"
+_assert_exit 'activation: exact selected release delegated to ds' 0 "$(
+  _restart_merge
+  echo $?
+)"
+_assert_file_content 'activation: only managed binary passed to ds' \
+  "$(printf '%s\n' --mux hc --restart-older "$alias_target")" "$TEST_HC_RESTART_CALLS"
+rm "$TEST_HC_RESTART_CALLS"
+_assert_exit 'activation: handoff failure reported to Dot' 1 "$(
+  TEST_HC_DS_STATUS=1 _restart_merge
+  echo $?
+)"
+_assert_file_content 'activation: failure did not retry or force stop' \
+  "$(printf '%s\n' --mux hc --restart-older "$alias_target")" "$TEST_HC_RESTART_CALLS"
+unset TEST_HC_RESTART_CALLS
+
 cp "$hooks/hc-stack-build.lock" "$fixture/official.lock"
 sed 's/^hc-tui 0.1.58$/hc-tui 0.1.59+cgraf78.nav.1/' "$fixture/official.lock" >"$hooks/hc-stack-build.lock"
 printf 'hc-tui source cgraf78/hc-tui-builds v0.1.59-nav.1\n' >>"$hooks/hc-stack-build.lock"
@@ -294,7 +376,6 @@ _assert_exit 'updater is managed by Shdeps' 1 "$rc"
 
 # Exercise the actual Dot extension on its private config root. The client
 # can change settings, so initialization is a create-only operation.
-_test_load_dot_merge_api || exit 1
 cat >"$bin/termnav" <<'EOF'
 #!/usr/bin/env bash
 case $* in
