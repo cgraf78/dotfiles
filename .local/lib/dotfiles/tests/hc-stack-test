@@ -877,7 +877,9 @@ _assert_exit 'second merge respects client settings' 0 "$(
   _merge >/dev/null
   echo $?
 )"
-if python3 -I -S -c 'import tomllib' >/dev/null 2>&1; then
+# Probe the same isolated PATH as _merge. On macOS the suite's normal PATH
+# may have a newer Python than the system interpreter available to the hook.
+if PATH="$tools:$bin:$DOT_TEST_SYSTEM_PATH" python3 -I -S -c 'import tomllib' >/dev/null 2>&1; then
   _assert_eq 'customized client gains only managed values' "$managed_preferences"$'\nonboarding = true' "$(cat "$conf")"
   cat >"$conf" <<'EOF'
 # Existing user preferences
