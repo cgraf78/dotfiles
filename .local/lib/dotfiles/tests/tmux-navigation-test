@@ -148,7 +148,7 @@ _assert_contains 'tmux navigation Ctrl-drag ignores links under the pointer' \
 # every host; the click rule changed only its condition.
 click_payload=$(
   cat <<'PAYLOAD'
-'send-keys -M' 'run-shell -b "cut -b2- <<\"__DOT_TMUX_CLICK__\" | ~/.local/bin/termnav tmux follow-click --stdin\n=#{mouse_hyperlink}\n=#{mouse_word}\n=#{mouse_line}\n=#{mouse_x}\n=#{?#{m/r:[[:cntrl:]],#{pane_current_path}},,#{pane_current_path}}\n=#{client_tty}\n=#{pane_id}\n=#{mouse_y}\n=#{pane_top}\n=#{pane_left}\n=#{socket_path}\n__DOT_TMUX_CLICK__"'
+'send-keys -M' 'set-option -gF @click_folder "#{pane_current_path}" ; run-shell -b "cut -b2- <<\"__DOT_TMUX_CLICK__\" | ~/.local/bin/termnav tmux follow-click --stdin\n=#{mouse_hyperlink}\n=#{mouse_word}\n=#{mouse_line}\n=#{mouse_x}\n=#{?#{m/r:^[^[:cntrl:]]*$,#{@click_folder}},#{@click_folder},}\n=#{client_tty}\n=#{pane_id}\n=#{mouse_y}\n=#{pane_top}\n=#{pane_left}\n=#{socket_path}\n__DOT_TMUX_CLICK__"'
 PAYLOAD
 )
 _assert_eq 'tmux navigation Ctrl-release keeps its exact Termnav payload' \
@@ -274,7 +274,7 @@ done
 tmux_cmd set-environment -g PATH "$fixture_path"
 
 _assert_contains 'tmux navigation runtime passes the complete click record to Termnav' \
-  '=#{mouse_hyperlink}\\n=#{mouse_word}\\n=#{mouse_line}\\n=#{mouse_x}\\n=#{?#{m/r:[[:cntrl:]],#{pane_current_path}},,#{pane_current_path}}\\n=#{client_tty}\\n=#{pane_id}\\n=#{mouse_y}\\n=#{pane_top}\\n=#{pane_left}' \
+  '=#{mouse_hyperlink}\\n=#{mouse_word}\\n=#{mouse_line}\\n=#{mouse_x}\\n=#{?#{m/r:^[^[:cntrl:]]*$,#{@click_folder}},#{@click_folder},}\\n=#{client_tty}\\n=#{pane_id}\\n=#{mouse_y}\\n=#{pane_top}\\n=#{pane_left}' \
   "$mouse_up"
 _assert_contains 'tmux navigation runtime routes clicks through native Termnav' \
   'termnav tmux follow-click --stdin' "$mouse_up"
