@@ -117,6 +117,28 @@ _hc_program() {
   esac
 }
 
+# Read the selected release and both digests for this platform. The installer
+# and live activation must agree on the exact bytes that may run.
+_hc_release_pin() {
+  local name=$1 target=$2 lock=$3
+  # Outputs used by the installer and Core activation hook.
+  # shellcheck disable=SC2034
+  HC_PIN=$(awk -v name="$name" '$1 == name && NF == 2 {print $2}' "$lock") || return
+  read -r HC_ARCHIVE_SHA HC_BINARY_SHA <<<"$(awk -v name="$name" -v target="$target" \
+    '$1 == name && $2 == target && NF == 4 {print $3, $4}' "$lock")" || return
+  [[ $HC_ARCHIVE_SHA =~ ^[0-9a-f]{64}$ && $HC_BINARY_SHA =~ ^[0-9a-f]{64}$ ]]
+}
+
+_hc_sha_matches() {
+  local actual
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual=$(sha256sum <"$1") || return
+  else
+    actual=$(shasum -a 256 <"$1") || return
+  fi
+  [[ ${actual%%[[:space:]]*} == "$2" ]]
+}
+
 # Resolve the key profile and CLI from one installed Termnav release. An
 # older binary does not expose this asset, so it cannot activate the config.
 _herdr_termnav_profile() {
