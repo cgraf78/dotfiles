@@ -78,9 +78,10 @@ update from cron, with `--cron` or `--quiet`, or without a terminal never opens
 that window.
 
 After updating hc-tui, detach and attach again to load the new client
-binary. Updating Core itself requires stopping the intended server when its
-programs can be interrupted, then starting it again. With a remote
-attachment, update the client on the machine running hc-tui and Core on the
+binary. `dot update` also activates a newer pinned Core in running managed
+sessions using Core's graceful restart. Terminal holders keep programs alive
+during the server handoff; connected clients may briefly reconnect. With a
+remote attachment, update the client on the machine running hc-tui and Core on the
 machine hosting the session. Probe installed versions using `hc-tui
 --version` and `hc --version`.
 
@@ -243,9 +244,15 @@ outside Shdeps is preserved.
 Use `dot update` to install or refresh the pins. The client suppresses
 its own version check and rejects `--upgrade`. Use the managed update
 path for Core too, since `hc update` can change the installed executable.
-Shdeps replaces the installed binaries without restarting a running
-server. A running Core server can be restarted deliberately when its
-session is ready for the new version.
+After Shdeps installs the selected release, Dot asks `ds --mux hc
+--restart-older` to activate it in verified local Core sessions running an
+older version of the managed executable. Current or newer servers, stopped
+sessions and separately installed Core instances are skipped. This also
+applies to scheduled updates. Set `DOTFILES_KEEP_SESSIONS=1` for an update
+that defers activation; the next ordinary update can activate the release.
+Existing terminal holders retain their original executable until their
+terminals exit. The Core server itself runs the new version immediately
+after a successful handoff.
 
 For an offline update, the Shdeps release folder uses
 `herdrdev/herdr-core/<version>/<asset>` and

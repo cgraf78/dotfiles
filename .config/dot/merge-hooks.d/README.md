@@ -43,10 +43,12 @@ the owning overlay. Base inputs and hook instances currently cover:
   Windows home, declared by README-only instance directories.
 
 With `DOTFILES_KEEP_SESSIONS=1`, the tmux and Herdr hooks install the new
-config but do not load it into running servers. Use it to update a machine
-where long jobs run in such sessions. The next update without it reloads tmux,
+config while deferring live reloads and Core activation. Use it to update a
+machine where long jobs run in such sessions. The next update without it reloads tmux,
 and that includes the scheduled one, where cron runs it. Herdr sessions reload
-with `dot update -f`, or with the next change of their config.
+with `dot update -f`, or with the next change of their config. Core activation
+uses a graceful restart only when an installed pinned Core is newer than a
+running managed server, including during a scheduled update.
 
 Use native source formats where practical. Never place credentials, private
 hostnames, or machine-local selectors in this public tree.
