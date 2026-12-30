@@ -176,9 +176,7 @@ _hc_warn_refused() {
   done
 }
 
-merge() (
-  _herdr_target || return 0
-  _hc_warn_refused
+_hc_tui_sync_config() (
   _hc_program hc-tui || return 0
   # The configuration depends on its version, and asking it starts it.
   _santa_allows "$REPLY" || return 0
@@ -236,4 +234,51 @@ merge() (
   _hc_tui_initial_theme >>"$temporary" || return
   dot_commit_tmp_if_generation "$temporary" "$config" "$generation" || return
   dot_hook_log '  Core TUI configuration initialized'
+)
+
+# Publish the verified installed bytes after configuration convergence. A
+# hard link lets existing clients detect approval without scanning processes
+# or signalling old executables, and keeps approved bytes available during
+# graceful detach even if another update replaces the ordinary entry point.
+_hc_tui_activate() (
+  [[ ${DOTFILES_KEEP_SESSIONS:-0} != 1 ]] || return 0
+  local target=$1 public launcher binary root active stage reported
+  public=$(type -P hc-tui) || return 0
+  launcher=$(readlink "$public") || return 0
+  [[ $launcher == /*/followcat/hc-tui/launch && -f $launcher && ! -L $launcher && -O $launcher && -x $launcher ]] || return 0
+  root=${launcher%/*}
+  binary=$root/hc-tui
+  active=$root/active/hc-tui
+  [[ -d $root && ! -L $root && -O $root && -f $root/.dotfiles-hc-build && ! -L $root/.dotfiles-hc-build &&
+    $(<"$root/.dotfiles-hc-build") == hc-tui && -f $binary && ! -L $binary && -O $binary && -x $binary ]] || return 0
+  [[ ! -L ${active%/*} && ! -L $active && ! -d $active ]] || return 1
+  [[ ! -f $active || ! $active -ef $binary ]] || return 0
+  _hc_release_pin hc-tui "$target" "$HOME/.config/shdeps/hooks.d/hc-stack-build.lock" || return 0
+  _hc_tui_navigation_supported "hc-tui $HC_PIN" || return 0
+  _santa_allows "$binary" || return 0
+  # Respect the launcher's config guard in the update environment before
+  # approving the managed executable.
+  reported=$("$public" --version 2>/dev/null) || return 0
+  [[ $reported == "hc-tui $HC_PIN" ]] || return 0
+  umask 077
+  mkdir -p -- "${active%/*}" || return
+  [[ -d ${active%/*} && ! -L ${active%/*} && -O ${active%/*} ]] || return 1
+  stage=$(mktemp -d "${active%/*}/.activation.XXXXXX") || return
+  trap 'rm -f -- "$stage/hc-tui"; rmdir -- "$stage"' EXIT
+  ln -- "$binary" "$stage/hc-tui" || return
+  _hc_sha_matches "$stage/hc-tui" "$HC_BINARY_SHA" || return 0
+  _santa_allows "$stage/hc-tui" || return 0
+  [[ $stage/hc-tui -ef $binary ]] || return 0
+  reported=$("$stage/hc-tui" --version 2>/dev/null) || return 0
+  [[ $reported == "hc-tui $HC_PIN" ]] || return 0
+  mv -f -- "$stage/hc-tui" "$active" || return
+  dot_hook_log "  Core TUI $HC_PIN approved for live client activation"
+)
+
+merge() (
+  _herdr_target || return 0
+  local target=$REPLY
+  _hc_warn_refused
+  _hc_tui_sync_config || return
+  _hc_tui_activate "$target"
 )

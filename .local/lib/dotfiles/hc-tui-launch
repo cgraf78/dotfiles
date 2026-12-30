@@ -26,6 +26,9 @@ if [[ -L $launcher ]]; then
   launcher=$(readlink "$launcher") || exit 1
 fi
 binary=${launcher%/*}/hc-tui
+# The patched client accepts restart approval only from its own managed
+# installation. The merge hook publishes the exact verified executable.
+export HC_TUI_MANAGED_RESTART="$binary"
 # Only an attached TUI with the opted-in native tab profile needs the
 # outer-terminal supervisor. Version/help invocations and older Termnav
 # releases retain the direct execution path.

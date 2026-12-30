@@ -278,9 +278,17 @@ uninstall() {
   if [[ -n $HC_ALIAS ]] && _hc_owned_link "$HC_ALIAS"; then
     rm -f -- "$HC_ALIAS" || return
   fi
-  rm -f -- "$HC_BINARY" "$HC_WAITING" "$HC_ROOT/.dotfiles-hc-build" || return
+  rm -f -- "$HC_BINARY" "$HC_WAITING" || return
   if [[ $HC_NAME == hc-tui ]]; then
     rm -f -- "$HC_ROOT/launch" || return
+    [[ ! -L $HC_ROOT/active ]] || return 1
+    if [[ -d $HC_ROOT/active && ! -L $HC_ROOT/active ]]; then
+      rm -f -- "$HC_ROOT/active/hc-tui" || return
+      rmdir -- "$HC_ROOT/active" || return
+    fi
   fi
+  # Retain ownership if cleanup cannot finish, so the next installation
+  # can recover from an interrupted activation or uninstall.
+  rm -f -- "$HC_ROOT/.dotfiles-hc-build" || return
   rmdir -- "$HC_ROOT" 2>/dev/null || :
 }
