@@ -174,6 +174,17 @@ next update, or until Settings creates its own configuration. The new
 profile requires hc-tui 0.1.59 or later, so offline updates that retain an
 older client defer the profile refresh.
 
+With hc-tui 0.1.66 or later, Dot also enables agent status icons in tab
+titles, agent labels in pane borders, a collapsible idle-agent group, and
+the compact sidebar with search, letter workspace marks, and a five-column
+folded rail. Ctrl+B then `f` turns the focused split between side-by-side
+and stacked panes without restarting their terminals. An exact stock
+profile receives this contribution on upgrade and drops it if the installed
+compatible client rolls back below 0.1.66. Customized profiles remain
+owned by the user, including any changes made from Settings. The split
+shortcut changes hc-tui's own layout; it does not synchronize the desktop
+Herdr.app split tree.
+
 With the managed navigation build of hc-tui and the matching Termnav
 release installed, Dot also adds the separate
 `termnav asset-path examples/hc-tui-navigation.toml` snippet to stock

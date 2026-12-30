@@ -13,14 +13,44 @@ _hc_tui_initial_theme() {
     '[theme.custom]' 'panel_bg = "#10243A"' 'surface0 = "#10243A"'
 }
 
+_hc_tui_version_at_least() {
+  local reported=$1 patch=$2
+  [[ $reported =~ ^hc-tui\ (0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\+cgraf78\.nav\.[1-9][0-9]*)?$ ]] || return 1
+  ((BASH_REMATCH[1] > 0 || BASH_REMATCH[2] > 1 || (BASH_REMATCH[2] == 1 && BASH_REMATCH[3] >= patch)))
+}
+
 _hc_tui_profile_supported() {
   # The second Termnav profile uses the visible terminal ID setting added
   # in hc-tui 0.1.59. An offline update can leave the older binary installed.
   grep -Fqx -- '# termnav-hc-profile-v2' "$1" || return 0
-  local reported
-  reported=$(command hc-tui --version 2>/dev/null) || return 1
-  [[ $reported =~ ^hc-tui\ (0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\+cgraf78\.nav\.[1-9][0-9]*)?$ ]] || return 1
-  ((BASH_REMATCH[1] > 0 || BASH_REMATCH[2] > 1 || (BASH_REMATCH[2] == 1 && BASH_REMATCH[3] >= 59)))
+  _hc_tui_version_at_least "$2" 59
+}
+
+_hc_tui_preferred_profile() {
+  local stock=$1 chord=$2 header=$'\n[keys]\n' prefix suffix line key
+  local -a settings=(
+    'ui.tab_status_indicators = true'
+    'ui.show_agent_labels_on_pane_borders = true'
+    'ui.fold_idle_agents = true'
+    'ui.sidebar_collapsed_mode = "rail"'
+    'ui.compact_sidebar = true'
+    'ui.sidebar_search_bar = true'
+    'ui.space_identity_marks = "letter"'
+  )
+  local binding="toggle_split_direction = \"$chord\""
+  # The Termnav asset owns navigation, while Dotfiles owns these presentation
+  # preferences. Decorate only the known v2 profile structure; a future asset
+  # that adds a setting or uses the chord wins rather than creating duplicates.
+  [[ $'\n'$stock == *$'\n# termnav-hc-profile-v2\n'* && $stock == *"$header"* && $stock != *"$chord"* ]] || return 1
+  prefix=${stock%%"$header"*}
+  suffix=${stock#"$prefix$header"}
+  [[ $suffix != *"$header"* ]] || return 1
+  for line in "${settings[@]}" "$binding"; do
+    key=${line%% =*}
+    [[ $stock != *"${key#ui.}"* ]] || return 1
+  done
+  printf -v REPLY '%s\n' "$prefix" "${settings[@]}" '' '[keys]' "$binding"
+  REPLY+=$suffix
 }
 
 _hc_tui_upgrade_initial_profile() (
@@ -67,46 +97,45 @@ _hc_tui_upgrade_initial_profile() (
 )
 
 _hc_tui_navigation_supported() {
-  local reported
-  reported=$(command hc-tui --version 2>/dev/null) || return 1
-  [[ $reported =~ ^hc-tui\ [0-9]+\.[0-9]+\.[0-9]+\+cgraf78\.nav\.[1-9][0-9]*$ ]]
+  [[ $1 =~ ^hc-tui\ [0-9]+\.[0-9]+\.[0-9]+\+cgraf78\.nav\.[1-9][0-9]*$ ]]
 }
 
-_hc_tui_sync_navigation() (
-  local config=$1 profile=$2 navigation=$3 enabled=$4
-  local generation contents stock keys prefix suffix temporary
+_hc_tui_sync_stock_config() (
+  local config=$1 stock=$2 preferred=$3 selected=$4 keys=$5 enabled=$6
+  local generation contents='' matched prefix suffix candidate temporary
   [[ -f $config && -O $config && ! -L $config && ! -L ${config%/*} ]] || return 0
   [[ ! $config -ef ${config%/*/*}/herdr/config.toml ]] || return 0
   generation=$(dot_file_generation "$config") || return
-  # Match the complete stock profile, not a comment that a user may have
-  # retained in a customized config. Preserve the exact UI and theme bytes.
-  if IFS= read -r -d '' contents <"$config" ||
-    IFS= read -r -d '' stock <"$profile" ||
-    IFS= read -r -d '' keys <"$navigation"; then
+  # Match both complete stock profile shapes. An edited preference or binding
+  # belongs to Settings. The original prefix and theme blank lines survive.
+  IFS= read -r -d '' contents <"$config" && return 0
+  if [[ -n $preferred && $contents == *"$preferred"* ]]; then
+    matched=$preferred
+  elif [[ -n $stock && $contents == *"$stock"* ]]; then
+    matched=$stock
+  else
     return 0
   fi
-  [[ -n $stock && -n $keys && $contents == *"$stock"* ]] || return 0
-  prefix=${contents%%"$stock"*}
-  suffix=${contents#"$prefix$stock"}
-  if [[ $suffix == "$keys"* ]]; then
-    [[ $enabled == false ]] || return 0
+  prefix=${contents%%"$matched"*}
+  suffix=${contents#"$prefix$matched"}
+  if [[ -n $keys && $suffix == "$keys"* ]]; then
     suffix=${suffix#"$keys"}
-  else
-    [[ $enabled == true ]] || return 0
   fi
+  # If a navigation asset is absent or changed, an unrecognized suffix fails
+  # the stock comparison. Never strip a binding we cannot identify exactly.
   [[ $(printf '%s' "$prefix" | sed '/^[[:space:]]*$/d') == "$(_hc_tui_initial_ui | sed '/^[[:space:]]*$/d')" &&
     $(printf '%s' "$suffix" | sed '/^[[:space:]]*$/d') == "$(_hc_tui_initial_theme | sed '/^[[:space:]]*$/d')" ]] || return 0
+  candidate=$prefix$selected
+  [[ $enabled == false ]] || candidate+=$keys
+  candidate+=$suffix
+  [[ $candidate != "$contents" ]] || return 0
   umask 077
   dot_sibling_tmp_for "$config" || return
   temporary=$REPLY
   trap 'rm -f -- "$temporary"' EXIT
-  printf '%s' "$prefix$stock" >"$temporary" || return
-  if [[ $enabled == true ]]; then
-    printf '%s' "$keys" >>"$temporary" || return
-  fi
-  printf '%s' "$suffix" >>"$temporary" || return
+  printf '%s' "$candidate" >"$temporary" || return
   dot_commit_tmp_if_generation "$temporary" "$config" "$generation" || return
-  dot_hook_log '  Core TUI stock navigation synchronized'
+  dot_hook_log '  Core TUI stock profile synchronized'
 )
 
 # Say which pinned program Santa does not allow, see hc-stack-install.sh: one that
@@ -153,25 +182,41 @@ merge() (
   _hc_program hc-tui || return 0
   # The configuration depends on its version, and asking it starts it.
   _santa_allows "$REPLY" || return 0
-  local config profile navigation='' enabled=false generation temporary
+  local config profile navigation='' enabled=false generation temporary reported stock='' preferred='' selected keys=''
+  local rotation_chord='prefix+f'
   dot_xdg_path config hc-tui/config.toml || return
   config=$REPLY
   profile=$(command termnav asset-path examples/hc-tui.toml 2>/dev/null) || return 0
   [[ $profile == /* && -f $profile && -s $profile ]] || return 1
-  _hc_tui_profile_supported "$profile" || return 0
+  reported=$(command hc-tui --version 2>/dev/null) || reported=''
+  _hc_tui_profile_supported "$profile" "$reported" || return 0
+  IFS= read -r -d '' stock <"$profile" && return 1
+  [[ -n $stock ]] || return 1
+  selected=$stock
+  if _hc_tui_preferred_profile "$stock" "$rotation_chord"; then
+    preferred=$REPLY
+  fi
   navigation=$(command termnav asset-path examples/hc-tui-navigation.toml 2>/dev/null) || navigation=''
-  if [[ $navigation != /* || ! -f $navigation ]] || ! grep -Fqx '# termnav-hc-pane-navigation-v1' "$navigation"; then
-    navigation=''
-  elif _hc_tui_navigation_supported; then
-    enabled=true
+  if [[ $navigation == /* && -f $navigation ]] && grep -Fqx '# termnav-hc-pane-navigation-v1' "$navigation"; then
+    IFS= read -r -d '' keys <"$navigation" && return 1
+    [[ -n $keys ]] || return 1
+    if _hc_tui_navigation_supported "$reported"; then
+      enabled=true
+    fi
+  fi
+  # The tab indicators arrived in 0.1.64 and split rotation in 0.1.66.
+  # Apply the tested set together only when supported and neither of the
+  # enabled provider assets claims the chord. Recognize the earlier decorated
+  # shape for stock migration even when it is no longer the selected one.
+  if [[ -n $preferred && ($enabled == false || $keys != *"$rotation_chord"*) ]] &&
+    _hc_tui_version_at_least "$reported" 66; then
+    selected=$preferred
   fi
   # A seeded stock profile is eligible for a one-time compatible upgrade.
   # Settings owns every other existing file.
   if [[ -e $config || -L $config ]]; then
     _hc_tui_upgrade_initial_profile "$config" "$profile" || return
-    if [[ -n $navigation ]]; then
-      _hc_tui_sync_navigation "$config" "$profile" "$navigation" "$enabled" || return
-    fi
+    _hc_tui_sync_stock_config "$config" "$stock" "$preferred" "$selected" "$keys" "$enabled" || return
     return
   fi
   [[ ! -L ${config%/*} ]] || return 1
@@ -184,9 +229,9 @@ merge() (
   trap 'rm -f -- "$temporary"' EXIT
   # This is a complete initial profile, with no legacy dispatch or plugins.
   _hc_tui_initial_ui >"$temporary" || return
-  cat -- "$profile" >>"$temporary" || return
+  printf '%s' "$selected" >>"$temporary" || return
   if [[ $enabled == true ]]; then
-    cat -- "$navigation" >>"$temporary" || return
+    printf '%s' "$keys" >>"$temporary" || return
   fi
   _hc_tui_initial_theme >>"$temporary" || return
   dot_commit_tmp_if_generation "$temporary" "$config" "$generation" || return
