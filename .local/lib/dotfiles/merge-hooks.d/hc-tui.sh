@@ -138,7 +138,7 @@ _hc_tui_sync_stock_config() (
   dot_hook_log '  Core TUI stock profile synchronized'
 )
 
-# Say which pinned program Santa does not allow, see hc-stack-install.sh: one that
+# Say which verified program Santa does not allow: one that
 # waits beside the installed one, or the installed one itself.
 _hc_warn_refused() {
   local tool program version sha allowed opened
@@ -153,17 +153,17 @@ _hc_warn_refused() {
       _santa_allows "$program" || allowed=$?
       # A user who approves it during this update needs another one to install it.
       ((allowed == 2)) || [[ $allowed$opened == 01 && $program == */waiting ]] || continue
-      if command -v sha256sum >/dev/null 2>&1; then
-        sha=$(sha256sum <"$program") || continue
-      else
-        sha=$(shasum -a 256 <"$program") || continue
-      fi
-      sha=${sha%%[[:space:]]*}
+      sha=$(_hc_sha "$program") || continue
       # The pin may have gone on to another version since.
-      version=$(awk -v name="$tool" -v sha="$sha" '
-        $1 == name && NF == 2 {version = $2}
-        $1 == name && $4 == sha {found = 1}
-        END {if (found) print version}' "$lock") || continue
+      if [[ $tool == hc ]]; then
+        _hc_core_verified "$program" || continue
+        version=$REPLY
+      else
+        version=$(awk -v name="$tool" -v sha="$sha" '
+          $1 == name && NF == 2 {version = $2}
+          $1 == name && $4 == sha {found = 1}
+          END {if (found) print version}' "$lock") || continue
+      fi
       [[ -n $version ]] || continue
       if ((allowed)); then
         _santa_advice "$opened"

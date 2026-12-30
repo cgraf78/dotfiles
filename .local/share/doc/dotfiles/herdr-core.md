@@ -2,7 +2,8 @@
 
 The managed Core server and followcat hc-tui are available alongside Herdr
 and tmux. On supported non-root Linux, WSL and macOS accounts, `dot update`
-installs the pinned `hc` and `hc-tui` commands without starting a server.
+installs the managed `hc` and `hc-tui` commands without starting a server.
+Core follows the latest release in its platform's selected channel.
 The same managed Core executable is also available as `herdr-core`, which
 native Core-to-Core SSH connections discover on the remote host.
 Existing multiplexer defaults, services and sessions remain in use.
@@ -78,7 +79,7 @@ update from cron, with `--cron` or `--quiet`, or without a terminal never opens
 that window.
 
 After updating hc-tui, detach and attach again to load the new client
-binary. `dot update` also activates a newer pinned Core in running managed
+binary. `dot update` also activates a newer verified Core in running managed
 sessions using Core's graceful restart. Terminal holders keep programs alive
 during the server handoff; connected clients may briefly reconnect. With a
 remote attachment, update the client on the machine running hc-tui and Core on the
@@ -228,7 +229,7 @@ Historical command boundaries are likewise unavailable after that replay.
 
 ## Versions and updates
 
-Both release pins are in
+The client release pin is in
 [hc-stack-build.lock](../../../../.config/shdeps/hooks.d/hc-stack-build.lock).
 The `hc-tui` navigation build comes from
 [hc-tui Builds](https://github.com/cgraf78/hc-tui-builds). When adopting a
@@ -241,25 +242,44 @@ inside it. Shdeps checks both digests and the program's reported version
 before installing the executable. A command or payload directory owned
 outside Shdeps is preserved.
 
-Use `dot update` to install or refresh the pins. The client suppresses
-its own version check and rejects `--upgrade`. Use the managed update
-path for Core too, since `hc update` can change the installed executable.
-After Shdeps installs the selected release, Dot asks `ds --mux hc
---restart-older` to activate it in verified local Core sessions running an
-older version of the managed executable. Current or newer servers, stopped
-sessions and separately installed Core instances are skipped. This also
-applies to scheduled updates. Set `DOTFILES_KEEP_SESSIONS=1` for an update
-that defers activation; the next ordinary update can activate the release.
+Core follows [followcat's Core releases](https://github.com/followcat/herdr-core/releases)
+on Linux x86-64 (including WSL), and the official Core release manifest on
+macOS and Linux ARM64. Shdeps selects and checks the fork's GitHub release
+archive using its normal release installer. The official adapter uses the
+publisher's manifest and verifies the selected archive digest. Both publish
+the executable atomically at the existing managed Core path and record its
+verified version and executable digest locally. The fork install requires
+Shdeps' `release-required-checksum-v1` capability, which rejects releases
+without a checksum for the selected asset. There is no tracked Core version pin.
+
+Use `dot update` for both tools. The client suppresses its own version check
+and rejects `--upgrade`; `hc update` can change the managed executable outside
+Shdeps. After Shdeps installs the selected Core, Dot asks
+`ds --mux hc --restart-older` to activate a newer release in verified running
+local sessions. It permits a deliberate selected-channel switch at the same
+or a newer upstream base and compares fork revisions numerically. Equal or
+newer versions, stopped sessions and independently installed instances are skipped.
+Scheduled updates follow the same policy. Set `DOTFILES_KEEP_SESSIONS=1` to
+defer activation; the next ordinary update can activate the release.
 Existing terminal holders retain their original executable until their
 terminals exit. The Core server itself runs the new version immediately
 after a successful handoff.
 
-For an offline update, the Shdeps release folder uses
-`herdrdev/herdr-core/<version>/<asset>` and
-`<source-repo>/<source-tag>/<asset>` (as recorded in the lock) within
-`SHDEPS_RELEASE_DIR` for hc-tui. The official followcat pin uses
+To select official Core on a Linux x86-64 host, use
+`DOTFILES_HC_CHANNEL=official dot update`. Set that environment value in the
+host's shell configuration if subsequent scheduled updates should keep the
+official channel. A channel switch to a lower upstream base is deferred to
+avoid downgrading an active Core. The default channel returns to followcat
+when the override is removed.
+
+For an offline update, the fork uses the normal Shdeps GitHub release folder
+(`followcat/herdr-core/releases.json`, archive and checksum assets). The
+official Core uses `herdrdev/herdr-core/latest.json` and its matching
+`herdrdev/herdr-core/<version>/<asset>` within `SHDEPS_RELEASE_DIR`. For
+hc-tui use `<source-repo>/<source-tag>/<asset>` as recorded in the lock. The
+official followcat client pin uses
 `followcat/hc-tui/v<version>/<asset>`.
-A managed installed program remains usable when its archive is omitted
+A managed installed program remains usable when its release is omitted
 from the folder. Check installation and the independent configuration with
 `dot doctor`.
 
