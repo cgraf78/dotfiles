@@ -645,6 +645,29 @@ class ClickRoutingTest(AppRoutingFixture):
         pane, log = self.app("sh-shell", mouse=False)
         self.assertEqual(self.click(pane, "example.com/plain", log), "termnav")
 
+    def test_a_click_names_the_folder_of_its_pane(self) -> None:
+        for name in ("plain", "two words", "日本", "a,b{c}#d", "it's 100%"):
+            with self.subTest(folder=name):
+                # tmux reports the folder without symlinks.
+                folder = self.root.resolve() / "folders" / name
+                folder.mkdir(parents=True)
+                before = f"cd {shlex.quote(str(folder))} || exit; "
+                pane, log = self.app("sh-shell", mouse=False, before=before)
+                self.assertEqual(self.click(pane, "example.com/plain", log), "termnav")
+                self.assertEqual(self.records()[-1][4], str(folder))
+
+    def test_a_click_leaves_out_a_folder_that_is_not_text(self) -> None:
+        folder = os.fsencode(self.root.resolve()) + b"/not-text-\xff"
+        try:
+            os.mkdir(folder)
+        except OSError:
+            self.skipTest("this file system stores only text")
+        before = 'cd "$(dirname "$1")"/not-text-* || exit; '
+        pane, log = self.app("sh-shell", mouse=False, before=before)
+        self.assertEqual(self.click(pane, "example.com/plain", log), "termnav")
+        record = self.records()[-1]
+        self.assertEqual((record[4], record[6]), ("", pane))
+
     def test_a_copy_mode_click_goes_to_termnav(self) -> None:
         pane, log = self.app("nvim", mouse=True)
         self.tmux("copy-mode", "-t", pane)
