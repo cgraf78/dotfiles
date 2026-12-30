@@ -47,8 +47,9 @@ config while deferring live reloads and Core activation. Use it to update a
 machine where long jobs run in such sessions. The next update without it reloads tmux,
 and that includes the scheduled one, where cron runs it. Herdr sessions reload
 with `dot update -f`, or with the next change of their config. Core activation
-uses a graceful restart only when an installed pinned Core is newer than a
-running managed server, including during a scheduled update.
+uses a graceful restart for a newer verified Core release or a selected
+channel switch at the same or newer upstream base, including during a
+scheduled update.
 
 Use native source formats where practical. Never place credentials, private
 hostnames, or machine-local selectors in this public tree.

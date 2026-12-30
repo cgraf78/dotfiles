@@ -17,7 +17,7 @@ conf=$fixture/xdg/hc-tui/config.toml
 legacy=$fixture/xdg/herdr/config.toml
 mkdir -p "$hooks" "$home/.local/lib/dotfiles" "$bin" "${legacy%/*}" "$fixture/archive"
 cp "$source_home/.config/shdeps/hooks.d/"{hc,hc-tui}.sh "$hooks/"
-cp "$source_home/.local/lib/dotfiles/"{herdr.sh,santa.sh,hc-stack-install.sh,hc-tui-launch} "$home/.local/lib/dotfiles/"
+cp "$source_home/.local/lib/dotfiles/"{herdr.sh,santa.sh,hc-stack-install.sh,hc-core-install.sh,hc-tui-launch} "$home/.local/lib/dotfiles/"
 printf 'legacy config sentinel\n' >"$legacy"
 
 _sha() {
@@ -68,19 +68,36 @@ EOF
 tar -czf "$fixture/hc.tar.gz" -C "$fixture/archive" herdr-core || exit 1
 tar -czf "$fixture/hc-tui.tar.gz" -C "$fixture/archive" ./hc-tui || exit 1
 cat >"$hooks/hc-stack-build.lock" <<EOF
-hc 0.1.23
 hc-tui 0.1.58
-hc linux-x86_64 $(_sha "$fixture/hc.tar.gz" | awk '{print $1}') $(_sha "$fixture/archive/herdr-core" | awk '{print $1}')
 hc-tui linux-x86_64 $(_sha "$fixture/hc-tui.tar.gz" | awk '{print $1}') $(_sha "$fixture/archive/hc-tui" | awk '{print $1}')
 EOF
 printf 'corrupt\n' >"$fixture/corrupt"
+
+# The regular Core test path uses the official feed on Linux aarch64. The
+# mocked contents of the archive (like all installer fixtures) are portable.
+_core_manifest() {
+  local version=$1 archive=$2 generation=${3:-1} digest
+  digest=$(_sha "$archive" | awk '{print $1}') || return
+  printf '{"version":"%s","generation":%s,"targets":{' "$version" "$generation"
+  printf '"linux-aarch64":{"url":"https://releases.herdr.dev/core/%s/herdr-core-linux-aarch64.tar.gz","sha256":"%s"},' "$version" "$digest"
+  printf '"macos-x86_64":{"url":"https://releases.herdr.dev/core/%s/herdr-core-macos-x86_64.tar.gz","sha256":"%s"}}}\n' "$version" "$digest"
+}
+_core_manifest 0.1.23 "$fixture/hc.tar.gz" >"$fixture/core-latest.json"
+_core_archive() {
+  local version=$1 archive=$2
+  mkdir -p "$fixture/core-next" || return
+  printf '#!/usr/bin/env bash\n# New fixture bytes.\n[[ $* == --version ]] || exit 1\nprintf "hc %%s\\n" "%s"\n' \
+    "$version" >"$fixture/core-next/herdr-core" || return
+  tar -czf "$archive" -C "$fixture/core-next" herdr-core
+}
 
 _hook() (
   export HOME=$home XDG_CONFIG_HOME=$fixture/xdg PATH="$tools:$bin:$DOT_TEST_SYSTEM_PATH"
   unset ANDROID_ROOT TERMUX_VERSION PREFIX
   [[ ${OSTYPE:-} != linux-android* ]] || OSTYPE=linux-gnu
   [[ -z ${TEST_HC_OSTYPE:-} ]] || OSTYPE=$TEST_HC_OSTYPE
-  local dep=$1 mode=$2
+  local dep=$1 mode=$2 default_arch=x86_64
+  [[ $dep != hc ]] || default_arch=aarch64
   shift 2
   # shellcheck disable=SC2329
   shdeps_install_dir() { printf '%s\n' "$fixture_payloads"; }
@@ -89,10 +106,16 @@ _hook() (
   # shellcheck disable=SC2329
   shdeps_warn() { printf '%s\n' "$*" >&2; }
   # shellcheck disable=SC2329
+  shdeps_unlink_extras() { [[ $1 == hc ]]; }
+  # shellcheck disable=SC2329
+  shdeps() {
+    [[ $* == '__api capability release-required-checksum-v1' && ${TEST_HC_SHDEPS_NO_CAPABILITY:-0} != 1 ]]
+  }
+  # shellcheck disable=SC2329
   uname() {
     case $1 in
-      -s) printf '%s\n' Linux ;;
-      -m) printf '%s\n' "${TEST_HC_ARCH:-x86_64}" ;;
+      -s) printf '%s\n' "${TEST_HC_SYSTEM:-Linux}" ;;
+      -m) printf '%s\n' "${TEST_HC_ARCH:-$default_arch}" ;;
       *) return 1 ;;
     esac
   }
@@ -107,11 +130,56 @@ _hook() (
       fi
       shift
     done
-    case $dep in
-      hc) [[ $url == https://releases.herdr.dev/core/0.1.23/herdr-core-linux-x86_64.tar.gz ]] || return 1 ;;
-      hc-tui) [[ $url == "${TEST_HC_TUI_URL:-https://github.com/followcat/hc-tui/releases/download/v0.1.58/hc-tui-0.1.58-x86_64-unknown-linux-musl.tar.gz}" ]] || return 1 ;;
-    esac
+    [[ $dep == hc-tui && $url == "${TEST_HC_TUI_URL:-https://github.com/followcat/hc-tui/releases/download/v0.1.58/hc-tui-0.1.58-x86_64-unknown-linux-musl.tar.gz}" ]] || return 1
     cp "$mode" "$output"
+  }
+  # shellcheck disable=SC2329
+  shdeps_curl() {
+    local url='' output=''
+    while (($#)); do
+      case $1 in
+        --output | -o)
+          output=$2; shift
+          ;;
+        https://*) url=$1 ;;
+      esac
+      shift
+    done
+    printf '%s\n' "$url" >>"$fixture/core-requests"
+    [[ ${TEST_HC_NO_NETWORK:-0} != 1 ]] || return 1
+    case $url in
+      https://releases.herdr.dev/core/latest.json)
+        if [[ -n $output ]]; then
+          cp "${TEST_HC_MANIFEST:-$fixture/core-latest.json}" "$output"
+        else
+          cat "${TEST_HC_MANIFEST:-$fixture/core-latest.json}"
+        fi
+        ;;
+      https://releases.herdr.dev/core/*/herdr-core-*.tar.gz)
+        printf '%s\n' "$url" >>"$fixture/downloads"
+        cp "$mode" "$output"
+        ;;
+      https://github.com/followcat/herdr-core/releases/latest)
+        printf 'https://github.com/followcat/herdr-core/releases/tag/v%s' "${TEST_HC_FORK_TAG:-0.1.23-followcat.1}"
+        ;;
+      *) return 1 ;;
+    esac
+  }
+  # The actual provider chooses the archive and checks its checksum. The
+  # fixture models its publication and exact force/reinstall contract.
+  # shellcheck disable=SC2329
+  shdeps_github_release_install() {
+    local source=$fixture_payloads/hc/herdr-core
+    [[ $1 == hc && $2 == herdr-core && $3 == followcat/herdr-core && $# == 4 ]] || return 1
+    [[ ${SHDEPS_REINSTALL:-0} == 1 && ${SHDEPS_FORCE:-0} == 1 && ${SHDEPS_REQUIRE_RELEASE_CHECKSUM:-0} == 1 ]] || return 1
+    printf '%s\n' "$*" >>"$fixture/fork-installs"
+    [[ ${TEST_HC_FORK_FAIL:-0} != 1 ]] || return 1
+    [[ ${TEST_HC_FORK_NO_CHECKSUM:-0} != 1 ]] || return 1
+    mkdir -p "${source%/*}" "${4%/*}" || return
+    printf 'v1 archive\n' >"${source%/*}/.shdeps-release-layout"
+    printf '#!/usr/bin/env bash\nprintf "hc %%s\\n" "%s"\n' "${TEST_HC_FORK_VERSION:-${TEST_HC_FORK_TAG:-0.1.23-followcat.1}}" >"$source" || return
+    chmod +x "$source" || return
+    ln -sf "$source" "$4"
   }
   # shellcheck source=/dev/null
   . "$hooks/$dep.sh" || return
@@ -142,7 +210,7 @@ for dep in hc hc-tui; do
     echo $?
   )"
   _assert_file_missing "$dep: unsupported CPU has no command" "$bin/$dep"
-  _assert_exit "$dep: pinned archive installs" 0 "$(
+  _assert_exit "$dep: verified archive installs" 0 "$(
     _hook "$dep" "$fixture/$dep.tar.gz" install
     echo $?
   )"
@@ -150,10 +218,22 @@ for dep in hc hc-tui; do
     _hook "$dep" "$fixture/$dep.tar.gz" exists
     echo $?
   )"
-  _assert_exit "$dep: failed forced refresh leaves installed one" 1 "$(
-    _hook "$dep" "$fixture/corrupt" install 2>/dev/null
-    echo $?
-  )"
+  # Core follows a release feed. A repeat of the same version is a no-op;
+  # pinned hc-tui still verifies the supplied archive on forced reinstall.
+  if [[ $dep == hc ]]; then
+    before_core=$(ls -di "$fixture_payloads/herdrdev/herdr-core/herdr-core")
+    _assert_exit 'hc: same release skips archive download' 0 "$(
+      _hook hc "$fixture/corrupt" install 2>/dev/null
+      echo $?
+    )"
+    _assert_eq 'hc: same release leaves executable inode unchanged' "$before_core" \
+      "$(ls -di "$fixture_payloads/herdrdev/herdr-core/herdr-core")"
+  else
+    _assert_exit "$dep: failed forced refresh leaves installed one" 1 "$(
+      _hook "$dep" "$fixture/corrupt" install 2>/dev/null
+      echo $?
+    )"
+  fi
   _assert_exit "$dep: still exact after failed refresh" 0 "$(
     _hook "$dep" "$fixture/$dep.tar.gz" exists
     echo $?
@@ -164,8 +244,160 @@ for dep in hc hc-tui; do
   )"
 done
 
-echo '=== native Core remote command ==='
+echo '=== official Core release feed ==='
 alias_target=$fixture_payloads/herdrdev/herdr-core/herdr-core
+core_sha=$(_sha "$alias_target" | awk '{print $1}')
+_assert_file_content 'hc: verified receipt names exact executable version and archive' \
+  "hc 0.1.23 $(_sha "$fixture/hc.tar.gz" | awk '{print $1}')" \
+  "${alias_target%/*}/.verified-$core_sha"
+core_requests=$(cat "$fixture/core-requests")
+_assert_exit 'hc: local status checks work without network access' 0 "$(
+  TEST_HC_NO_NETWORK=1 _hook hc "$fixture/hc.tar.gz" exists
+  echo $?
+)"
+_assert_eq 'hc: local status checks do not query a release feed' "$core_requests" "$(cat "$fixture/core-requests")"
+_assert_exit 'hc: an update recognizes the current official release' 0 "$(
+  SHDEPS_UPDATE_TXN_ID=core-1 _hook hc "$fixture/hc.tar.gz" exists
+  echo $?
+)"
+_core_archive 0.1.24 "$fixture/core-new.tar.gz" || exit 1
+_core_manifest 0.1.24 "$fixture/core-new.tar.gz" >"$fixture/core-new.json"
+_assert_exit 'hc: an update notices a newer release without installing it' 1 "$(
+  TEST_HC_MANIFEST=$fixture/core-new.json SHDEPS_UPDATE_TXN_ID=core-2 \
+    _hook hc "$fixture/core-new.tar.gz" exists
+  echo $?
+)"
+_assert_exit 'hc: a newer archive with wrong checksum fails' 1 "$(
+  TEST_HC_MANIFEST=$fixture/core-new.json _hook hc "$fixture/corrupt" install 2>/dev/null
+  echo $?
+)"
+_assert_eq 'hc: corrupt release cannot replace verified binary' "$core_sha" "$(_sha "$alias_target" | awk '{print $1}')"
+_core_manifest 0.1.24 "$fixture/core-new.tar.gz" 2 >"$fixture/core-generation.json"
+_assert_eq 'hc: a different protocol generation retains existing release' 'hc 0.1.23' "$(
+  TEST_HC_MANIFEST=$fixture/core-generation.json _hook hc "$fixture/core-new.tar.gz" install >/dev/null 2>&1
+  "$alias_target" --version
+)"
+sed 's|https://releases.herdr.dev|https://unexpected.example.com|' "$fixture/core-new.json" >"$fixture/core-untrusted.json"
+_assert_exit 'hc: release URL outside the official source is refused' 1 "$(
+  TEST_HC_MANIFEST=$fixture/core-untrusted.json _hook hc "$fixture/core-new.tar.gz" install >/dev/null 2>&1
+  echo $?
+)"
+_assert_eq 'hc: a metadata outage retains existing release' 'hc 0.1.23' "$(
+  TEST_HC_NO_NETWORK=1 _hook hc "$fixture/hc.tar.gz" install >/dev/null 2>&1
+  "$alias_target" --version
+)"
+_core_archive 0.1.22 "$fixture/core-older.tar.gz" || exit 1
+_core_manifest 0.1.22 "$fixture/core-older.tar.gz" >"$fixture/core-older.json"
+_assert_eq 'hc: older official feed cannot downgrade' 'hc 0.1.23' "$(
+  TEST_HC_MANIFEST=$fixture/core-older.json _hook hc "$fixture/core-older.tar.gz" install >/dev/null 2>&1
+  "$alias_target" --version
+)"
+_core_archive 0.1.23 "$fixture/core-changed.tar.gz" || exit 1
+_core_manifest 0.1.23 "$fixture/core-changed.tar.gz" >"$fixture/core-changed.json"
+_assert_eq 'hc: equal version with changed archive does not replace bytes' "$core_sha" "$(
+  TEST_HC_MANIFEST=$fixture/core-changed.json _hook hc "$fixture/core-changed.tar.gz" install >/dev/null 2>&1
+  _sha "$alias_target" | awk '{print $1}'
+)"
+_assert_exit 'hc: newer official release installs' 0 "$(
+  TEST_HC_MANIFEST=$fixture/core-new.json _hook hc "$fixture/core-new.tar.gz" install
+  echo $?
+)"
+_assert_eq 'hc: new verified release is installed' 'hc 0.1.24' "$("$alias_target" --version)"
+new_core_inode=$(ls -di "$alias_target")
+rm "$bin/hc"
+_assert_eq 'hc: managed version does not depend on the public link' '0.1.24' \
+  "$(_hook hc "$fixture/corrupt" version)"
+_assert_exit 'hc: equal feed must detect missing primary link during update probe' 1 "$(
+  TEST_HC_MANIFEST=$fixture/core-new.json SHDEPS_UPDATE_TXN_ID=core-link-repair \
+    _hook hc "$fixture/corrupt" exists
+  echo $?
+)"
+_assert_exit 'hc: equal feed repairs primary link without archive' 0 "$(
+  TEST_HC_MANIFEST=$fixture/core-new.json _hook hc "$fixture/corrupt" install
+  echo $?
+)"
+_assert_eq 'hc: equal feed restores primary without replacing executable' "$new_core_inode" "$(ls -di "$alias_target")"
+rm "$bin/hc"
+_assert_exit 'hc: older feed repairs missing public link without downgrading' 0 "$(
+  TEST_HC_MANIFEST=$fixture/core-older.json _hook hc "$fixture/core-older.tar.gz" install >/dev/null 2>&1
+  echo $?
+)"
+_assert_eq 'hc: repaired primary points to managed executable' "$alias_target" "$(readlink "$bin/hc")"
+_assert_eq 'hc: newer executable remains untouched during link repair' "$new_core_inode" "$(ls -di "$alias_target")"
+_assert_eq 'hc: repaired primary still executes newer version' 'hc 0.1.24' "$("$bin/hc" --version)"
+
+# The existing verification record is evidence that these replacement bytes
+# are untrusted. Do not execute them even to ask for a version before install.
+mv "$alias_target" "$fixture/verified-program"
+cat >"$alias_target" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' executed >"$HOME/unverified-ran"
+printf 'hc 0.1.1\n'
+EOF
+chmod +x "$alias_target"
+unverified_sha=$(_sha "$alias_target" | awk '{print $1}')
+_assert_exit 'hc: unverified bytes with a prior receipt have no trusted version' 1 "$(
+  _hook hc "$fixture/corrupt" version >/dev/null 2>&1
+  echo $?
+)"
+_assert_exit 'hc: unverified bytes with a prior receipt refuse replacement' 1 "$(
+  TEST_HC_MANIFEST=$fixture/core-new.json _hook hc "$fixture/core-new.tar.gz" install >/dev/null 2>&1
+  echo $?
+)"
+_assert_file_missing 'hc: unverified bytes were never executed' "$home/unverified-ran"
+_assert_eq 'hc: unverified bytes preserved for diagnosis' "$unverified_sha" "$(_sha "$alias_target" | awk '{print $1}')"
+mv -f "$fixture/verified-program" "$alias_target"
+_hook hc "$fixture/hc.tar.gz" uninstall || exit 1
+_hook hc "$fixture/hc.tar.gz" install || exit 1
+
+echo '=== migrate a legacy Core while a new build waits for Santa ==='
+# A pre-rolling installation has its old bytes and ownership marker but no
+# receipt. Publishing a candidate's receipt must not strand those old bytes.
+legacy_core_sha=$(_sha "$alias_target" | awk '{print $1}')
+rm "${alias_target%/*}/.verified-$legacy_core_sha"
+legacy_core_inode=$(ls -di "$alias_target")
+tar -xOzf "$fixture/core-new.tar.gz" herdr-core >"$fixture/santa-core-next" || exit 1
+_sha "$fixture/santa-core-next" | awk '{print $1}' >"$tools/refuse"
+_mac_core_new() {
+  TEST_HC_SYSTEM=Darwin TEST_HC_ARCH=x86_64 TEST_HC_OSTYPE=darwin TEST_HC_MANIFEST=$fixture/core-new.json \
+    _hook hc "$1" "$2"
+}
+_assert_exit 'hc: legacy Core retains old executable while candidate waits' 0 "$(
+  _mac_core_new "$fixture/core-new.tar.gz" install >/dev/null 2>&1
+  echo $?
+)"
+_assert_file_content 'hc: migration records the exact old bytes and version' '0.1.23' \
+  "${alias_target%/*}/.legacy-$legacy_core_sha"
+_assert_eq 'hc: verified waiting candidate leaves legacy inode untouched' "$legacy_core_inode" "$(ls -di "$alias_target")"
+_assert_eq 'hc: old version remains queryable with candidate receipt present' '0.1.23' "$(
+  TEST_HC_STARTS=$fixture/legacy-starts _mac_core_new "$fixture/corrupt" version
+)"
+_assert_file_missing 'hc: legacy observation avoids executing original on retry' "$fixture/legacy-starts"
+mkdir -p "$fixture/missing-core/herdrdev/herdr-core"
+_core_manifest 0.1.25 "$fixture/core-new.tar.gz" >"$fixture/missing-core/herdrdev/herdr-core/latest.json"
+_assert_exit 'hc: offline newer selection with only a stale waiting build retains legacy Core' 0 "$(
+  SHDEPS_RELEASE_DIR=$fixture/missing-core _mac_core_new "$fixture/corrupt" install
+  echo $?
+)"
+_assert_eq 'hc: stale waiting version never replaces working Core' "$legacy_core_inode" "$(ls -di "$alias_target")"
+_core_manifest 0.1.24 "$fixture/core-older.tar.gz" >"$fixture/missing-core/herdrdev/herdr-core/latest.json"
+_assert_exit 'hc: offline selected version with mismatched waiting archive retains legacy Core' 0 "$(
+  SHDEPS_RELEASE_DIR=$fixture/missing-core _mac_core_new "$fixture/corrupt" install
+  echo $?
+)"
+_assert_eq 'hc: stale waiting archive never replaces working Core' "$legacy_core_inode" "$(ls -di "$alias_target")"
+rm "$tools/refuse"
+_assert_exit 'hc: approved staged candidate converges without another archive' 0 "$(
+  _mac_core_new "$fixture/corrupt" install
+  echo $?
+)"
+_assert_eq 'hc: approval activates the verified new installed version' 'hc 0.1.24' "$("$alias_target" --version)"
+_assert_file_missing 'hc: completed migration removes legacy observation' "${alias_target%/*}/.legacy-$legacy_core_sha"
+_assert_file_missing 'hc: approved installation clears waiting candidate' "${alias_target%/*}/waiting"
+_hook hc "$fixture/hc.tar.gz" uninstall || exit 1
+_hook hc "$fixture/hc.tar.gz" install || exit 1
+
+echo '=== native Core remote command ==='
 _assert_eq 'hc: official remote name links to the same payload' "$alias_target" "$(readlink "$bin/herdr-core")"
 _assert_eq 'hc: remote executable reports the same version' 'hc 0.1.23' "$("$bin/herdr-core" --version)"
 rm "$bin/herdr-core"
@@ -184,15 +416,14 @@ _assert_eq 'hc: repaired link targets the same executable' "$alias_target" "$(re
 
 # A missing archive must not prevent converging the alias to the kept binary.
 rm "$bin/herdr-core"
-cp "$hooks/hc-stack-build.lock" "$fixture/core-alias.lock"
-sed 's/^hc 0.1.23$/hc 0.1.24/' "$fixture/core-alias.lock" >"$hooks/hc-stack-build.lock"
+mkdir -p "$fixture/absent/herdrdev/herdr-core"
+cp "$fixture/core-new.json" "$fixture/absent/herdrdev/herdr-core/latest.json"
 _assert_exit 'hc: older offline install still repairs the remote name' 0 "$(
   SHDEPS_RELEASE_DIR=$fixture/absent _hook hc "$fixture/corrupt" install
   echo $?
 )"
 _assert_eq 'hc: offline alias keeps the installed version' 'hc 0.1.23' "$("$bin/herdr-core" --version)"
 _assert_eq 'hc: offline repair did not download' "$downloads" "$(cat "$fixture/downloads")"
-cp "$fixture/core-alias.lock" "$hooks/hc-stack-build.lock"
 
 # A second program may already own the upstream name. Keep both the primary
 # installation and that program usable, including on a fresh install.
@@ -231,12 +462,61 @@ _assert_exit 'hc: no nested executable link in user directory' 0 "$(
 rmdir "$bin/herdr-core"
 _hook hc "$fixture/corrupt" install || exit 1
 
-echo '=== activate the pinned Core through ds ==='
+echo '=== followcat Core release tracking ==='
+_fork() { TEST_HC_ARCH=x86_64 _hook hc "$fixture/hc.tar.gz" "$1"; }
+_assert_exit 'hc: provider lacking strict checksum capability refuses new fork' 1 "$(
+  TEST_HC_SHDEPS_NO_CAPABILITY=1 _fork install >/dev/null 2>&1
+  echo $?
+)"
+_assert_file_missing 'hc: old provider never stages an unchecked fork' "$fixture/fork-installs"
+_assert_eq 'hc: old provider retains existing official binary' 'hc 0.1.23' "$("$bin/hc" --version)"
+_assert_exit 'hc: same-base followcat upgrade succeeds' 0 "$(
+  _fork install
+  echo $?
+)"
+_assert_eq 'hc: same-base switch keeps managed path and installs fork' 'hc 0.1.23-followcat.1' \
+  "$("$bin/hc" --version)"
+_assert_eq 'hc: fork still uses same Core alias' "$alias_target" "$(readlink "$bin/herdr-core")"
+fork_calls=$(cat "$fixture/fork-installs")
+_assert_exit 'hc: equal fork release is a no-op' 0 "$(
+  _fork install
+  echo $?
+)"
+_assert_eq 'hc: equal release does not call native installer again' "$fork_calls" "$(cat "$fixture/fork-installs")"
+_assert_exit 'hc: newer fork revision with same numeric base installs' 0 "$(
+  TEST_HC_FORK_TAG=0.1.23-followcat.2 _fork install
+  echo $?
+)"
+_assert_eq 'hc: fork revision identity is preserved' 'hc 0.1.23-followcat.2' "$("$bin/hc" --version)"
+fork_calls=$(cat "$fixture/fork-installs")
+_fork install >/dev/null 2>&1
+_assert_eq 'hc: older fork revision cannot replace newer fork' 'hc 0.1.23-followcat.2' "$("$bin/hc" --version)"
+_assert_eq 'hc: older fork revision does not call native installer' "$fork_calls" "$(cat "$fixture/fork-installs")"
+TEST_HC_FORK_TAG=0.1.24-followcat.1 TEST_HC_FORK_FAIL=1 _fork install >/dev/null 2>&1
+_assert_eq 'hc: failed native download retains installed fork' 'hc 0.1.23-followcat.2' "$("$bin/hc" --version)"
+_assert_exit 'hc: native helper must refuse an archive without its checksum' 1 "$(
+  TEST_HC_FORK_TAG=0.1.24-followcat.1 TEST_HC_FORK_NO_CHECKSUM=1 _fork install >/dev/null 2>&1
+  echo $?
+)"
+_assert_eq 'hc: absent fork checksum retains installed fork' 'hc 0.1.23-followcat.2' "$("$bin/hc" --version)"
+TEST_HC_FORK_TAG=0.1.24-followcat.1 TEST_HC_FORK_VERSION=0.1.24-followcat.2 _fork install >/dev/null 2>&1
+_assert_eq 'hc: unselected staged fork is never published' 'hc 0.1.23-followcat.2' "$("$bin/hc" --version)"
+TEST_HC_MANIFEST=$fixture/core-older.json _hook hc "$fixture/core-older.tar.gz" install >/dev/null 2>&1
+_assert_eq 'hc: lower official base cannot roll back installed fork' 'hc 0.1.23-followcat.2' "$("$bin/hc" --version)"
+# Restore the scratch fixture to the official feed for subsequent Mac and
+# client tests. Uninstallation here only touches the invocation-owned root.
+_fork uninstall || exit 1
+_hook hc "$fixture/hc.tar.gz" install || exit 1
+
+echo '=== activate the verified Core through ds ==='
 _test_load_dot_merge_api || exit 1
 cat >"$bin/ds" <<'EOF'
 #!/usr/bin/env bash
 if [[ $* == --help ]]; then
-  [[ ${TEST_HC_DS_OLD:-0} == 1 ]] || echo '--restart-older BINARY'
+  if [[ ${TEST_HC_DS_OLD:-0} != 1 ]]; then
+    echo '--restart-older BINARY'
+    [[ ${TEST_HC_DS_NO_SWITCH:-0} == 1 ]] || echo '--switch-channel'
+  fi
   exit 0
 fi
 printf '%s\n' "$@" >>"$TEST_HC_RESTART_CALLS"
@@ -252,7 +532,7 @@ _restart_merge() (
   uname() {
     case $1 in
       -s) printf '%s\n' Linux ;;
-      -m) printf '%s\n' "${TEST_HC_ARCH:-x86_64}" ;;
+      -m) printf '%s\n' "${TEST_HC_ARCH:-aarch64}" ;;
       *) return 1 ;;
     esac
   }
@@ -280,15 +560,35 @@ _assert_exit 'activation: Santa refusal skips ds' 0 "$(
 )"
 _assert_file_missing 'activation: Santa refusal never calls ds' "$TEST_HC_RESTART_CALLS"
 rm "$tools/refuse"
-cp "$hooks/hc-stack-build.lock" "$fixture/activation.lock"
-sed 's/^hc linux-x86_64 .*/hc linux-x86_64 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/' \
-  "$fixture/activation.lock" >"$hooks/hc-stack-build.lock"
+receipt=${alias_target%/*}/.verified-$(_sha "$alias_target" | awk '{print $1}')
+mv "$receipt" "$fixture/activation.receipt"
 _assert_exit 'activation: retained or unverified binary skips ds' 0 "$(
-  SHDEPS_RELEASE_DIR=$fixture/absent _restart_merge
+  _restart_merge
   echo $?
 )"
-_assert_file_missing 'activation: unavailable pin never calls ds' "$TEST_HC_RESTART_CALLS"
-cp "$fixture/activation.lock" "$hooks/hc-stack-build.lock"
+_assert_file_missing 'activation: missing verification receipt never calls ds' "$TEST_HC_RESTART_CALLS"
+mv "$fixture/activation.receipt" "$receipt"
+_assert_exit 'activation: retained official binary skips automatic fork selection' 0 "$(
+  TEST_HC_ARCH=x86_64 _restart_merge
+  echo $?
+)"
+_assert_file_missing 'activation: other selected channel cannot start ds' "$TEST_HC_RESTART_CALLS"
+# Retaining a receipt for other executable bytes must not authorize execution
+# of the path or even an attempt at a handoff.
+mv "$alias_target" "$fixture/activation-verified"
+cat >"$alias_target" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' executed >"$HOME/unverified-ran"
+printf 'hc 0.1.23\n'
+EOF
+chmod +x "$alias_target"
+_assert_exit 'activation: executable whose digest has no receipt skips ds' 0 "$(
+  _restart_merge
+  echo $?
+)"
+_assert_file_missing 'activation: unverified executable is never run' "$home/unverified-ran"
+_assert_file_missing 'activation: wrong executable digest never calls ds' "$TEST_HC_RESTART_CALLS"
+mv -f "$fixture/activation-verified" "$alias_target"
 mv "$bin/hc" "$bin/hc-managed"
 cp "$alias_target" "$bin/hc"
 _assert_exit 'activation: unmanaged command skips ds' 0 "$(
@@ -303,6 +603,13 @@ _assert_exit 'activation: exact selected release delegated to ds' 0 "$(
   echo $?
 )"
 _assert_file_content 'activation: only managed binary passed to ds' \
+  "$(printf '%s\n' --mux hc --restart-older "$alias_target" --switch-channel)" "$TEST_HC_RESTART_CALLS"
+rm "$TEST_HC_RESTART_CALLS"
+_assert_exit 'activation: old ds can still reconcile official release' 0 "$(
+  TEST_HC_DS_NO_SWITCH=1 _restart_merge
+  echo $?
+)"
+_assert_file_content 'activation: old ds does not receive unknown option' \
   "$(printf '%s\n' --mux hc --restart-older "$alias_target")" "$TEST_HC_RESTART_CALLS"
 rm "$TEST_HC_RESTART_CALLS"
 _assert_exit 'activation: handoff failure reported to Dot' 1 "$(
@@ -310,7 +617,27 @@ _assert_exit 'activation: handoff failure reported to Dot' 1 "$(
   echo $?
 )"
 _assert_file_content 'activation: failure did not retry or force stop' \
-  "$(printf '%s\n' --mux hc --restart-older "$alias_target")" "$TEST_HC_RESTART_CALLS"
+  "$(printf '%s\n' --mux hc --restart-older "$alias_target" --switch-channel)" "$TEST_HC_RESTART_CALLS"
+rm "$TEST_HC_RESTART_CALLS"
+_fork install || exit 1
+_assert_exit 'activation: retained fork skips selection of official channel' 0 "$(
+  TEST_HC_ARCH=x86_64 DOTFILES_HC_CHANNEL=official _restart_merge
+  echo $?
+)"
+_assert_file_missing 'activation: retained fork never changes opposite channel' "$TEST_HC_RESTART_CALLS"
+_assert_exit 'activation: older ds cannot activate fork' 1 "$(
+  TEST_HC_ARCH=x86_64 TEST_HC_DS_NO_SWITCH=1 _restart_merge 2>/dev/null
+  echo $?
+)"
+_assert_file_missing 'activation: older ds never receives fork switch' "$TEST_HC_RESTART_CALLS"
+_assert_exit 'activation: verified selected fork delegated to ds' 0 "$(
+  TEST_HC_ARCH=x86_64 _restart_merge
+  echo $?
+)"
+_assert_file_content 'activation: fork at same stable path may switch channel' \
+  "$(printf '%s\n' --mux hc --restart-older "$alias_target" --switch-channel)" "$TEST_HC_RESTART_CALLS"
+_fork uninstall || exit 1
+_hook hc "$fixture/hc.tar.gz" install || exit 1
 unset TEST_HC_RESTART_CALLS
 
 cp "$hooks/hc-stack-build.lock" "$fixture/official.lock"
@@ -782,6 +1109,15 @@ _doctor() (
   unset TERMUX_VERSION ANDROID_ROOT PREFIX
   [[ ${OSTYPE:-} != linux-android* ]] || OSTYPE=linux-gnu
   [[ -z ${TEST_HC_OSTYPE:-} ]] || OSTYPE=$TEST_HC_OSTYPE
+  # Report the platform selected by the Core fixture, independent of the test host.
+  # shellcheck disable=SC2329
+  uname() {
+    case $1 in
+      -s) printf '%s\n' Linux ;;
+      -m) printf '%s\n' "${TEST_HC_ARCH:-aarch64}" ;;
+      *) return 1 ;;
+    esac
+  }
   # Fixture commands implement no server operations.
   # shellcheck disable=SC2329
   dot_doctor_run_bounded() {
@@ -794,7 +1130,11 @@ _doctor() (
   cat "$DOT_DOCTOR_RESULT_FILE"
 )
 doctor_output=$(_doctor)
-_assert_contains 'doctor finds the pinned Core executable' 'hc executable' "$doctor_output"
+_assert_contains 'doctor finds the verified Core executable' $'ok\thc executable' "$doctor_output"
+_assert_contains 'doctor reports retained official release on default followcat platform' \
+  $'warn\thc selected channel differs from the installed release' "$(TEST_HC_ARCH=x86_64 _doctor)"
+_assert_contains 'doctor recognizes deliberate official channel override' \
+  $'ok\thc executable' "$(TEST_HC_ARCH=x86_64 DOTFILES_HC_CHANNEL=official _doctor)"
 _assert_contains 'doctor finds the matching remote executable' $'ok\therdr-core remote command' "$doctor_output"
 rm "$bin/herdr-core"
 _assert_contains 'doctor reports missing remote executable' 'herdr-core remote command does not match hc' "$(_doctor)"

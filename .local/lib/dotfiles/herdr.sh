@@ -129,14 +129,63 @@ _hc_release_pin() {
   [[ $HC_ARCHIVE_SHA =~ ^[0-9a-f]{64}$ && $HC_BINARY_SHA =~ ^[0-9a-f]{64}$ ]]
 }
 
-_hc_sha_matches() {
+_hc_sha() {
   local actual
   if command -v sha256sum >/dev/null 2>&1; then
     actual=$(sha256sum <"$1") || return
   else
     actual=$(shasum -a 256 <"$1") || return
   fi
-  [[ ${actual%%[[:space:]]*} == "$2" ]]
+  printf '%s\n' "${actual%%[[:space:]]*}"
+}
+
+_hc_sha_matches() {
+  local actual
+  actual=$(_hc_sha "$1") || return
+  [[ $actual == "$2" ]]
+}
+
+# Followcat currently publishes only Linux x86-64. Native Core on other
+# supported platforms follows the official release feed.
+_hc_core_channel() {
+  if [[ $1 == linux-x86_64 ]]; then
+    REPLY=${DOTFILES_HC_CHANNEL:-followcat}
+  else
+    REPLY=${DOTFILES_HC_CHANNEL:-official}
+  fi
+  [[ $REPLY == official || ($REPLY == followcat && $1 == linux-x86_64) ]]
+}
+
+_hc_core_version_valid() {
+  [[ $1 =~ ^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-followcat\.[1-9][0-9]{0,8})?$ ]]
+}
+
+# Read the receipt attached to the exact installed bytes. Publish a receipt
+# before replacing the executable, so an interrupted update can identify
+# either the old or the new binary without guessing its provenance.
+_hc_core_verified() {
+  local binary=$1 receipt sha name version archive extra root marker
+  [[ -f $binary && ! -L $binary && -O $binary && -x $binary ]] || return 1
+  root=${binary%/*}
+  marker=$root/.dotfiles-hc-build
+  [[ -d $root && ! -L $root && -O $root && -f $marker && ! -L $marker &&
+    -O $marker && $(<"$marker") == hc ]] || return 1
+  sha=$(_hc_sha "$binary") || return
+  [[ $sha =~ ^[0-9a-f]{64}$ ]] || return 1
+  receipt=$root/.verified-$sha
+  [[ -f $receipt && ! -L $receipt && -O $receipt ]] || return 1
+  read -r name version archive extra <"$receipt" || return
+  [[ $name == hc && -z $extra ]] && _hc_core_version_valid "$version" || return 1
+  if [[ $version == *-followcat.* ]]; then
+    [[ $archive == - ]] || return 1
+  else
+    [[ $archive =~ ^[0-9a-f]{64}$ ]] || return 1
+  fi
+  REPLY=$version
+  # The native fork helper owns archive verification. For official releases
+  # the receipt also remembers the exact manifest digest.
+  # shellcheck disable=SC2034
+  HC_VERIFIED_ARCHIVE=$archive
 }
 
 # Resolve the key profile and CLI from one installed Termnav release. An

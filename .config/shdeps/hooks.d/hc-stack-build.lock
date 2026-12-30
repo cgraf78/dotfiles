@@ -1,13 +1,9 @@
-# Archive and extracted executable SHA-256 from the pinned verified releases.
+# Archive and extracted executable SHA-256 from the pinned verified hc-tui release.
+# Core itself follows the selected release channel through Shdeps.
 # name    version
-hc 0.1.23
 hc-tui 0.1.67+cgraf78.nav.1
 hc-tui source cgraf78/hc-tui-builds v0.1.67-nav.1
 # name    target         archive sha256                                                   executable sha256
-hc linux-aarch64 7ea2d4a3ed1d5b8b93331f72666aabf6e219dc73c1791a84ab4ff4a6ef93483d 87417ce9148f3d6fe9e9da0db11e8f43281d5b4e7ec499cb23a940b16d203054
-hc linux-x86_64 c2779a183d8dae5183e08a3492b7fcb24e95d5da26386428365a884a9c02066d 10efdba04b80f46be9c13a68fc28f9293084456f778f60c49f1ed0e4e6eedbee
-hc macos-aarch64 42627cb9328d181b80aaa82f64e4f404fd7df12f9f8c723269d7208d5ea76d09 afd6f11c0ba7cc84ed69b5dd4eced3d997d72e8db2ed527b8bacc1fa5064f66d
-hc macos-x86_64 e0fb56a1ed6209bfff082ad78344e2b5847fbe3122db55df355d5bbb4c2a8e33 0827660faee1324331b96013bdf6f9aed57b5e802fd9d344ab5933c9230c0f2a
 hc-tui linux-aarch64 ae50337d08075e40b80cd93da88c9287314ff624bb5e9871b5e00d4112ccc06d 198543bfdfe68a7efd9c0273e3f7d8d5a7a2eb6929ab8ab862c845457afc9b06
 hc-tui linux-x86_64 9af12597d81d28bf76d8e85eb5028871a7808c1c5159c61c6d0515aa8ca7925c 47dd013af93ab0a4dcd3711be0493a55a8ff38eb151fa9c7b5436f4988d057f6
 hc-tui macos-aarch64 149eda8dc1d9500a2409264d7b19aef02883539bc158fac94c169e5190e2625a fe8d6e621f867005fd70ad86f23858b008a5b10e52c3d3442d0924cd217a4a60
