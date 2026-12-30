@@ -791,6 +791,8 @@ class LeafStyleTest(InterruptibleTest):
         for name in ("client-attached", "client-focus-in", "client-session-changed"):
             with self.subTest(starts=name):
                 self.assertIn("termnav tmux focus watch", self.hook(name))
+        # A client that only switches has a publisher, or none while unfocused.
+        self.assertIn("#{==:#{client_last_session},}", self.hook("client-session-changed"))
         self.assertIn("termnav tmux focus stop", stop_hooks)
         self.assertIn("termnav tmux focus sync", sync_hooks)
         self.assertIn("#{!=:#{@termnav_client_unfocused},}", sync_hooks)
