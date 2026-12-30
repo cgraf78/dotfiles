@@ -458,6 +458,7 @@ cat >"$fixture/v2.toml" <<'EOF'
 # termnav-hc-native-tabs-v1
 # termnav-hc-profile-v2
 ui.show_terminal_id = true
+
 [keys]
 detach = ["prefix+d", "prefix+q"]
 EOF
@@ -553,6 +554,144 @@ _assert_exit 'patched migration preserves customized v2 settings' 0 "$(
   cmp -s "$conf" "$fixture/customized.toml"
   echo $?
 )"
+
+# The tested preferences are one compatible profile contribution. An exact
+# stock profile may move between supported releases and navigation variants;
+# user edits anywhere in either shape remain owned by the client.
+cp "$fixture/expected-v2.toml" "$conf"
+TEST_HC_TUI_VERSION=0.1.65 _merge >/dev/null || exit 1
+_assert_exit 'older compatible client keeps the undecorated stock profile' 0 "$(
+  cmp -s "$conf" "$fixture/expected-v2.toml"
+  echo $?
+)"
+TEST_HC_TUI_VERSION=0.1.66 _merge >/dev/null || exit 1
+cat >"$fixture/preferences.toml" <<'EOF'
+ui.tab_status_indicators = true
+ui.show_agent_labels_on_pane_borders = true
+ui.fold_idle_agents = true
+ui.sidebar_collapsed_mode = "rail"
+ui.compact_sidebar = true
+ui.sidebar_search_bar = true
+ui.space_identity_marks = "letter"
+
+[keys]
+toggle_split_direction = "prefix+f"
+EOF
+# Build the expected output from the unmodified fixture and the exact new
+# lines, independently of the production renderer.
+_with_preferences() {
+  awk -v preferences="$fixture/preferences.toml" '
+    $0 == "[keys]" { while ((getline line < preferences) > 0) print line; close(preferences); next }
+    { print }
+  ' "$1"
+}
+_with_preferences "$fixture/expected-v2.toml" >"$fixture/expected-preferences.toml"
+_assert_exit '0.1.66 stock upgrade enables the exact new preferences' 0 "$(
+  cmp -s "$conf" "$fixture/expected-preferences.toml"
+  echo $?
+)"
+before_inode=$(ls -di "$conf")
+TEST_HC_TUI_VERSION=0.1.67 _merge >/dev/null || exit 1
+_assert_eq 'preference sync leaves an already-current file inode intact' "$before_inode" "$(ls -di "$conf")"
+
+TEST_HC_TUI_VERSION=0.1.67+cgraf78.nav.1 _merge >/dev/null || exit 1
+_with_preferences "$fixture/expected-navigation.toml" >"$fixture/expected-full-profile.toml"
+_assert_exit 'patched client keeps both the new preferences and navigation' 0 "$(
+  cmp -s "$conf" "$fixture/expected-full-profile.toml"
+  echo $?
+)"
+rm "$conf"
+TEST_HC_TUI_VERSION=0.1.67+cgraf78.nav.1 _merge >/dev/null || exit 1
+_assert_exit 'fresh compatible patched seed matches the migrated profile' 0 "$(
+  cmp -s "$conf" "$fixture/expected-full-profile.toml"
+  echo $?
+)"
+TEST_HC_TUI_VERSION=0.1.65+cgraf78.nav.1 _merge >/dev/null || exit 1
+_assert_exit 'older patched rollback removes preferences while retaining navigation' 0 "$(
+  cmp -s "$conf" "$fixture/expected-navigation.toml"
+  echo $?
+)"
+TEST_HC_TUI_VERSION=0.1.67 _merge >/dev/null || exit 1
+_assert_exit 'official upgrade applies preferences and drops unsupported navigation' 0 "$(
+  cmp -s "$conf" "$fixture/expected-preferences.toml"
+  echo $?
+)"
+TEST_HC_TUI_VERSION=0.1.67+cgraf78.nav.1 _merge >/dev/null || exit 1
+TEST_HC_TUI_VERSION=0.1.65 _merge >/dev/null || exit 1
+_assert_exit 'older official rollback removes both incompatible contributions' 0 "$(
+  cmp -s "$conf" "$fixture/expected-v2.toml"
+  echo $?
+)"
+cp "$fixture/original-stock.toml" "$conf"
+TEST_HC_TUI_VERSION=0.1.67+cgraf78.nav.1 _merge >/dev/null || exit 1
+_assert_exit 'historical v1 upgrades through v2 to the new profile' 0 "$(
+  cmp -s "$conf" "$fixture/expected-full-profile.toml"
+  echo $?
+)"
+TEST_HC_TUI_VERSION=unknown _merge >/dev/null || exit 1
+_assert_exit 'unrecognized installed version keeps the existing profile' 0 "$(
+  cmp -s "$conf" "$fixture/expected-full-profile.toml"
+  echo $?
+)"
+mv "$fixture/navigation.toml" "$fixture/navigation.saved"
+TEST_HC_TUI_VERSION=0.1.65 _merge >/dev/null || exit 1
+_assert_exit 'missing navigation asset preserves existing navigation and preferences' 0 "$(
+  cmp -s "$conf" "$fixture/expected-full-profile.toml"
+  echo $?
+)"
+rm "$conf"
+TEST_HC_TUI_VERSION=0.1.67+cgraf78.nav.1 _merge >/dev/null || exit 1
+_assert_exit 'fresh seed with no navigation asset still gets compatible preferences' 0 "$(
+  cmp -s "$conf" "$fixture/expected-preferences.toml"
+  echo $?
+)"
+mv "$fixture/navigation.saved" "$fixture/navigation.toml"
+TEST_HC_TUI_VERSION=0.1.67+cgraf78.nav.1 _merge >/dev/null || exit 1
+_assert_exit 'navigation becomes available without duplicating preferences' 0 "$(
+  cmp -s "$conf" "$fixture/expected-full-profile.toml"
+  echo $?
+)"
+sed 's/ui.fold_idle_agents = true/ui.fold_idle_agents = false/' "$conf" >"$fixture/customized.toml"
+cp "$fixture/customized.toml" "$conf"
+TEST_HC_TUI_VERSION=0.1.65 _merge >/dev/null || exit 1
+_assert_exit 'edited preference stays user-owned even on rollback' 0 "$(
+  cmp -s "$conf" "$fixture/customized.toml"
+  echo $?
+)"
+sed 's/toggle_split_direction = "prefix+f"/toggle_split_direction = "prefix+shift+f"/' \
+  "$fixture/expected-full-profile.toml" >"$fixture/customized.toml"
+cp "$fixture/customized.toml" "$conf"
+TEST_HC_TUI_VERSION=0.1.67 _merge >/dev/null || exit 1
+_assert_exit 'edited split key stays user-owned' 0 "$(
+  cmp -s "$conf" "$fixture/customized.toml"
+  echo $?
+)"
+sed 's/panel_bg = "#10243A"/panel_bg = "#998877"/' "$fixture/expected-v2.toml" >"$fixture/customized.toml"
+cp "$fixture/customized.toml" "$conf"
+TEST_HC_TUI_VERSION=0.1.67+cgraf78.nav.1 _merge >/dev/null || exit 1
+_assert_exit 'new defaults do not adopt a customized older profile' 0 "$(
+  cmp -s "$conf" "$fixture/customized.toml"
+  echo $?
+)"
+rm "$conf"
+sed 's/prefix+d/prefix+f/' "$fixture/v2.toml" >"$fixture/profile.toml"
+TEST_HC_TUI_VERSION=0.1.67 _merge >/dev/null || exit 1
+_assert_not_contains 'provider chord conflict does not add the new split binding' 'toggle_split_direction' "$(cat "$conf")"
+_assert_contains 'provider chord is retained' 'detach = ["prefix+f", "prefix+q"]' "$(cat "$conf")"
+cp "$fixture/v2.toml" "$fixture/profile.toml"
+cp "$fixture/navigation.toml" "$fixture/navigation.saved"
+sed 's/key = "ctrl+h"/key = "prefix+f"/' "$fixture/navigation.saved" >"$fixture/navigation.toml"
+rm "$conf"
+TEST_HC_TUI_VERSION=0.1.67+cgraf78.nav.1 _merge >/dev/null || exit 1
+_assert_not_contains 'active navigation chord conflict omits new split binding' 'toggle_split_direction' "$(cat "$conf")"
+_assert_contains 'active navigation chord is retained' 'key = "prefix+f"' "$(cat "$conf")"
+rm "$conf"
+TEST_HC_TUI_VERSION=0.1.67 _merge >/dev/null || exit 1
+_assert_exit 'unused navigation chord does not block official profile preferences' 0 "$(
+  cmp -s "$conf" "$fixture/expected-preferences.toml"
+  echo $?
+)"
+mv "$fixture/navigation.saved" "$fixture/navigation.toml"
 printf 'onboarding = true\n' >"$conf"
 
 _doctor() (
