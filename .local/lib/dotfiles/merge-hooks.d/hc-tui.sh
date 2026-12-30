@@ -2,10 +2,29 @@
 dot_hook_source merge-hooks.d/lib/compat.sh || return
 dot_hook_source herdr.sh || return
 
+_hc_core_preferences() {
+  printf '%s\n' 'history_mb = 16'
+}
+
+_hc_tui_preferences() {
+  printf '%s\n' 'ui.prompt_new_tab_name = false' \
+    'advanced.attach_history_lines = 10000' 'advanced.scrollback_limit_bytes = 20000000'
+}
+
 _hc_tui_initial_ui() {
   printf '%s\n' 'onboarding = false' 'ui.sidebar_start_collapsed = true' \
     'ui.agent_panel_sort = "priority"' 'ui.status_indicators = "symbols"' \
     'ui.pane_borders = "always"' 'ui.toast.delivery = "herdr"' ''
+}
+
+# Both the historical initial prefix and the prefix with the explicitly
+# managed preferences remain stock. A customized profile keeps its other
+# settings, bindings, theme, and formatting under native Settings ownership.
+_hc_tui_stock_prefix() {
+  local prefix initial
+  prefix=$(printf '%s' "$1" | sed '/^[[:space:]]*$/d') || return
+  initial=$(_hc_tui_initial_ui | sed '/^[[:space:]]*$/d') || return
+  [[ $prefix == "$initial" || $prefix == "$(_hc_tui_preferences)"$'\n'"$initial" ]]
 }
 
 _hc_tui_initial_theme() {
@@ -59,7 +78,7 @@ _hc_tui_upgrade_initial_profile() (
   local LC_ALL=C
   grep -Fqx -- '# termnav-hc-profile-v2' "$profile" || return 0
   [[ -f $config && -O $config && ! -L $config && ! -L ${config%/*} ]] || return 0
-  [[ ! $config -ef ${config%/*/*}/herdr/config.toml ]] || return 0
+  [[ ! $config -ef ${config%/*/*}/herdr/config.toml && ! $config -ef ${config%/*/*}/herdr-core/config.toml ]] || return 0
   generation=$(dot_file_generation "$config") || return
   # Read the whole text with its final newlines intact. A NUL would be an
   # invalid TOML file; leave that file to the owner's Settings interface.
@@ -83,8 +102,9 @@ _hc_tui_upgrade_initial_profile() (
   # compatibility migration, not a general config merge.
   [[ ${digest%% *} == ebb259c0cb62125020eb3d0ca6430874686e2b5235c2d22467c5917050a811d1 ]] || return 0
   suffix=${tail#"$old"}
-  [[ $(printf '%s' "$prefix" | sed '/^[[:space:]]*$/d') == "$(_hc_tui_initial_ui | sed '/^[[:space:]]*$/d')" &&
-    $(printf '%s' "$suffix" | sed '/^[[:space:]]*$/d') == "$(_hc_tui_initial_theme | sed '/^[[:space:]]*$/d')" ]] || return 0
+  _hc_tui_stock_prefix "$prefix" &&
+    [[
+      $(printf '%s' "$suffix" | sed '/^[[:space:]]*$/d') == "$(_hc_tui_initial_theme | sed '/^[[:space:]]*$/d')" ]] || return 0
   umask 077
   dot_sibling_tmp_for "$config" || return
   temporary=$REPLY
@@ -101,10 +121,10 @@ _hc_tui_navigation_supported() {
 }
 
 _hc_tui_sync_stock_config() (
-  local config=$1 stock=$2 preferred=$3 selected=$4 keys=$5 enabled=$6
+  local config=$1 stock=$2 preferred=$3 selected=$4 keys=$5 enabled=$6 managed=$7
   local generation contents='' matched prefix suffix candidate temporary
   [[ -f $config && -O $config && ! -L $config && ! -L ${config%/*} ]] || return 0
-  [[ ! $config -ef ${config%/*/*}/herdr/config.toml ]] || return 0
+  [[ ! $config -ef ${config%/*/*}/herdr/config.toml && ! $config -ef ${config%/*/*}/herdr-core/config.toml ]] || return 0
   generation=$(dot_file_generation "$config") || return
   # Match both complete stock profile shapes. An edited preference or binding
   # belongs to Settings. The original prefix and theme blank lines survive.
@@ -123,8 +143,12 @@ _hc_tui_sync_stock_config() (
   fi
   # If a navigation asset is absent or changed, an unrecognized suffix fails
   # the stock comparison. Never strip a binding we cannot identify exactly.
-  [[ $(printf '%s' "$prefix" | sed '/^[[:space:]]*$/d') == "$(_hc_tui_initial_ui | sed '/^[[:space:]]*$/d')" &&
-    $(printf '%s' "$suffix" | sed '/^[[:space:]]*$/d') == "$(_hc_tui_initial_theme | sed '/^[[:space:]]*$/d')" ]] || return 0
+  _hc_tui_stock_prefix "$prefix" &&
+    [[
+      $(printf '%s' "$suffix" | sed '/^[[:space:]]*$/d') == "$(_hc_tui_initial_theme | sed '/^[[:space:]]*$/d')" ]] || return 0
+  if [[ $managed == true && $(printf '%s' "$prefix" | sed '/^[[:space:]]*$/d') == "$(_hc_tui_initial_ui | sed '/^[[:space:]]*$/d')" ]]; then
+    prefix="$(_hc_tui_preferences)"$'\n'"$prefix"
+  fi
   candidate=$prefix$selected
   [[ $enabled == false ]] || candidate+=$keys
   candidate+=$suffix
@@ -177,6 +201,7 @@ _hc_warn_refused() {
 }
 
 _hc_tui_sync_config() (
+  local managed=$1
   _hc_program hc-tui || return 0
   # The configuration depends on its version, and asking it starts it.
   _santa_allows "$REPLY" || return 0
@@ -190,6 +215,12 @@ _hc_tui_sync_config() (
   _hc_tui_profile_supported "$profile" "$reported" || return 0
   IFS= read -r -d '' stock <"$profile" && return 1
   [[ -n $stock ]] || return 1
+  # If a future provider asset defines one of our managed values, let the
+  # keyed merge handle it instead of introducing a duplicate TOML field.
+  if [[ $stock =~ (prompt_new_tab_name|attach_history_lines|scrollback_limit_bytes|scrollback_lines) ]]; then
+    [[ ! -e $config && ! -L $config ]] || return 0
+    managed=false
+  fi
   selected=$stock
   if _hc_tui_preferred_profile "$stock" "$rotation_chord"; then
     preferred=$REPLY
@@ -214,7 +245,7 @@ _hc_tui_sync_config() (
   # Settings owns every other existing file.
   if [[ -e $config || -L $config ]]; then
     _hc_tui_upgrade_initial_profile "$config" "$profile" || return
-    _hc_tui_sync_stock_config "$config" "$stock" "$preferred" "$selected" "$keys" "$enabled" || return
+    _hc_tui_sync_stock_config "$config" "$stock" "$preferred" "$selected" "$keys" "$enabled" "$managed" || return
     return
   fi
   [[ ! -L ${config%/*} ]] || return 1
@@ -226,7 +257,10 @@ _hc_tui_sync_config() (
   temporary=$REPLY
   trap 'rm -f -- "$temporary"' EXIT
   # This is a complete initial profile, with no legacy dispatch or plugins.
-  _hc_tui_initial_ui >"$temporary" || return
+  if [[ $managed == true ]]; then
+    _hc_tui_preferences >"$temporary" || return
+  fi
+  _hc_tui_initial_ui >>"$temporary" || return
   printf '%s' "$selected" >>"$temporary" || return
   if [[ $enabled == true ]]; then
     printf '%s' "$keys" >>"$temporary" || return
@@ -236,21 +270,91 @@ _hc_tui_sync_config() (
   dot_hook_log '  Core TUI configuration initialized'
 )
 
+# Merge the selected scalars into a user-owned document. The editor uses a
+# real TOML parser to validate each minimal edit; generation-checked
+# publication protects concurrent Settings saves. Fresh configurations can
+# be seeded directly, including on a base-only host without modern Python.
+_hc_merge_preferences() (
+  local config=$1 preferences=$2 generation temporary editor legacy other
+  legacy=${config%/*/*}/herdr/config.toml
+  other=${config%/*/*}/hc-tui/config.toml
+  [[ $config != "$other" ]] || other=${config%/*/*}/herdr-core/config.toml
+  [[ ! -L ${config%/*} && ! -L $config && ! $config -ef $legacy && ! $config -ef $other ]] || return 0
+  umask 077
+  mkdir -p -- "${config%/*}" || return
+  [[ -O ${config%/*} && ! -L ${config%/*} ]] || return 0
+  generation=$(dot_file_generation "$config") || return
+  dot_sibling_tmp_for "$config" || return
+  temporary=$REPLY
+  trap 'rm -f -- "$temporary"' EXIT
+  if [[ -f $config && -O $config && ! -L $config ]]; then
+    # All managed development hosts have Python 3.11+. Preserve customized
+    # base-only files if the stdlib parser isn't available.
+    if ! python3 -I -S -c 'import tomllib' >/dev/null 2>&1; then
+      if [[ $(<"$config") == "$preferences" || $(<"$config") == "$preferences"$'\n'* ]]; then
+        return 0
+      fi
+      dot_hook_warn "  HC settings: Python 3.11+ required to merge ${config##*/}; preserving existing configuration"
+      return 0
+    fi
+    dot_hook_file merge-hooks.d/lib/hc-settings.py || return
+    editor=$REPLY
+    python3 -I -S "$editor" "$config" "$preferences" >"$temporary" || {
+      dot_hook_warn "  HC settings: cannot safely update $config; preserving existing configuration"
+      return 1
+    }
+    dot_config_files_equal "$config" "$temporary" && return 0
+  elif [[ ! -e $config && ! -L $config ]]; then
+    printf '%s\n' "$preferences" >"$temporary" || return
+  else
+    return 0
+  fi
+  dot_commit_tmp_if_generation "$temporary" "$config" "$generation" || return
+  dot_hook_log "  Managed ${config%/*} preferences synchronized"
+)
+
+_hc_core_sync_preferences() (
+  local binary
+  _hc_program hc || return 0
+  binary=$REPLY
+  [[ $binary == /*/herdrdev/herdr-core/herdr-core ]] && _hc_core_verified "$binary" || return 0
+  dot_xdg_path config herdr-core/config.toml || return
+  _hc_merge_preferences "$REPLY" "$(_hc_core_preferences)"
+)
+
+_hc_tui_sync_preferences() (
+  dot_xdg_path config hc-tui/config.toml || return
+  # Preserve the existing provider/profile initialization gate on fresh hosts.
+  [[ -f $REPLY ]] || return 0
+  _hc_merge_preferences "$REPLY" "$(_hc_tui_preferences)"
+)
+
+# Return the effective managed client payload; independent installations
+# never acquire Dotfiles-owned preferences or live activation approval.
+_hc_tui_payload() {
+  local public launcher binary root
+  public=$(type -P hc-tui) || return
+  launcher=$(readlink "$public") || return
+  [[ $launcher == /*/followcat/hc-tui/launch && -f $launcher && ! -L $launcher && -O $launcher && -x $launcher ]] || return 1
+  root=${launcher%/*}
+  binary=$root/hc-tui
+  [[ -d $root && ! -L $root && -O $root && -f $root/.dotfiles-hc-build && ! -L $root/.dotfiles-hc-build &&
+    $(<"$root/.dotfiles-hc-build") == hc-tui && -f $binary && ! -L $binary && -O $binary && -x $binary ]] || return 1
+  REPLY=$binary
+}
+
 # Publish the verified installed bytes after configuration convergence. A
 # hard link lets existing clients detect approval without scanning processes
 # or signalling old executables, and keeps approved bytes available during
 # graceful detach even if another update replaces the ordinary entry point.
 _hc_tui_activate() (
   [[ ${DOTFILES_KEEP_SESSIONS:-0} != 1 ]] || return 0
-  local target=$1 public launcher binary root active stage reported
+  local target=$1 public binary root active stage reported
   public=$(type -P hc-tui) || return 0
-  launcher=$(readlink "$public") || return 0
-  [[ $launcher == /*/followcat/hc-tui/launch && -f $launcher && ! -L $launcher && -O $launcher && -x $launcher ]] || return 0
-  root=${launcher%/*}
-  binary=$root/hc-tui
+  _hc_tui_payload || return 0
+  binary=$REPLY
+  root=${binary%/*}
   active=$root/active/hc-tui
-  [[ -d $root && ! -L $root && -O $root && -f $root/.dotfiles-hc-build && ! -L $root/.dotfiles-hc-build &&
-    $(<"$root/.dotfiles-hc-build") == hc-tui && -f $binary && ! -L $binary && -O $binary && -x $binary ]] || return 0
   [[ ! -L ${active%/*} && ! -L $active && ! -d $active ]] || return 1
   [[ ! -f $active || ! $active -ef $binary ]] || return 0
   _hc_release_pin hc-tui "$target" "$HOME/.config/shdeps/hooks.d/hc-stack-build.lock" || return 0
@@ -277,8 +381,15 @@ _hc_tui_activate() (
 
 merge() (
   _herdr_target || return 0
-  local target=$REPLY
+  local target=$REPLY managed=false core_status=0
   _hc_warn_refused
-  _hc_tui_sync_config || return
-  _hc_tui_activate "$target"
+  _hc_tui_payload && managed=true
+  # A bad native Core config must not block an independent client update.
+  _hc_core_sync_preferences || core_status=$?
+  _hc_tui_sync_config "$managed" || return
+  if [[ $managed == true ]]; then
+    _hc_tui_sync_preferences || return
+  fi
+  _hc_tui_activate "$target" || return
+  return "$core_status"
 )

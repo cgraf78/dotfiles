@@ -744,6 +744,10 @@ _merge() (
   fi
   # shellcheck source=/dev/null
   . "$source_home/.local/lib/dotfiles/merge-hooks.d/hc-tui.sh" || return
+  if [[ ${TEST_HC_PREFERENCE_COMMIT_FAIL:-0} == 1 ]]; then
+    # shellcheck disable=SC2329
+    dot_commit_tmp_if_generation() { return 1; }
+  fi
   merge
 )
 if [[ $hardlinks == true ]]; then
@@ -803,6 +807,10 @@ _assert_exit 'profile initialization succeeds' 0 "$(
 _assert_contains 'seed contains independent UI defaults' 'ui.sidebar_start_collapsed = true' "$(cat "$conf")"
 _assert_contains 'seed enables native Core TUI notifications' 'ui.toast.delivery = "herdr"' "$(cat "$conf")"
 _assert_contains 'seed includes the Termnav Core profile' 'detach = ["prefix+d", "prefix+q"]' "$(cat "$conf")"
+managed_preferences=$'ui.prompt_new_tab_name = false\nadvanced.attach_history_lines = 10000\nadvanced.scrollback_limit_bytes = 20000000'
+_assert_eq 'initial Core TUI receives the managed preferences' "$managed_preferences" "$(head -n 3 "$conf")"
+core_config=$fixture/xdg/herdr-core/config.toml
+_assert_file_content 'initial Core gets managed history budget' 'history_mb = 16' "$core_config"
 cat >"$fixture/attach" <<'EOF'
 #!/usr/bin/env bash
 [[ $1 == --hc && ${2##*/} == hc-tui && -x $2 ]] || exit 1
@@ -863,7 +871,115 @@ _assert_exit 'second merge respects client settings' 0 "$(
   _merge >/dev/null
   echo $?
 )"
-_assert_eq 'client settings retained byte for byte' 'onboarding = true' "$(cat "$conf")"
+if python3 -I -S -c 'import tomllib' >/dev/null 2>&1; then
+  _assert_eq 'customized client gains only managed values' "$managed_preferences"$'\nonboarding = true' "$(cat "$conf")"
+  cat >"$conf" <<'EOF'
+# Existing user preferences
+onboarding = true
+ui = { prompt_new_tab_name = true, compact_sidebar = true, toast = { delivery = "herdr" } }
+[advanced] # preserve this comment
+attach_history_lines = 5000 # local comment
+scrollback_lines = 10_000_000
+[keys]
+detach = "prefix+q"
+[[keys.command]]
+key = "prefix+g"
+command = '''
+prompt_new_tab_name = true
+'''
+EOF
+  cat >"$fixture/custom-managed-expected.toml" <<'EOF'
+# Existing user preferences
+onboarding = true
+ui = { prompt_new_tab_name = false, compact_sidebar = true, toast = { delivery = "herdr" } }
+[advanced] # preserve this comment
+attach_history_lines = 10000 # local comment
+scrollback_limit_bytes = 20000000
+[keys]
+detach = "prefix+q"
+[[keys.command]]
+key = "prefix+g"
+command = '''
+prompt_new_tab_name = true
+'''
+EOF
+  printf '# retained Core setting\nnotes = false\nhistory_mb = 5.0 # history\n' >"$core_config"
+  _merge >/dev/null || exit 1
+  _assert_exit 'managed preferences update inline and table keys including the old alias' 0 "$(
+    cmp -s "$conf" "$fixture/custom-managed-expected.toml"
+    echo $?
+  )"
+  _assert_eq 'Core history update preserves unrelated settings and comments' $'# retained Core setting\nnotes = false\nhistory_mb = 16 # history' "$(cat "$core_config")"
+  before_tui=$(ls -di "$conf")
+  before_core=$(ls -di "$core_config")
+  _merge >/dev/null || exit 1
+  _assert_eq 'customized current client config is untouched on repeat' "$before_tui" "$(ls -di "$conf")"
+  _assert_eq 'current Core config is untouched on repeat' "$before_core" "$(ls -di "$core_config")"
+  # Managed leaves missing in an explicit table or inline table must be added
+  # without disturbing other syntactically valid TOML.
+  printf 'ui = { compact_sidebar = true }\n[advanced]\nother = 1\n' >"$conf"
+  _merge >/dev/null || exit 1
+  _assert_contains 'inline table missing preference is inserted' 'prompt_new_tab_name = false' "$(cat "$conf")"
+  _assert_contains 'explicit advanced table gains history setting' 'attach_history_lines = 10000' "$(cat "$conf")"
+  _assert_contains 'unrelated advanced value remains' 'other = 1' "$(cat "$conf")"
+  printf 'ui.prompt_new_tab_name = true\n' >"$conf"
+  _assert_exit 'generation commit failure reports failure' 1 "$(
+    TEST_HC_PREFERENCE_COMMIT_FAIL=1 _merge >/dev/null 2>&1
+    echo $?
+  )"
+  _assert_file_content 'generation commit failure preserves existing client configuration' 'ui.prompt_new_tab_name = true' "$conf"
+  printf 'ui.prompt_new_tab_name = [\n' >"$conf"
+  _assert_exit 'invalid TOML refuses managed edit' 1 "$(
+    _merge >/dev/null 2>&1
+    echo $?
+  )"
+  _assert_file_content 'invalid TOML stays intact' 'ui.prompt_new_tab_name = [' "$conf"
+  printf 'ui.prompt_new_tab_name = 0\n[advanced]\nscrollback_lines = 100\nscrollback_limit_bytes = 200\n' >"$conf"
+  cp "$conf" "$fixture/duplicate-alias.toml"
+  _assert_exit 'ambiguous legacy alias refuses an unsafe edit' 1 "$(
+    _merge >/dev/null 2>&1
+    echo $?
+  )"
+  _assert_exit 'duplicate alias leaves input unchanged' 0 "$(
+    cmp -s "$conf" "$fixture/duplicate-alias.toml"
+    echo $?
+  )"
+  printf '"ui"."prompt_new_tab_name" = 0\n' >"$conf"
+  _merge >/dev/null || exit 1
+  _assert_contains 'quoted key and integer zero are converted to actual false' '"ui"."prompt_new_tab_name" = false' "$(cat "$conf")"
+  printf 'history_mb = [\n' >"$core_config"
+  printf 'onboarding = true\n' >"$conf"
+  _assert_exit 'invalid Core config reports failure' 1 "$(
+    _merge >/dev/null 2>&1
+    echo $?
+  )"
+  _assert_file_content 'invalid Core config is preserved' 'history_mb = [' "$core_config"
+  _assert_eq 'independent client config still converges with invalid Core config' "$managed_preferences"$'\nonboarding = true' "$(cat "$conf")"
+  printf 'history_mb = 16\n' >"$core_config"
+  printf '%s\n' "$managed_preferences" >"$conf"
+else
+  _assert_eq 'custom configuration is preserved without TOML parser' 'onboarding = true' "$(cat "$conf")"
+fi
+# The base hook still supports stock settings without an optional modern
+# Python, while preserving customized documents it cannot safely parse.
+cat >"$tools/python3" <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+chmod +x "$tools/python3"
+printf 'onboarding = true\n' >"$conf"
+_assert_contains 'missing TOML parser is reported' 'Python 3.11+ required' "$(_merge 2>&1)"
+_assert_file_content 'missing parser preserves customized client document' 'onboarding = true' "$conf"
+rm "$tools/python3"
+mv "$bin/hc" "$fixture/managed-hc-link"
+printf '#!/usr/bin/env bash\nprintf "hc 0.1.23\\n"\n' >"$bin/hc"
+chmod +x "$bin/hc"
+printf 'history_mb = 5\n' >"$core_config"
+_merge >/dev/null || exit 1
+_assert_file_content 'independently installed Core config is untouched' 'history_mb = 5' "$core_config"
+rm "$bin/hc"
+mv "$fixture/managed-hc-link" "$bin/hc"
+printf 'history_mb = 16\n' >"$core_config"
 _assert_eq 'legacy configuration still unchanged' 'legacy config sentinel' "$(cat "$legacy")"
 
 # A fixed historical asset is the exact input to the one-time stock profile
@@ -935,6 +1051,12 @@ rm "$conf"
 cp "$fixture/v1.toml" "$fixture/profile.toml"
 _merge >/dev/null || exit 1
 cp "$conf" "$fixture/original-stock.toml"
+sed '1,3d' "$fixture/original-stock.toml" >"$conf"
+_merge >/dev/null || exit 1
+_assert_exit 'older stock profile converges managed settings without losing stock identity' 0 "$(
+  cmp -s "$conf" "$fixture/original-stock.toml"
+  echo $?
+)"
 cp "$fixture/v2.toml" "$fixture/profile.toml"
 _merge >/dev/null || exit 1
 _assert_exit 'older client preserves stock v1 configuration' 0 "$(
