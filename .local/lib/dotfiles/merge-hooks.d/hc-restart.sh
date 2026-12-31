@@ -14,7 +14,7 @@ merge() (
     ! -L $binary && -O $binary && -x $binary ]] || return 0
   # Use the receipt for the exact installed bytes. A failed or deferred
   # download cannot activate a staging executable.
-  _hc_core_verified "$binary" && _santa_allows "$binary" || return 0
+  _hc_verified hc "$binary" && _santa_allows "$binary" || return 0
   version=$REPLY
   _hc_core_channel "$target" || return 0
   # If a channel change was deferred or unavailable, the old verified

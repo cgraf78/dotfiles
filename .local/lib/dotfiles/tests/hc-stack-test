@@ -17,7 +17,7 @@ conf=$fixture/xdg/hc-tui/config.toml
 legacy=$fixture/xdg/herdr/config.toml
 mkdir -p "$hooks" "$home/.local/lib/dotfiles" "$bin" "${legacy%/*}" "$fixture/archive"
 cp "$source_home/.config/shdeps/hooks.d/"{hc,hc-tui}.sh "$hooks/"
-cp "$source_home/.local/lib/dotfiles/"{herdr.sh,santa.sh,hc-stack-install.sh,hc-core-install.sh,hc-tui-launch} "$home/.local/lib/dotfiles/"
+cp "$source_home/.local/lib/dotfiles/"{herdr.sh,santa.sh,hc-shared-install.sh,hc-core-install.sh,hc-tui-install.sh,hc-tui-launch} "$home/.local/lib/dotfiles/"
 printf 'legacy config sentinel\n' >"$legacy"
 
 _sha() {
@@ -60,7 +60,7 @@ cat >"$fixture/archive/hc-tui" <<'EOF'
 #!/usr/bin/env bash
 if [[ $* == --version ]]; then
   [[ -z ${TEST_HC_STARTS:-} ]] || echo old >>"$TEST_HC_STARTS"
-  printf 'hc-tui %s\n' "${TEST_HC_TUI_VERSION:-0.1.58}"
+  printf 'hc-tui %s\n' "${TEST_HC_TUI_VERSION:-0.1.58+cgraf78.nav.1}"
 else
   printf '%s\n%s\n%s\n' "$HERDR_CONFIG_PATH" "$HC_TUI_NO_UPDATE_CHECK" "$*"
   [[ ${TEST_HC_REPORT_MANAGED:-0} != 1 ]] || printf '%s\n' "$HC_TUI_MANAGED_RESTART"
@@ -68,10 +68,6 @@ fi
 EOF
 tar -czf "$fixture/hc.tar.gz" -C "$fixture/archive" herdr-core || exit 1
 tar -czf "$fixture/hc-tui.tar.gz" -C "$fixture/archive" ./hc-tui || exit 1
-cat >"$hooks/hc-stack-build.lock" <<EOF
-hc-tui 0.1.58
-hc-tui linux-x86_64 $(_sha "$fixture/hc-tui.tar.gz" | awk '{print $1}') $(_sha "$fixture/archive/hc-tui" | awk '{print $1}')
-EOF
 printf 'corrupt\n' >"$fixture/corrupt"
 
 # The regular Core test path uses the official feed on Linux aarch64. The
@@ -107,7 +103,7 @@ _hook() (
   # shellcheck disable=SC2329
   shdeps_warn() { printf '%s\n' "$*" >&2; }
   # shellcheck disable=SC2329
-  shdeps_unlink_extras() { [[ $1 == hc ]]; }
+  shdeps_unlink_extras() { [[ $1 == hc || $1 == hc-tui ]]; }
   # shellcheck disable=SC2329
   shdeps() {
     [[ $* == '__api capability release-required-checksum-v1' && ${TEST_HC_SHDEPS_NO_CAPABILITY:-0} != 1 ]]
@@ -131,8 +127,7 @@ _hook() (
       fi
       shift
     done
-    [[ $dep == hc-tui && $url == "${TEST_HC_TUI_URL:-https://github.com/followcat/hc-tui/releases/download/v0.1.58/hc-tui-0.1.58-x86_64-unknown-linux-musl.tar.gz}" ]] || return 1
-    cp "$mode" "$output"
+    return 1
   }
   # shellcheck disable=SC2329
   shdeps_curl() {
@@ -163,6 +158,9 @@ _hook() (
       https://github.com/followcat/herdr-core/releases/latest)
         printf 'https://github.com/followcat/herdr-core/releases/tag/v%s' "${TEST_HC_FORK_TAG:-0.1.23-followcat.1}"
         ;;
+      https://github.com/cgraf78/hc-tui-builds/releases/latest)
+        printf 'https://github.com/cgraf78/hc-tui-builds/releases/tag/%s' "${TEST_HC_TUI_TAG:-v0.1.58-nav.1}"
+        ;;
       *) return 1 ;;
     esac
   }
@@ -170,15 +168,45 @@ _hook() (
   # fixture models its publication and exact force/reinstall contract.
   # shellcheck disable=SC2329
   shdeps_github_release_install() {
-    local source=$fixture_payloads/hc/herdr-core
-    [[ $1 == hc && $2 == herdr-core && $3 == followcat/herdr-core && $# == 4 ]] || return 1
     [[ ${SHDEPS_REINSTALL:-0} == 1 && ${SHDEPS_FORCE:-0} == 1 && ${SHDEPS_REQUIRE_RELEASE_CHECKSUM:-0} == 1 ]] || return 1
-    printf '%s\n' "$*" >>"$fixture/fork-installs"
-    [[ ${TEST_HC_FORK_FAIL:-0} != 1 ]] || return 1
-    [[ ${TEST_HC_FORK_NO_CHECKSUM:-0} != 1 ]] || return 1
-    mkdir -p "${source%/*}" "${4%/*}" || return
-    printf 'v1 archive\n' >"${source%/*}/.shdeps-release-layout"
-    printf '#!/usr/bin/env bash\nprintf "hc %%s\\n" "%s"\n' "${TEST_HC_FORK_VERSION:-${TEST_HC_FORK_TAG:-0.1.23-followcat.1}}" >"$source" || return
+    local source
+    if [[ $1 == hc ]]; then
+      source=$fixture_payloads/hc/herdr-core
+      [[ $2 == herdr-core && $3 == followcat/herdr-core && $# == 4 ]] || return 1
+      printf '%s\n' "$*" >>"$fixture/fork-installs"
+      [[ ${TEST_HC_FORK_FAIL:-0} != 1 ]] || return 1
+      [[ ${TEST_HC_FORK_NO_CHECKSUM:-0} != 1 ]] || return 1
+      mkdir -p "${source%/*}" "${4%/*}" || return
+      printf 'v1 archive\n' >"${source%/*}/.shdeps-release-layout"
+      printf '#!/usr/bin/env bash\nprintf "hc %%s\\n" "%s"\n' "${TEST_HC_FORK_VERSION:-${TEST_HC_FORK_TAG:-0.1.23-followcat.1}}" >"$source" || return
+    elif [[ $1 == hc-tui ]]; then
+      source=$fixture_payloads/hc-tui/hc-tui
+      [[ $2 == hc-tui && $3 == cgraf78/hc-tui-builds && $# == 4 ]] || return 1
+      printf '%s\n' "$*" >>"$fixture/tui-installs"
+      printf '%s\n' "hc-tui-builds ${TEST_HC_TUI_TAG:-v0.1.58-nav.1}" >>"$fixture/downloads"
+      [[ ${TEST_HC_TUI_FAIL:-0} != 1 ]] || return 1
+      [[ ${TEST_HC_TUI_NO_CHECKSUM:-0} != 1 ]] || return 1
+      mkdir -p "${source%/*}" "${4%/*}" || return
+      printf 'v1 archive\n' >"${source%/*}/.shdeps-release-layout"
+      # Model the provider extracting the selected archive: the fixture
+      # archive online, the release-folder asset offline. A corrupt
+      # archive fails its checksum before anything is published.
+      local archive=$mode
+      if [[ -n ${SHDEPS_RELEASE_DIR:-} ]]; then
+        local tag=${TEST_HC_TUI_TAG:-v0.1.58-nav.1}
+        local base=${tag#v}
+        archive=$SHDEPS_RELEASE_DIR/cgraf78/hc-tui-builds/$tag/hc-tui-${base%%-*}-x86_64-unknown-linux-musl.tar.gz
+      fi
+      if ! tar -xOzf "$archive" ./hc-tui >"$source" 2>/dev/null; then
+        printf '%s\n' 'hc-tui: release archive checksum mismatch' >&2
+        return 1
+      fi
+      # Real releases differ byte-wise per version; the fixture program
+      # is env-driven, so bake the selected tag into its bytes.
+      printf '# %s\n' "${TEST_HC_TUI_TAG:-v0.1.58-nav.1}" >>"$source"
+    else
+      return 1
+    fi
     chmod +x "$source" || return
     ln -sf "$source" "$4"
   }
@@ -219,23 +247,13 @@ for dep in hc hc-tui; do
     _hook "$dep" "$fixture/$dep.tar.gz" exists
     echo $?
   )"
-  # Core follows a release feed. A repeat of the same version is a no-op;
-  # pinned hc-tui still verifies the supplied archive on forced reinstall.
-  if [[ $dep == hc ]]; then
-    before_core=$(ls -di "$fixture_payloads/herdrdev/herdr-core/herdr-core")
-    _assert_exit 'hc: same release skips archive download' 0 "$(
-      _hook hc "$fixture/corrupt" install 2>/dev/null
-      echo $?
-    )"
-    _assert_eq 'hc: same release leaves executable inode unchanged' "$before_core" \
-      "$(ls -di "$fixture_payloads/herdrdev/herdr-core/herdr-core")"
-  else
-    _assert_exit "$dep: failed forced refresh leaves installed one" 1 "$(
-      _hook "$dep" "$fixture/corrupt" install 2>/dev/null
-      echo $?
-    )"
-  fi
-  _assert_exit "$dep: still exact after failed refresh" 0 "$(
+  # Both tools float to the latest release. A repeat of the same version
+  # is a no-op and never downloads again.
+  _assert_exit "$dep: same release skips archive download" 0 "$(
+    _hook "$dep" "$fixture/corrupt" install 2>/dev/null
+    echo $?
+  )"
+  _assert_exit "$dep: still exact after repeat" 0 "$(
     _hook "$dep" "$fixture/$dep.tar.gz" exists
     echo $?
   )"
@@ -641,36 +659,48 @@ _fork uninstall || exit 1
 _hook hc "$fixture/hc.tar.gz" install || exit 1
 unset TEST_HC_RESTART_CALLS
 
-cp "$hooks/hc-stack-build.lock" "$fixture/official.lock"
-sed 's/^hc-tui 0.1.58$/hc-tui 0.1.59+cgraf78.nav.1/' "$fixture/official.lock" >"$hooks/hc-stack-build.lock"
-printf 'hc-tui source cgraf78/hc-tui-builds v0.1.59-nav.1\n' >>"$hooks/hc-stack-build.lock"
-custom_url=https://github.com/cgraf78/hc-tui-builds/releases/download/v0.1.59-nav.1/hc-tui-0.1.59-x86_64-unknown-linux-musl.tar.gz
-_assert_exit 'patched client requires exact build label' 1 "$(
-  TEST_HC_TUI_URL=$custom_url _hook hc-tui "$fixture/hc-tui.tar.gz" install 2>/dev/null
+echo '=== hc-tui-builds release tracking ==='
+_assert_exit 'hc-tui: staged build must report the selected release' 1 "$(
+  TEST_HC_TUI_TAG=v0.1.59-nav.1 _hook hc-tui "$fixture/hc-tui.tar.gz" install 2>/dev/null
   echo $?
 )"
-_assert_exit 'custom release installs through existing payload identity' 0 "$(
-  TEST_HC_TUI_URL=$custom_url TEST_HC_TUI_VERSION=0.1.59+cgraf78.nav.1 _hook hc-tui "$fixture/hc-tui.tar.gz" install
+_assert_eq 'hc-tui: unselected staged build is never published' 'hc-tui 0.1.58+cgraf78.nav.1' \
+  "$("$bin/hc-tui" --version)"
+_assert_exit 'hc-tui: newer release installs through existing payload identity' 0 "$(
+  TEST_HC_TUI_TAG=v0.1.59-nav.1 TEST_HC_TUI_VERSION=0.1.59+cgraf78.nav.1 _hook hc-tui "$fixture/hc-tui.tar.gz" install
   echo $?
 )"
-_assert_eq 'custom release reports custom tag' 'v0.1.59-nav.1' "$(
+_assert_eq 'hc-tui: version is the reported build version' '0.1.59+cgraf78.nav.1' "$(
   TEST_HC_TUI_VERSION=0.1.59+cgraf78.nav.1 _hook hc-tui "$fixture/hc-tui.tar.gz" version
 )"
-custom_folder=$fixture/releases/cgraf78/hc-tui-builds/v0.1.59-nav.1
+_assert_exit 'hc-tui: older latest release cannot downgrade the client' 0 "$(
+  TEST_HC_TUI_TAG=v0.1.58-nav.1 _hook hc-tui "$fixture/hc-tui.tar.gz" install 2>/dev/null
+  echo $?
+)"
+_assert_eq 'hc-tui: newer client retained' 'hc-tui 0.1.59+cgraf78.nav.1' \
+  "$(TEST_HC_TUI_VERSION=0.1.59+cgraf78.nav.1 "$bin/hc-tui" --version)"
+_assert_exit 'hc-tui: absent checksum retains installed client' 1 "$(
+  TEST_HC_TUI_TAG=v0.1.60-nav.1 TEST_HC_TUI_NO_CHECKSUM=1 _hook hc-tui "$fixture/hc-tui.tar.gz" install 2>/dev/null
+  echo $?
+)"
+# Offline: the release folder names the latest full release; prereleases
+# in the folder are history and never selected.
+custom_folder=$fixture/releases/cgraf78/hc-tui-builds/v0.1.59-nav.2
 mkdir -p "$custom_folder"
 cp "$fixture/hc-tui.tar.gz" "$custom_folder/hc-tui-0.1.59-x86_64-unknown-linux-musl.tar.gz"
-_assert_exit 'offline custom release uses explicit source path' 0 "$(
-  SHDEPS_RELEASE_DIR=$fixture/releases TEST_HC_TUI_VERSION=0.1.59+cgraf78.nav.1 _hook hc-tui "$fixture/corrupt" install
+cat >"$fixture/releases/cgraf78/hc-tui-builds/releases.json" <<'EOF'
+[{"tag_name":"v0.1.60-nav.1","draft":false,"prerelease":true},
+ {"tag_name":"v0.1.59-nav.2","draft":false,"prerelease":false}]
+EOF
+_assert_exit 'hc-tui: offline folder installs latest full release' 0 "$(
+  SHDEPS_RELEASE_DIR=$fixture/releases TEST_HC_TUI_TAG=v0.1.59-nav.2 TEST_HC_TUI_VERSION=0.1.59+cgraf78.nav.2 _hook hc-tui "$fixture/corrupt" install
   echo $?
 )"
-printf 'hc-tui source cgraf78/hc-tui-builds v0.1.59-nav.2\n' >>"$hooks/hc-stack-build.lock"
-_assert_exit 'conflicting custom source rows rejected' 1 "$(
-  TEST_HC_TUI_VERSION=0.1.59+cgraf78.nav.1 _hook hc-tui "$fixture/hc-tui.tar.gz" exists
-  echo $?
+_assert_eq 'hc-tui: offline revision identity is preserved' '0.1.59+cgraf78.nav.2' "$(
+  _hook hc-tui "$fixture/hc-tui.tar.gz" version
 )"
-cp "$fixture/official.lock" "$hooks/hc-stack-build.lock"
-_assert_exit 'official pin rolls back through same managed payload' 0 "$(
-  _hook hc-tui "$fixture/hc-tui.tar.gz" install
+_assert_exit 'hc-tui: back to the default latest is a downgrade guard no-op' 0 "$(
+  _hook hc-tui "$fixture/hc-tui.tar.gz" install 2>/dev/null
   echo $?
 )"
 
@@ -755,9 +785,8 @@ if [[ $hardlinks == true ]]; then
   # requiring a real TUI in the installer fixture.
   payload=$fixture_payloads/followcat/hc-tui
   active=$payload/active/hc-tui
-  sed 's/^hc-tui 0.1.58$/hc-tui 0.1.67+cgraf78.nav.2/' "$fixture/official.lock" >"$hooks/hc-stack-build.lock"
-  sed -n 's/^hc-tui linux-x86_64 /hc-tui macos-aarch64 /p' "$fixture/official.lock" >>"$hooks/hc-stack-build.lock"
-  printf 'hc-tui source cgraf78/hc-tui-builds v0.1.67-nav.2\n' >>"$hooks/hc-stack-build.lock"
+  TEST_HC_TUI_TAG=v0.1.67-nav.2 TEST_HC_TUI_VERSION=0.1.67+cgraf78.nav.2 \
+    _hook hc-tui "$fixture/hc-tui.tar.gz" install || exit 1
   _activate_merge() {
     TEST_HC_TUI_VERSION=0.1.67+cgraf78.nav.2 TEST_HC_MERGE_SYSTEM="${1:-Linux}" \
       TEST_HC_MERGE_ARCH="${2:-x86_64}" _merge
@@ -789,10 +818,11 @@ if [[ $hardlinks == true ]]; then
   )"
   _assert_eq 'interrupted cleanup retains installation ownership' hc-tui "$(cat "$payload/.dotfiles-hc-build")"
   rmdir "$payload/active/.activation-interrupted"
-  cp "$fixture/official.lock" "$hooks/hc-stack-build.lock"
   _hook hc-tui "$fixture/hc-tui.tar.gz" uninstall || exit 1
   _assert_file_missing 'uninstall removes managed activation link' "$active"
-  _hook hc-tui "$fixture/hc-tui.tar.gz" install || exit 1
+  _assert_file_missing 'uninstall removes native staging root' "$fixture_payloads/hc-tui"
+  TEST_HC_TUI_TAG=v0.1.67-nav.2 TEST_HC_TUI_VERSION=0.1.67+cgraf78.nav.2 \
+    _hook hc-tui "$fixture/hc-tui.tar.gz" install || exit 1
 fi
 core_config=$fixture/xdg/herdr-core/config.toml
 # Exercise initial Core config creation here even when an earlier activation
@@ -867,7 +897,7 @@ PY
   }
   _assert_eq 'interactive marked profile uses matching supervisor' 'supervised --session example' \
     "$(_pty "$fixture/attach" --session example)"
-  _assert_eq 'version probe never invokes supervisor' 'hc-tui 0.1.58' \
+  _assert_eq 'version probe never invokes supervisor' 'hc-tui 0.1.58+cgraf78.nav.1' \
     "$(_pty "$fixture/attach" --version)"
   _assert_eq 'older provider without supervisor retains direct attach' "$conf"$'\n1\n--session example' \
     "$(_pty "$fixture/missing" --session example)"
@@ -1317,7 +1347,11 @@ _doctor() (
   doctor || return
   cat "$DOT_DOCTOR_RESULT_FILE"
 )
-doctor_output=$(_doctor)
+# Doctor and Santa cases below name this installed release; install it
+# even where the hard-link activation cases above were skipped.
+TEST_HC_TUI_TAG=v0.1.67-nav.2 TEST_HC_TUI_VERSION=0.1.67+cgraf78.nav.2 \
+  _hook hc-tui "$fixture/hc-tui.tar.gz" install || exit 1
+doctor_output=$(TEST_HC_TUI_VERSION=0.1.67+cgraf78.nav.2 _doctor)
 _assert_contains 'doctor finds the verified Core executable' $'ok\thc executable' "$doctor_output"
 _assert_contains 'doctor reports retained official release on default followcat platform' \
   $'warn\thc selected channel differs from the installed release' "$(TEST_HC_ARCH=x86_64 _doctor)"
@@ -1327,7 +1361,7 @@ _assert_contains 'doctor finds the matching remote executable' $'ok\therdr-core 
 rm "$bin/herdr-core"
 _assert_contains 'doctor reports missing remote executable' 'herdr-core remote command does not match hc' "$(_doctor)"
 _hook hc "$fixture/corrupt" install || exit 1
-_assert_contains 'doctor finds the pinned client executable' 'hc-tui executable' "$doctor_output"
+_assert_contains 'doctor finds the verified client executable' 'hc-tui executable' "$doctor_output"
 _assert_contains 'doctor confirms independent configuration' 'independent Core TUI config' "$doctor_output"
 _assert_eq 'doctor cannot change initialized client settings' 'onboarding = true' "$(cat "$conf")"
 rm "$conf"
@@ -1346,39 +1380,41 @@ echo '=== a Mac: the new version waits for its approval ==='
 export TEST_HC_OSTYPE=darwin25
 payload=$fixture_payloads/followcat/hc-tui
 _state() { printf '%s %s' "$("$payload/hc-tui" --version)" "$([[ -e $payload/waiting ]] && echo waits || echo -)"; }
-_new_release() { # VERSION: archive and lock file of a program that records its starts
+_new_release() { # VERSION: latest release of a program that records its starts
   mkdir -p "$fixture/next"
-  printf '#!/usr/bin/env bash\necho "%s" >>"%s/starts"\n[[ $* == --version ]] || echo bare >>"%s/starts"\necho "hc-tui %s"\n' "$1" "$fixture" "$fixture" "$1" >"$fixture/next/hc-tui"
+  printf '#!/usr/bin/env bash\necho "%s" >>"%s/starts"\n[[ $* == --version ]] || echo bare >>"%s/starts"\necho "hc-tui %s+cgraf78.nav.1"\n' "$1" "$fixture" "$fixture" "$1" >"$fixture/next/hc-tui"
   tar -czf "$fixture/next.tar.gz" -C "$fixture/next" ./hc-tui || exit 1
-  new_sha=$(_sha "$fixture/next/hc-tui" | awk '{print $1}')
-  sed "s/^hc-tui 0.1.58$/hc-tui $1/; s/^hc-tui linux-x86_64 .*/hc-tui linux-x86_64 $(_sha "$fixture/next.tar.gz" | awk '{print $1}') $new_sha/" \
-    "$fixture/official.lock" >"$hooks/hc-stack-build.lock"
-  export TEST_HC_TUI_URL=https://github.com/followcat/hc-tui/releases/download/v$1/hc-tui-$1-x86_64-unknown-linux-musl.tar.gz
+  # The provider fixture bakes the selected tag into the staged bytes.
+  new_sha=$({
+    cat "$fixture/next/hc-tui"
+    printf '# v%s-nav.1\n' "$1"
+  } | _sha /dev/stdin | awk '{print $1}')
+  export TEST_HC_TUI_TAG=v$1-nav.1
 }
-_new() { _hook hc-tui "$fixture/next.tar.gz" "$1"; } # FUNCTION
+_new() { SHDEPS_UPDATE_TXN_ID=${SHDEPS_UPDATE_TXN_ID-1-2} _hook hc-tui "$fixture/next.tar.gz" "$1"; } # FUNCTION
 _status() {
   "$@" >/dev/null 2>&1
   echo $?
 }
-_new_release 0.1.60
+_new_release 0.1.68
 printf '%s\n' "$new_sha" >"$tools/refuse"
 : >"$fixture/starts"
 : >"$fixture/downloads"
 output=$(_new install 2>&1)
 _assert_exit 'refused: the installed one is good enough' 0 "$?"
 _assert_eq 'refused: one line says what to approve' \
-  "  hc-tui v0.1.60 waits: run dot update in a terminal and approve it in the Santa window. SHA-256 $new_sha" "$output"
+  "  hc-tui v0.1.68-nav.1 waits: run dot update in a terminal and approve it in the Santa window. SHA-256 $new_sha" "$output"
 _assert_exit 'refused: Shdeps would show that line' 0 \
   "$([[ ${#output} -le 256 && $output =~ ^[A-Za-z0-9\ _.:,()-]+$ ]] && echo 0 || echo 1)"
-_assert_eq 'refused: the old version stays, the new one waits' 'hc-tui 0.1.58 waits' "$(_state)"
+_assert_eq 'refused: the old version stays, the new one waits' 'hc-tui 0.1.58+cgraf78.nav.1 waits' "$(_state)"
 _assert_exit 'refused: the next update has nothing to install' 0 "$(_status _new exists)"
-_assert_eq 'refused: the version is the one in use' 'hc-tui 0.1.58' "$(_new version)"
+_assert_eq 'refused: the version is the one in use' '0.1.67+cgraf78.nav.2' "$(_new version)"
 _assert_exit 'refused: also a forced one' 0 "$(_status _new install)"
 _assert_eq 'refused: one download' 1 "$(wc -l <"$fixture/downloads" | tr -d ' ')"
-_assert_contains 'refused: doctor names Santa' 'If hc-tui 0.1.60 waits, approve it in the Santa window.' \
+_assert_contains 'refused: doctor names Santa' 'hc-tui 0.1.68+cgraf78.nav.1 waits' \
   "$(_doctor)"
 _assert_contains 'refused: the update says so each time' \
-  "hc-tui 0.1.60 waits: run dot update in a terminal and approve it in the Santa window (SHA-256 $new_sha)" "$(_merge 2>&1)"
+  "hc-tui 0.1.68+cgraf78.nav.1 waits: run dot update in a terminal and approve it in the Santa window (SHA-256 $new_sha)" "$(_merge 2>&1)"
 touch "$tools/silent"
 _assert_exit 'busy Santa: it goes on waiting' 0 "$(_status _new exists)"
 _assert_not_contains 'busy Santa: no message' 'waits:' "$(_merge 2>&1)"
@@ -1387,7 +1423,7 @@ _assert_eq 'refused: the new program was never started' '' "$(cat "$fixture/star
 rm "$tools/refuse"
 _assert_exit 'approved: the next update installs it' 1 "$(_status _new exists)"
 _assert_exit 'approved: it installs' 0 "$(_status _new install)"
-_assert_eq 'approved: it is in use, and nothing waits' 'hc-tui 0.1.60 -' "$(_state)"
+_assert_eq 'approved: it is in use, and nothing waits' 'hc-tui 0.1.68+cgraf78.nav.1 -' "$(_state)"
 _assert_eq 'approved: without another download' 1 "$(wc -l <"$fixture/downloads" | tr -d ' ')"
 _assert_exit 'approved: installed' 0 "$(_status _new exists)"
 _assert_not_contains 'approved: no message' 'waits:' "$(_merge 2>&1)"
@@ -1403,34 +1439,34 @@ rm "$tools/silent"
 printf '%s\n' "$new_sha" >"$tools/refuse"
 : >"$fixture/downloads"
 _assert_exit 'withdrawn: nothing to install' 0 "$(_status _new exists)"
-_assert_eq 'withdrawn: its version is known without a start' v0.1.60 "$(_new version)"
-_assert_contains 'withdrawn: the update says so' 'hc-tui 0.1.60 waits: run dot update in a terminal' "$(_merge 2>&1)"
+_assert_eq 'withdrawn: its version is known without a start' 0.1.68+cgraf78.nav.1 "$(_new version)"
+_assert_contains 'withdrawn: the update says so' 'hc-tui 0.1.68+cgraf78.nav.1 waits: run dot update in a terminal' "$(_merge 2>&1)"
 _assert_contains 'withdrawn: doctor names Santa' $'warn\thc-tui was not started' "$(_doctor)"
 _assert_eq 'withdrawn: no start, no download' '' "$(cat "$fixture/starts" "$fixture/downloads")"
 rm "$tools/refuse"
 
-# A newer version comes while one waits, and then the pin goes back.
-_new_release 0.1.61
+# A newer version comes while one waits, and then latest goes back.
+_new_release 0.1.69
 printf '%s\n' "$new_sha" >"$tools/refuse"
 _new install >/dev/null 2>&1
-_new_release 0.1.62
+_new_release 0.1.70
 printf '%s\n' "$new_sha" >>"$tools/refuse"
-_assert_exit 'newer pin: the one that waits does not count' 1 "$(_status _new exists)"
+_assert_exit 'newer latest: the one that waits does not count' 1 "$(_status _new exists)"
 _new install >/dev/null 2>&1
-_assert_eq 'newer pin: it waits instead' "$new_sha" "$(_sha "$payload/waiting" | awk '{print $1}')"
+_assert_eq 'newer latest: it waits instead' "$new_sha" "$(_sha "$payload/waiting" | awk '{print $1}')"
 # Neither the installed one nor the new one may start.
 old_sha=$(_sha "$payload/hc-tui" | awk '{print $1}')
 printf '%s\n' "$old_sha" >>"$tools/refuse"
 : >"$fixture/starts"
 _assert_exit 'both refused: it waits' 0 "$(_status _new exists)"
-_assert_eq 'both refused: no version' "" "$(_new version)"
+_assert_eq 'both refused: version known from receipt' '0.1.68+cgraf78.nav.1' "$(_new version)"
 _merge >/dev/null 2>&1
 _assert_exit 'both refused: an offline update keeps it' 0 "$(SHDEPS_RELEASE_DIR=$fixture/none _status _new exists)"
 _assert_eq 'both refused: none was started' '' "$(cat "$fixture/starts")"
 printf '%s\n' "$new_sha" >"$tools/refuse"
-_new_release 0.1.60
-_assert_exit 'pin goes back: the installed one is right' 0 "$(_status _new exists)"
-_assert_not_contains 'pin goes back: no message about the withdrawn one' 'waits:' "$(_merge 2>&1)"
+_new_release 0.1.68
+_assert_exit 'latest goes back: the installed one is right' 0 "$(_status _new exists)"
+_assert_not_contains 'latest goes back: no message about the withdrawn one' 'waits:' "$(_merge 2>&1)"
 
 # Only a start opens Santa's window, so an update that the user runs in a terminal starts
 # the refused program, once. Shdeps gives these marks to its hooks.
@@ -1442,28 +1478,28 @@ _update() { # MARKS FUNCTION: a hook as Shdeps starts it in an update
   # shellcheck disable=SC2086,SC2163 # Several assignments.
   (export SHDEPS_UPDATE_TXN_ID=1-2 $env_marks && _new "$1" 2>&1)
 }
-# The allowed 0.1.60 is asked for its version now and then.
-_starts() { sed '/^0.1.60$/d' "$fixture/starts" | tr '\n' ' '; }
+# The allowed 0.1.68 is asked for its version now and then.
+_starts() { sed '/^0.1.68$/d' "$fixture/starts" | tr '\n' ' '; }
 attended='SHDEPS_HOOK_ATTENDED=1 SHDEPS_QUIET=0'
 window='approve it in the Santa window, then run dot update again'
-_new_release 0.1.64
+_new_release 0.1.72
 printf '%s\n' "$new_sha" >"$tools/refuse"
 : >"$fixture/starts"
 output=$(_update "$attended" install)
 _assert_exit 'window: the installed one is good enough' 0 "$?"
-_assert_eq 'window: the program was started once' '0.1.64 ' "$(_starts)"
-_assert_eq 'window: the line says what to do' "  hc-tui v0.1.64 waits: $window. SHA-256 $new_sha" "$output"
+_assert_eq 'window: the program was started once' '0.1.72 ' "$(_starts)"
+_assert_eq 'window: the line says what to do' "  hc-tui v0.1.72-nav.1 waits: $window. SHA-256 $new_sha" "$output"
 _assert_exit 'window: Shdeps would show that line' 0 \
   "$([[ ${#output} -le 256 && $output =~ ^[A-Za-z0-9\ _.:,()-]+$ ]] && echo 0 || echo 1)"
-_assert_eq 'window: the old version stays, the new one waits' 'hc-tui 0.1.60 waits' "$(_state)"
+_assert_eq 'window: the old version stays, the new one waits' 'hc-tui 0.1.68+cgraf78.nav.1 waits' "$(_state)"
 : >"$fixture/starts"
 _assert_exit 'window: dot began again after it replaced itself' 0 "$(_status _update "$attended" exists)"
 _assert_eq 'window: no second one in the same update' '' "$(_starts)"
 _assert_contains 'window: the update says what to do' \
-  "hc-tui 0.1.64 waits: $window (SHA-256 $new_sha)" "$(_merge 2>&1)"
+  "hc-tui 0.1.72+cgraf78.nav.1 waits: $window (SHA-256 $new_sha)" "$(_merge 2>&1)"
 _assert_file_missing 'window: the note is gone' "$note"
 _assert_exit 'window: the next update by hand' 0 "$(_status _update "$attended" exists)"
-_assert_eq 'window: opens it again' '0.1.64 ' "$(_starts)"
+_assert_eq 'window: opens it again' '0.1.72 ' "$(_starts)"
 : >"$fixture/starts"
 for marks in 'SHDEPS_HOOK_ATTENDED=0 SHDEPS_QUIET=0' 'SHDEPS_HOOK_ATTENDED=1 SHDEPS_QUIET=1' SHDEPS_QUIET=0 \
   'SHDEPS_HOOK_ATTENDED=1 SHDEPS_UPDATE_TXN_ID='; do
@@ -1483,18 +1519,18 @@ rm "$tools/silent"
 : >"$note"
 touch -t 202001010000 "$note"
 _update "$attended" exists
-_assert_eq 'window: an old note of an interrupted update does not count' '0.1.64 ' "$(_starts)"
+_assert_eq 'window: an old note of an interrupted update does not count' '0.1.72 ' "$(_starts)"
 rm "$tools/refuse"
 _assert_contains 'window: approved before the update ends' \
-  "hc-tui 0.1.64 waits: it is approved, run dot update again (SHA-256 $new_sha)" "$(_merge 2>&1)"
+  "hc-tui 0.1.72+cgraf78.nav.1 waits: it is approved, run dot update again (SHA-256 $new_sha)" "$(_merge 2>&1)"
 _assert_not_contains 'window: and it says so once' 'waits:' "$(_merge 2>&1)"
 _assert_exit 'window: the next update installs it' 0 "$(_status _update "$attended" install)"
-_assert_eq 'window: it is in use' 'hc-tui 0.1.64 -' "$(_state)"
+_assert_eq 'window: it is in use' 'hc-tui 0.1.72+cgraf78.nav.1 -' "$(_state)"
 printf '%s\n' "$new_sha" >"$tools/refuse"
 : >"$fixture/starts"
 _assert_exit 'window: the installed one is refused later' 0 "$(_status _update "$attended" exists)"
-_assert_eq 'window: it is started once too' '0.1.64 ' "$(_starts)"
-_assert_contains 'window: and named' "hc-tui 0.1.64 waits: $window" "$(_merge 2>&1)"
+_assert_eq 'window: it is started once too' '0.1.72 ' "$(_starts)"
+_assert_contains 'window: and named' "hc-tui 0.1.72+cgraf78.nav.1 waits: $window" "$(_merge 2>&1)"
 rm "$tools/refuse"
 _update "$attended" exists
 : >"$note"
@@ -1510,7 +1546,7 @@ _assert_eq 'window for hc: it was started once' 'core ' "$(_starts)"
 _assert_file_missing 'window for hc: not for hc-tui' "$note"
 output=$(_merge 2>&1)
 _assert_contains 'window for hc: the update says what to do' "hc 0.1.23 waits: $window (SHA-256 $core_sha)" "$output"
-_assert_not_contains 'window for hc: hc-tui is fine' 'hc-tui 0.1.64 waits' "$output"
+_assert_not_contains 'window for hc: hc-tui is fine' 'hc-tui 0.1.72+cgraf78.nav.1 waits' "$output"
 _assert_file_missing 'window for hc: the note is gone' "${note%-tui}"
 
 # Repairing the alias must preserve the attended approval window even when
@@ -1526,19 +1562,19 @@ _assert_eq 'window for hc: no download during link repair' "$downloads" "$(cat "
 _assert_eq 'window for hc: link stays on installed executable' "$alias_target" "$(readlink "$bin/herdr-core")"
 _assert_contains 'window for hc: repair still names the approval' "hc 0.1.23 waits: $window (SHA-256 $core_sha)" "$(_merge 2>&1)"
 
-# The release folder does not hold the pinned program, but it was downloaded before.
-_new_release 0.1.65
+# The release folder does not hold the latest program, but it was downloaded before.
+_new_release 0.1.73
 printf '%s\n' "$new_sha" >"$tools/refuse"
 _new install >/dev/null 2>&1
 : >"$fixture/starts"
 _assert_exit 'window with a release folder: it waits' 0 \
   "$(SHDEPS_RELEASE_DIR=$fixture/none _status _update "$attended" exists)"
-_assert_eq 'window with a release folder: the new one was started' '0.1.65 ' "$(_starts)"
-_assert_contains 'window with a release folder: the update names that one' "hc-tui 0.1.65 waits: $window" "$(_merge 2>&1)"
+_assert_eq 'window with a release folder: the new one was started' '0.1.73 ' "$(_starts)"
+_assert_contains 'window with a release folder: the update names that one' "hc-tui 0.1.73+cgraf78.nav.1 waits: $window" "$(_merge 2>&1)"
 rm "$tools/refuse"
 _assert_eq 'approved with a release folder: the next update installs it' '1 0' \
   "$(SHDEPS_RELEASE_DIR=$fixture/none _status _new exists) $(SHDEPS_RELEASE_DIR=$fixture/none _status _new install)"
-_assert_eq 'approved with a release folder: it is in use' 'hc-tui 0.1.65 -' "$(_state)"
+_assert_eq 'approved with a release folder: it is in use' 'hc-tui 0.1.73+cgraf78.nav.1 -' "$(_state)"
 printf '%s\n' "$new_sha" >"$tools/refuse"
 
 rm -r "${note%/*}"
@@ -1573,13 +1609,13 @@ _assert_eq 'a killed program: no error, no output' '0 ' "$? $output"
 # A Mac without any.
 _hook hc-tui "$fixture/next.tar.gz" uninstall
 _assert_file_missing 'removal: nothing stays' "$payload"
-_new_release 0.1.63
+_new_release 0.1.74
 printf '%s\n' "$new_sha" >"$tools/refuse"
 : >"$fixture/downloads"
 : >"$fixture/starts"
 _assert_exit 'new Mac, refused: it is missing' 1 "$(_status _new install)"
 _assert_exit 'new Mac, refused: in a terminal it is missing too' 1 "$(_status _update "$attended" install)"
-_assert_eq 'new Mac, refused: there it was started once' '0.1.63 ' "$(_starts)"
+_assert_eq 'new Mac, refused: there it was started once' '0.1.74 ' "$(_starts)"
 _merge >/dev/null 2>&1
 _assert_file_missing 'new Mac, refused: the note is gone' "$note"
 : >"$fixture/starts"
@@ -1593,9 +1629,8 @@ _assert_contains 'new Mac, busy Santa: it says so' 'Santa gave no answer' "$(_ne
 rm "$tools/silent"
 rm "$tools/refuse"
 _assert_exit 'new Mac, approved: it installs' 0 "$(_status _new install)"
-_assert_eq 'new Mac, approved: it is in use' 'hc-tui 0.1.63 -' "$(_state)"
-unset TEST_HC_OSTYPE TEST_HC_TUI_URL
-cp "$fixture/official.lock" "$hooks/hc-stack-build.lock"
+_assert_eq 'new Mac, approved: it is in use' 'hc-tui 0.1.74+cgraf78.nav.1 -' "$(_state)"
+unset TEST_HC_OSTYPE TEST_HC_TUI_TAG
 
 for dep in hc hc-tui; do
   _assert_exit "$dep: remove owns only its payload" 0 "$(

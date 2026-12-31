@@ -13,37 +13,30 @@ doctor() {
     }
     root=$(readlink "$executable") || root=''
     waiting=''
+    expected=''
+    _hc_program "$tool" && _hc_verified "$tool" "$REPLY" && expected=$REPLY
+    [[ -z $root ]] || { _hc_verified "$tool" "${root%/*}/waiting" && waiting=$REPLY || :; }
     if [[ $tool == hc ]]; then
-      expected=''
-      _hc_program hc && _hc_core_verified "$REPLY" && expected=$REPLY
       _hc_core_channel "$target" && channel=$REPLY || channel='invalid'
-      [[ -z $root ]] || { _hc_core_verified "${root%/*}/waiting" && waiting=$REPLY || :; }
-    else
-      expected=$(awk -v name="$tool" '$1 == name && NF == 2 {print $2}' \
-        "$HOME/.config/shdeps/hooks.d/hc-stack-build.lock") || return
     fi
     allowed=0
     _hc_program "$tool" && _santa_allows "$REPLY" || allowed=$?
     actual=''
-    if ((allowed == 0)) && [[ $tool != hc || -n $expected ]]; then
+    if ((allowed == 0)) && [[ -n $expected ]]; then
       actual=$(_dr_run_bounded 5 "$executable" --version 2>/dev/null) || actual=''
     fi
     if ((allowed)); then
       _dr_hint_row warn "$tool was not started" '' 'If Santa refuses it, run dot update in a terminal and approve it in the Santa window.'
-    elif [[ $tool == hc && -n $waiting && $waiting != "$expected" ]]; then
-      _dr_hint_row warn "hc $waiting waits" "$actual" 'Run dot update in a terminal and approve the release in Santa.'
+    elif [[ -n $waiting && $waiting != "$expected" ]]; then
+      _dr_hint_row warn "$tool $waiting waits" "$actual" 'Run dot update in a terminal and approve the release in Santa.'
     elif [[ $tool == hc && -n $expected &&
       ($channel == invalid || ($channel == followcat && $expected != *-followcat.*) ||
       ($channel == official && $expected == *-followcat.*)) ]]; then
       _dr_hint_row warn 'hc selected channel differs from the installed release' "$actual" 'Check DOTFILES_HC_CHANNEL and run dot update.'
     elif [[ -n $expected && $actual == "$tool $expected" ]]; then
       _dr_ok "$tool executable" "$(_dr_tilde "$executable")"
-    elif [[ -n $root && -f ${root%/*}/waiting ]]; then
-      _dr_hint_row warn "$tool version differs from the pin" "$actual" "Run dot update in a terminal. If $tool $expected waits, approve it in the Santa window."
-    elif [[ $tool == hc ]]; then
-      _dr_hint_row warn 'hc release could not be verified' "$actual" 'Run dot update when the selected Core release is available.'
     else
-      _dr_hint_row warn "$tool version differs from the pin" "$actual" 'Run dot update when the pinned release is available.'
+      _dr_hint_row warn "$tool release could not be verified" "$actual" 'Run dot update when the latest release is available.'
     fi
     if [[ $tool == hc ]]; then
       remote_command=$(type -P herdr-core) || remote_command=''

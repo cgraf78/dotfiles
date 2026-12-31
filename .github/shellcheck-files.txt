@@ -65,7 +65,8 @@ program	.local/lib/dotfiles/doctor.d/lib/worktrees.sh
 program	.local/lib/dotfiles/git-credential-github-pat
 program	.local/lib/dotfiles/github-token.sh
 program	.local/lib/dotfiles/hc-core-install.sh
-program	.local/lib/dotfiles/hc-stack-install.sh
+program	.local/lib/dotfiles/hc-shared-install.sh
+program	.local/lib/dotfiles/hc-tui-install.sh
 program	.local/lib/dotfiles/hc-tui-launch
 program	.local/lib/dotfiles/herdr.sh
 program	.local/lib/dotfiles/herdr-atuin/popup.sh

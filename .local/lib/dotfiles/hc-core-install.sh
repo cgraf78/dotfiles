@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Rolling Core installation. The GitHub fork uses Shdeps' native release
 # installer; official Core has its own HTTPS manifest instead of GH releases.
-# hc-stack-install.sh supplies the existing managed path and alias helpers.
+# hc-shared-install.sh supplies the existing managed path and alias helpers.
 
 _hc_core_latest() {
   local target=$1 channel release root redirect metadata
@@ -77,7 +77,7 @@ _hc_core_ensure_links() {
 
 _hc_core_installed_version() {
   _hc_core_payload || return 1
-  if _hc_core_verified "$HC_BINARY"; then
+  if _hc_verified hc "$HC_BINARY"; then
     return 0
   fi
   # Pre-floating installations are not activated without a new verification.
@@ -127,14 +127,14 @@ exists() {
     [[ -n ${SHDEPS_RELEASE_DIR:-} ]] && _hc_installed && _hc_alias_present
     return
   fi
-  if _hc_core_verified "$HC_BINARY" && [[ $REPLY == "$HC_PIN" && $HC_VERIFIED_ARCHIVE == "$HC_ARCHIVE_SHA" ]]; then
+  if _hc_verified hc "$HC_BINARY" && [[ $REPLY == "$HC_PIN" && $HC_VERIFIED_ARCHIVE == "$HC_ARCHIVE_SHA" ]]; then
     _santa_allows "$HC_BINARY" || :
     _santa_open_window hc || :
     _hc_installed && _hc_alias_present
     return
   fi
   # A refusal must not trigger repeated downloads or a cron approval window.
-  if _hc_core_verified "$HC_WAITING" && [[ $REPLY == "$HC_PIN" && $HC_VERIFIED_ARCHIVE == "$HC_ARCHIVE_SHA" ]] &&
+  if _hc_verified hc "$HC_WAITING" && [[ $REPLY == "$HC_PIN" && $HC_VERIFIED_ARCHIVE == "$HC_ARCHIVE_SHA" ]] &&
     ! _santa_allows "$HC_WAITING"; then
     _santa_open_window hc || :
     _hc_installed && _hc_alias_present
@@ -193,7 +193,7 @@ _hc_core_download() {
 
 install() (
   _herdr_target || return 0
-  local target=$REPLY current='' stage executable sha old_sha receipt legacy='' allowed=0
+  local target=$REPLY current='' stage executable sha old_sha legacy='' allowed=0
   _hc_locations hc || return
   if [[ -e $HC_PUBLIC || -L $HC_PUBLIC ]] && ! _hc_owned_link; then
     shdeps_warn "  preserving unmanaged hc command: $HC_PUBLIC"
@@ -221,7 +221,7 @@ install() (
     _hc_core_ensure_links
     return
   fi
-  if _hc_core_verified "$HC_BINARY" && [[ $REPLY == "$HC_PIN" ]]; then
+  if _hc_verified hc "$HC_BINARY" && [[ $REPLY == "$HC_PIN" ]]; then
     [[ $HC_VERIFIED_ARCHIVE == "$HC_ARCHIVE_SHA" ]] || {
       shdeps_warn "  hc: published checksum changed for existing version $HC_PIN"
       return 1
@@ -242,7 +242,7 @@ install() (
       folder_asset=${SHDEPS_RELEASE_DIR%/}/herdrdev/herdr-core/$HC_PIN/$HC_ASSET
     fi
     if [[ ! -e $folder_asset ]] &&
-      ! { _hc_core_verified "$HC_WAITING" && [[ $REPLY == "$HC_PIN" && $HC_VERIFIED_ARCHIVE == "$HC_ARCHIVE_SHA" ]]; }; then
+      ! { _hc_verified hc "$HC_WAITING" && [[ $REPLY == "$HC_PIN" && $HC_VERIFIED_ARCHIVE == "$HC_ARCHIVE_SHA" ]]; }; then
       _hc_core_ensure_links
       return
     fi
@@ -253,7 +253,7 @@ install() (
   stage=$(mktemp -d "${HC_ROOT%/*}/.hc-download.XXXXXX") || return
   trap 'rm -rf -- "$stage"' EXIT
   executable=$stage/program
-  if _hc_core_verified "$HC_WAITING" && [[ $REPLY == "$HC_PIN" && $HC_VERIFIED_ARCHIVE == "$HC_ARCHIVE_SHA" ]]; then
+  if _hc_verified hc "$HC_WAITING" && [[ $REPLY == "$HC_PIN" && $HC_VERIFIED_ARCHIVE == "$HC_ARCHIVE_SHA" ]]; then
     cp -- "$HC_WAITING" "$executable" || return
   else
     _hc_core_download "$stage" || return
@@ -275,7 +275,7 @@ install() (
     _hc_reports_version "$executable" || return 1
   fi
   _hc_own_root || return
-  if [[ -n $current ]] && ! _hc_core_verified "$HC_BINARY"; then
+  if [[ -n $current ]] && ! _hc_verified hc "$HC_BINARY"; then
     # During one-time migration, remember the old byte identity and observed
     # version before publishing a verified waiting build or a new receipt.
     # It never authorizes activation and survives an interrupted first swap.
@@ -289,14 +289,7 @@ install() (
       mv -f -- "$stage/legacy" "$legacy" || return
     fi
   fi
-  receipt=$HC_ROOT/.verified-$sha
-  [[ ! -e $receipt && ! -L $receipt || -f $receipt && ! -L $receipt && -O $receipt ]] || return 1
-  printf 'hc %s %s\n' "$HC_PIN" "$HC_ARCHIVE_SHA" >"$stage/receipt" || return
-  if [[ -f $receipt ]]; then
-    cmp -s "$stage/receipt" "$receipt" || return 1
-  else
-    mv -f -- "$stage/receipt" "$receipt" || return
-  fi
+  _hc_publish_receipt "$executable" "hc $HC_PIN $HC_ARCHIVE_SHA" "$stage" || return 1
   if ((allowed)); then
     [[ ! -d $HC_WAITING && ! -L $HC_WAITING ]] && mv -f -- "$executable" "$HC_WAITING" || return
     if ((allowed == 2)); then
@@ -322,29 +315,8 @@ uninstall() {
   [[ $EUID != 0 ]] || return 0
   _hc_locations hc || return
   _hc_owned_root || return 0
-  local parent native_root receipt
-  parent=$(shdeps_install_dir) || return
-  native_root=${parent%/}/hc
-  if [[ -d $native_root && ! -L $native_root && -O $native_root &&
-    -f $native_root/.shdeps-release-layout && ! -L $native_root/.shdeps-release-layout &&
-    $(<"$native_root/.shdeps-release-layout") == 'v1 archive' ]]; then
-    shdeps_unlink_extras hc || return
-    rm -rf -- "$native_root" || return
-  fi
-  if [[ -L $HC_ROOT/fork-source && $(readlink "$HC_ROOT/fork-source") == "$native_root/"* ]]; then
-    rm -f -- "$HC_ROOT/fork-source" || return
-  fi
-  # Like the eza custom release hook, clean the native helper's link ledger
-  # when the custom dependency is pruned.
-  if [[ -n ${SHDEPS_STATE_DIR:-} ]]; then
-    rm -f -- "$SHDEPS_STATE_DIR/hc.binlinks" || return
-  fi
-  if _hc_owned_link; then rm -f -- "$HC_PUBLIC" || return; fi
-  if _hc_owned_link "$HC_ALIAS"; then rm -f -- "$HC_ALIAS" || return; fi
-  for receipt in "$HC_ROOT"/.verified-* "$HC_ROOT"/.legacy-*; do
-    [[ -f $receipt && ! -L $receipt && -O $receipt && ${receipt##*/} =~ ^\.(verified|legacy)-[0-9a-f]{64}$ ]] || continue
-    rm -f -- "$receipt" || return
-  done
-  rm -f -- "$HC_BINARY" "$HC_WAITING" "$HC_ROOT/.dotfiles-hc-build" || return
+  _hc_uninstall_staging hc "$HC_ROOT/fork-source" || return
+  _hc_uninstall_managed || return
+  rm -f -- "$HC_ROOT/.dotfiles-hc-build" || return
   rmdir -- "$HC_ROOT" 2>/dev/null || :
 }

@@ -19,7 +19,7 @@ if [[ -L $HERDR_CONFIG_PATH || -L ${HERDR_CONFIG_PATH%/*} ||
   printf '%s\n' 'hc-tui requires an independent configuration file.' >&2
   exit 1
 fi
-# The binaries are pinned and updated together by Shdeps.
+# Shdeps floats the client to the latest hc-tui-builds release.
 export HC_TUI_NO_UPDATE_CHECK=1
 launcher=$0
 if [[ -L $launcher ]]; then

@@ -34,7 +34,7 @@ _hc_tui_initial_theme() {
 
 _hc_tui_version_at_least() {
   local reported=$1 patch=$2
-  [[ $reported =~ ^hc-tui\ (0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\+cgraf78\.nav\.[1-9][0-9]*)?$ ]] || return 1
+  [[ $reported =~ ^hc-tui\ (0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\+cgraf78\.[a-z0-9]+([.-][a-z0-9]+)*\.[1-9][0-9]*)?$ ]] || return 1
   ((BASH_REMATCH[1] > 0 || BASH_REMATCH[2] > 1 || (BASH_REMATCH[2] == 1 && BASH_REMATCH[3] >= patch)))
 }
 
@@ -166,7 +166,6 @@ _hc_tui_sync_stock_config() (
 # waits beside the installed one, or the installed one itself.
 _hc_warn_refused() {
   local tool program version sha allowed opened
-  local lock=$HOME/.config/shdeps/hooks.d/hc-stack-build.lock
   for tool in hc hc-tui; do
     _santa_window_opened "$tool"
     opened=$REPLY
@@ -178,17 +177,10 @@ _hc_warn_refused() {
       # A user who approves it during this update needs another one to install it.
       ((allowed == 2)) || [[ $allowed$opened == 01 && $program == */waiting ]] || continue
       sha=$(_hc_sha "$program") || continue
-      # The pin may have gone on to another version since.
-      if [[ $tool == hc ]]; then
-        _hc_core_verified "$program" || continue
-        version=$REPLY
-      else
-        version=$(awk -v name="$tool" -v sha="$sha" '
-          $1 == name && NF == 2 {version = $2}
-          $1 == name && $4 == sha {found = 1}
-          END {if (found) print version}' "$lock") || continue
-      fi
-      [[ -n $version ]] || continue
+      # The receipt names the exact verified bytes, whatever release the
+      # floating installer selected most recently.
+      _hc_verified "$tool" "$program" || continue
+      version=$REPLY
       if ((allowed)); then
         _santa_advice "$opened"
       else
@@ -317,7 +309,7 @@ _hc_core_sync_preferences() (
   local binary
   _hc_program hc || return 0
   binary=$REPLY
-  [[ $binary == /*/herdrdev/herdr-core/herdr-core ]] && _hc_core_verified "$binary" || return 0
+  [[ $binary == /*/herdrdev/herdr-core/herdr-core ]] && _hc_verified hc "$binary" || return 0
   dot_xdg_path config herdr-core/config.toml || return
   _hc_merge_preferences "$REPLY" "$(_hc_core_preferences)"
 )
@@ -349,7 +341,7 @@ _hc_tui_payload() {
 # graceful detach even if another update replaces the ordinary entry point.
 _hc_tui_activate() (
   [[ ${DOTFILES_KEEP_SESSIONS:-0} != 1 ]] || return 0
-  local target=$1 public binary root active stage reported
+  local public binary root active stage reported version
   public=$(type -P hc-tui) || return 0
   _hc_tui_payload || return 0
   binary=$REPLY
@@ -357,31 +349,32 @@ _hc_tui_activate() (
   active=$root/active/hc-tui
   [[ ! -L ${active%/*} && ! -L $active && ! -d $active ]] || return 1
   [[ ! -f $active || ! $active -ef $binary ]] || return 0
-  _hc_release_pin hc-tui "$target" "$HOME/.config/shdeps/hooks.d/hc-stack-build.lock" || return 0
-  _hc_tui_navigation_supported "hc-tui $HC_PIN" || return 0
+  _hc_verified hc-tui "$binary" || return 0
+  version=$REPLY
+  _hc_tui_navigation_supported "hc-tui $version" || return 0
   _santa_allows "$binary" || return 0
   # Respect the launcher's config guard in the update environment before
   # approving the managed executable.
   reported=$("$public" --version 2>/dev/null) || return 0
-  [[ $reported == "hc-tui $HC_PIN" ]] || return 0
+  [[ $reported == "hc-tui $version" ]] || return 0
   umask 077
   mkdir -p -- "${active%/*}" || return
   [[ -d ${active%/*} && ! -L ${active%/*} && -O ${active%/*} ]] || return 1
   stage=$(mktemp -d "${active%/*}/.activation.XXXXXX") || return
   trap 'rm -f -- "$stage/hc-tui"; rmdir -- "$stage"' EXIT
   ln -- "$binary" "$stage/hc-tui" || return
-  _hc_sha_matches "$stage/hc-tui" "$HC_BINARY_SHA" || return 0
+  [[ $(_hc_sha "$stage/hc-tui") == "$(_hc_sha "$binary")" ]] || return 0
   _santa_allows "$stage/hc-tui" || return 0
   [[ $stage/hc-tui -ef $binary ]] || return 0
   reported=$("$stage/hc-tui" --version 2>/dev/null) || return 0
-  [[ $reported == "hc-tui $HC_PIN" ]] || return 0
+  [[ $reported == "hc-tui $version" ]] || return 0
   mv -f -- "$stage/hc-tui" "$active" || return
-  dot_hook_log "  Core TUI $HC_PIN approved for live client activation"
+  dot_hook_log "  Core TUI $version approved for live client activation"
 )
 
 merge() (
   _herdr_target || return 0
-  local target=$REPLY managed=false core_status=0
+  local managed=false core_status=0
   _hc_warn_refused
   _hc_tui_payload && managed=true
   # A bad native Core config must not block an independent client update.
@@ -390,6 +383,6 @@ merge() (
   if [[ $managed == true ]]; then
     _hc_tui_sync_preferences || return
   fi
-  _hc_tui_activate "$target" || return
+  _hc_tui_activate || return
   return "$core_status"
 )

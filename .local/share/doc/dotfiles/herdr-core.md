@@ -248,21 +248,18 @@ Historical command boundaries are likewise unavailable after that replay.
 
 ## Versions and updates
 
-The client release pin is in
-[hc-stack-build.lock](../../../../.config/shdeps/hooks.d/hc-stack-build.lock).
-The `hc-tui` navigation build comes from
-[hc-tui Builds](https://github.com/cgraf78/hc-tui-builds). When adopting a
-new verified immutable release, take its reported version, release tag and
-four platform digests from the published `snapshot.lock` and update them
-together in the Dotfiles lock. The existing release automation builds new
-upstream stable releases, and Argus adopts eligible complete immutable patch
-releases in the same major/minor and delta under the standing approval.
-Prefer an official release once upstream provides equivalent directional
-navigation and package-managed live restart. Each platform row records the
-SHA-256 of the archive and the executable
-inside it. Shdeps checks both digests and the program's reported version
-before installing the executable. A command or payload directory owned
-outside Shdeps is preserved.
+The client floats to the latest full
+[hc-tui Builds](https://github.com/cgraf78/hc-tui-builds) release. Shdeps'
+native GitHub release installer selects and checks the archive, requiring
+a published checksum (`release-required-checksum-v1`), and Dotfiles
+publishes the verified executable at the existing managed client path
+with a local receipt naming its exact version and digest. There is no
+tracked client version pin: publishing a release is the rollout, and the
+next `dot update` installs it. A command or payload directory owned
+outside Shdeps is preserved, and a newer installed client is never
+downgraded by an older release folder. Prefer an official release once
+upstream provides equivalent directional navigation and package-managed
+live restart.
 
 Core follows [followcat's Core releases](https://github.com/followcat/herdr-core/releases)
 on Linux x86-64 (including WSL), and the official Core release manifest on
@@ -300,20 +297,17 @@ official channel. A channel switch to a lower upstream base is deferred to
 avoid downgrading an active Core. The default channel returns to followcat
 when the override is removed.
 
-For an offline update, the fork uses the normal Shdeps GitHub release folder
-(`followcat/herdr-core/releases.json`, archive and checksum assets). The
-official Core uses `herdrdev/herdr-core/latest.json` and its matching
-`herdrdev/herdr-core/<version>/<asset>` within `SHDEPS_RELEASE_DIR`. For
-hc-tui use `<source-repo>/<source-tag>/<asset>` as recorded in the lock. The
-official followcat client pin uses
-`followcat/hc-tui/v<version>/<asset>`.
+For an offline update, both GitHub-release channels use the normal Shdeps
+release folder (`followcat/herdr-core/releases.json` and
+`cgraf78/hc-tui-builds/releases.json`, with archive and checksum assets).
+The official Core uses `herdrdev/herdr-core/latest.json` and its matching
+`herdrdev/herdr-core/<version>/<asset>` within `SHDEPS_RELEASE_DIR`.
 A managed installed program remains usable when its release is omitted
 from the folder. Check installation and the independent configuration with
 `dot doctor`.
 
-To roll back the client to the official 0.1.59 or later release, restore its version and four
-platform checksums in the lock, remove the `hc-tui source` row, and run
-`dot update -f`. Dot removes the exact navigation snippet from an otherwise
+To roll back the client, publish a newer hc-tui-builds revision carrying
+the older recipe; the next `dot update` floats to it. Dot removes the exact navigation snippet from an otherwise
 stock config when the installed client reports an official version and the
 matching Termnav snippet is still installed. For a customized config or a
 rollback without that Termnav asset, remove the navigate bindings from the
