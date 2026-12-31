@@ -610,6 +610,40 @@ _assert_eq 'hc: offline upstream release replaces local build' 'hc 0.1.23+follow
 _fork uninstall || exit 1
 _hook hc "$fixture/hc.tar.gz" install || exit 1
 
+echo '=== shared Core release ordering ==='
+_core_policy_check() (
+  # shellcheck source=/dev/null
+  . "$source_home/.local/lib/dotfiles/herdr.sh" || return
+  "$@"
+)
+_assert_exit 'Core ordering: fork revision 10 is newer than 2' 0 "$(
+  _core_policy_check _hc_core_not_older 0.1.23+followcat.10 0.1.23+followcat.2
+  echo $?
+)"
+_assert_exit 'Core ordering: fork revision 2 cannot replace 10' 1 "$(
+  _core_policy_check _hc_core_not_older 0.1.23+followcat.2.local 0.1.23+followcat.10
+  echo $?
+)"
+_assert_exit 'Core ordering: upstream patch 100 is newer than 23' 0 "$(
+  _core_policy_check _hc_core_not_older 0.1.100 0.1.23+followcat.10
+  echo $?
+)"
+_assert_exit 'Core ordering: legacy revision 10 cannot replace metadata revision 2' 1 "$(
+  _core_policy_check _hc_core_not_older 0.1.23-followcat.10 0.1.23+followcat.2
+  echo $?
+)"
+for invalid in 0.1.23-followcat.0 0.1.23+followcat.01 0.1.23+followcat.2.extra \
+  0.1.23-followcat.2.local 0.1.23+unknown.2; do
+  _assert_exit "Core ordering: invalid release $invalid rejected" 1 "$(
+    _core_policy_check _hc_core_version_valid "$invalid"
+    echo $?
+  )"
+  _assert_exit "Core ordering: invalid live version $invalid cannot authorize activation" 1 "$(
+    _core_policy_check _hc_core_not_older 0.1.23+followcat.10 "$invalid"
+    echo $?
+  )"
+done
+
 echo '=== activate the verified Core independently of ds ==='
 _test_load_dot_merge_api || exit 1
 cat >"$tools/python3" <<'EOF'
