@@ -33,6 +33,7 @@ _sha() {
 # never asked.
 tools=$fixture/tools
 unset SHDEPS_HOOK_ATTENDED SHDEPS_QUIET SHDEPS_UPDATE_TXN_ID
+unset DOTFILES_HC_CHANNEL DOTFILES_KEEP_SESSIONS
 export XDG_STATE_HOME=$fixture/state _SANTA_START_SECONDS=300
 mkdir "$tools"
 cat >"$tools/santactl" <<'EOF'
@@ -155,8 +156,15 @@ _hook() (
         printf '%s\n' "$url" >>"$fixture/downloads"
         cp "$mode" "$output"
         ;;
-      https://github.com/followcat/herdr-core/releases/latest)
-        printf 'https://github.com/followcat/herdr-core/releases/tag/v%s' "${TEST_HC_FORK_TAG:-0.1.23-followcat.1}"
+      https://github.com/followcat/herdr-core/releases/latest | https://github.com/cgraf78/herdr-core/releases/latest)
+        local tag
+        if [[ $url == */cgraf78/herdr-core/* ]]; then
+          tag=${TEST_HC_FORK_TAG:-0.1.23+followcat.2.local}
+        else
+          tag=${TEST_HC_FORK_TAG:-0.1.23-followcat.1}
+        fi
+        [[ ${TEST_HC_FORK_ENCODE_PLUS:-0} != 1 ]] || tag=${tag//+/%2B}
+        printf '%s/tag/v%s' "${url%/latest}" "$tag"
         ;;
       https://github.com/cgraf78/hc-tui-builds/releases/latest)
         printf 'https://github.com/cgraf78/hc-tui-builds/releases/tag/%s' "${TEST_HC_TUI_TAG:-v0.1.58-nav.1}"
@@ -172,13 +180,15 @@ _hook() (
     local source
     if [[ $1 == hc ]]; then
       source=$fixture_payloads/hc/herdr-core
-      [[ $2 == herdr-core && $3 == followcat/herdr-core && $# == 4 ]] || return 1
+      [[ $2 == herdr-core && ($3 == followcat/herdr-core || $3 == cgraf78/herdr-core) && $# == 4 ]] || return 1
       printf '%s\n' "$*" >>"$fixture/fork-installs"
       [[ ${TEST_HC_FORK_FAIL:-0} != 1 ]] || return 1
       [[ ${TEST_HC_FORK_NO_CHECKSUM:-0} != 1 ]] || return 1
       mkdir -p "${source%/*}" "${4%/*}" || return
       printf 'v1 archive\n' >"${source%/*}/.shdeps-release-layout"
-      printf '#!/usr/bin/env bash\nprintf "hc %%s\\n" "%s"\n' "${TEST_HC_FORK_VERSION:-${TEST_HC_FORK_TAG:-0.1.23-followcat.1}}" >"$source" || return
+      local tag=0.1.23-followcat.1
+      [[ $3 != cgraf78/herdr-core ]] || tag=0.1.23+followcat.2.local
+      printf '#!/usr/bin/env bash\nprintf "hc %%s\\n" "%s"\n' "${TEST_HC_FORK_VERSION:-${TEST_HC_FORK_TAG:-$tag}}" >"$source" || return
     elif [[ $1 == hc-tui ]]; then
       source=$fixture_payloads/hc-tui/hc-tui
       [[ $2 == hc-tui && $3 == cgraf78/hc-tui-builds && $# == 4 ]] || return 1
@@ -482,7 +492,8 @@ rmdir "$bin/herdr-core"
 _hook hc "$fixture/corrupt" install || exit 1
 
 echo '=== followcat Core release tracking ==='
-_fork() { TEST_HC_ARCH=x86_64 _hook hc "$fixture/hc.tar.gz" "$1"; }
+_fork() { TEST_HC_ARCH=x86_64 DOTFILES_HC_CHANNEL=followcat _hook hc "$fixture/hc.tar.gz" "$1"; }
+_local_fork() { TEST_HC_ARCH=x86_64 _hook hc "$fixture/hc.tar.gz" "$1"; }
 _assert_exit 'hc: provider lacking strict checksum capability refuses new fork' 1 "$(
   TEST_HC_SHDEPS_NO_CAPABILITY=1 _fork install >/dev/null 2>&1
   echo $?
@@ -522,6 +533,78 @@ TEST_HC_FORK_TAG=0.1.24-followcat.1 TEST_HC_FORK_VERSION=0.1.24-followcat.2 _for
 _assert_eq 'hc: unselected staged fork is never published' 'hc 0.1.23-followcat.2' "$("$bin/hc" --version)"
 TEST_HC_MANIFEST=$fixture/core-older.json _hook hc "$fixture/core-older.tar.gz" install >/dev/null 2>&1
 _assert_eq 'hc: lower official base cannot roll back installed fork' 'hc 0.1.23-followcat.2' "$("$bin/hc" --version)"
+
+echo '=== temporary local Followcat release ==='
+_assert_exit 'hc: temporary default installs metadata-marked release after encoded redirect' 0 "$(
+  TEST_HC_FORK_ENCODE_PLUS=1 _local_fork install
+  echo $?
+)"
+_assert_eq 'hc: local release distinctly identifies its channel' 'hc 0.1.23+followcat.2.local' "$("$bin/hc" --version)"
+_assert_contains 'hc: native installer selects personal repository' 'hc herdr-core cgraf78/herdr-core' "$(tail -1 "$fixture/fork-installs")"
+fork_calls=$(cat "$fixture/fork-installs")
+_assert_exit 'hc: same local release is a no-op' 0 "$(
+  _local_fork install
+  echo $?
+)"
+_assert_eq 'hc: no repeated native download for local release' "$fork_calls" "$(cat "$fixture/fork-installs")"
+_assert_exit 'hc: local source rejects unmarked release' 1 "$(
+  TEST_HC_FORK_TAG=0.1.23+followcat.2 _local_fork install >/dev/null 2>&1
+  echo $?
+)"
+_assert_exit 'hc: upstream source rejects local marker' 1 "$(
+  TEST_HC_FORK_TAG=0.1.23+followcat.2.local _fork install >/dev/null 2>&1
+  echo $?
+)"
+TEST_HC_FORK_TAG=0.1.23-followcat.2 _fork install >/dev/null 2>&1
+_assert_eq 'hc: equal-revision prerelease cannot downgrade metadata' 'hc 0.1.23+followcat.2.local' "$("$bin/hc" --version)"
+TEST_HC_FORK_TAG=0.1.23-followcat.3 _fork install >/dev/null 2>&1
+_assert_eq 'hc: newer prerelease of same base cannot downgrade metadata' 'hc 0.1.23+followcat.2.local' "$("$bin/hc" --version)"
+TEST_HC_FORK_TAG=0.1.23+followcat.1 _fork install >/dev/null 2>&1
+_assert_eq 'hc: lower upstream fork revision retains local release' 'hc 0.1.23+followcat.2.local' "$("$bin/hc" --version)"
+_assert_eq 'hc: rejected source changes never call native installer' "$fork_calls" "$(cat "$fixture/fork-installs")"
+_assert_exit 'hc: explicit switch back to compatible upstream equal revision succeeds' 0 "$(
+  TEST_HC_FORK_TAG=0.1.23+followcat.2 _fork install
+  echo $?
+)"
+_assert_eq 'hc: upstream canonical release replaces temporary build' 'hc 0.1.23+followcat.2' "$("$bin/hc" --version)"
+_assert_contains 'hc: switching back selects upstream repository' 'hc herdr-core followcat/herdr-core' "$(tail -1 "$fixture/fork-installs")"
+_assert_exit 'hc: selected upstream metadata outranks same revision legacy' 0 "$(
+  TEST_HC_FORK_TAG=0.1.23-followcat.2 _fork exists
+  echo $?
+)"
+_assert_eq 'hc: switchback preserves stable alias' "$alias_target" "$(readlink "$bin/herdr-core")"
+echo '=== offline temporary and upstream fork releases ==='
+local_pack=$fixture/local-fork-release
+mkdir -p "$local_pack/cgraf78/herdr-core/v0.1.23+followcat.3.local" \
+  "$local_pack/followcat/herdr-core/v0.1.23+followcat.3"
+printf '[{"tag_name":"v0.1.23%%2Bfollowcat.3.local","draft":false,"prerelease":false}]\n' \
+  >"$local_pack/cgraf78/herdr-core/releases.json"
+fork_calls=$(cat "$fixture/fork-installs")
+SHDEPS_RELEASE_DIR=$local_pack _local_fork install
+_assert_eq 'hc: offline literal percent tag keeps current version' 'hc 0.1.23+followcat.2' "$("$bin/hc" --version)"
+_assert_eq 'hc: offline encoded tag does not call native installer' "$fork_calls" "$(cat "$fixture/fork-installs")"
+printf '[{"tag_name":"v0.1.23+followcat.3.local","draft":false,"prerelease":false}]\n' \
+  >"$local_pack/cgraf78/herdr-core/releases.json"
+_assert_exit 'hc: offline pack may omit personal archive' 0 "$(
+  SHDEPS_RELEASE_DIR=$local_pack _local_fork install
+  echo $?
+)"
+_assert_eq 'hc: offline omission preserves canonical fork' 'hc 0.1.23+followcat.2' "$("$bin/hc" --version)"
+_assert_eq 'hc: omitted archive does not call native installer' "$fork_calls" "$(cat "$fixture/fork-installs")"
+cp "$fixture/hc.tar.gz" "$local_pack/cgraf78/herdr-core/v0.1.23+followcat.3.local/herdr-core-linux-x86_64.tar.gz"
+_assert_exit 'hc: unversioned personal archive supports offline install' 0 "$(
+  SHDEPS_RELEASE_DIR=$local_pack TEST_HC_FORK_TAG=0.1.23+followcat.3.local _local_fork install
+  echo $?
+)"
+_assert_eq 'hc: offline personal release identity' 'hc 0.1.23+followcat.3.local' "$("$bin/hc" --version)"
+printf '[{"tag_name":"v0.1.23+followcat.3","draft":false,"prerelease":false}]\n' \
+  >"$local_pack/followcat/herdr-core/releases.json"
+cp "$fixture/hc.tar.gz" "$local_pack/followcat/herdr-core/v0.1.23+followcat.3/herdr-core-0.1.23+followcat.3-linux-x86_64.tar.gz"
+_assert_exit 'hc: versioned upstream archive supports offline switchback' 0 "$(
+  SHDEPS_RELEASE_DIR=$local_pack TEST_HC_FORK_TAG=0.1.23+followcat.3 _fork install
+  echo $?
+)"
+_assert_eq 'hc: offline upstream release replaces local build' 'hc 0.1.23+followcat.3' "$("$bin/hc" --version)"
 # Restore the scratch fixture to the official feed for subsequent Mac and
 # client tests. Uninstallation here only touches the invocation-owned root.
 _fork uninstall || exit 1
@@ -645,15 +728,28 @@ _assert_exit 'activation: retained fork skips selection of official channel' 0 "
 )"
 _assert_file_missing 'activation: retained fork never changes opposite channel' "$TEST_HC_RESTART_CALLS"
 _assert_exit 'activation: older ds cannot activate fork' 1 "$(
-  TEST_HC_ARCH=x86_64 TEST_HC_DS_NO_SWITCH=1 _restart_merge 2>/dev/null
+  TEST_HC_ARCH=x86_64 DOTFILES_HC_CHANNEL=followcat TEST_HC_DS_NO_SWITCH=1 _restart_merge 2>/dev/null
   echo $?
 )"
 _assert_file_missing 'activation: older ds never receives fork switch' "$TEST_HC_RESTART_CALLS"
 _assert_exit 'activation: verified selected fork delegated to ds' 0 "$(
-  TEST_HC_ARCH=x86_64 _restart_merge
+  TEST_HC_ARCH=x86_64 DOTFILES_HC_CHANNEL=followcat _restart_merge
   echo $?
 )"
 _assert_file_content 'activation: fork at same stable path may switch channel' \
+  "$(printf '%s\n' --mux hc --restart-older "$alias_target" --switch-channel)" "$TEST_HC_RESTART_CALLS"
+rm "$TEST_HC_RESTART_CALLS"
+_local_fork install || exit 1
+_assert_exit 'activation: retained local binary skips upstream selection' 0 "$(
+  TEST_HC_ARCH=x86_64 DOTFILES_HC_CHANNEL=followcat _restart_merge
+  echo $?
+)"
+_assert_file_missing 'activation: temporary binary cannot activate on upstream channel' "$TEST_HC_RESTART_CALLS"
+_assert_exit 'activation: selected local binary delegated to ds' 0 "$(
+  TEST_HC_ARCH=x86_64 _restart_merge
+  echo $?
+)"
+_assert_file_content 'activation: local fork uses existing graceful switch' \
   "$(printf '%s\n' --mux hc --restart-older "$alias_target" --switch-channel)" "$TEST_HC_RESTART_CALLS"
 _fork uninstall || exit 1
 _hook hc "$fixture/hc.tar.gz" install || exit 1

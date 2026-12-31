@@ -5,7 +5,7 @@ dot_doctor_source herdr.sh || return
 doctor() {
   _herdr_target || return 0
   _dr_section 'Herdr Core'
-  local target=$REPLY tool executable expected actual allowed config root remote_command channel waiting
+  local target=$REPLY tool executable expected actual allowed config root remote_command channel installed_channel waiting
   for tool in hc hc-tui; do
     executable=$(type -P "$tool") || {
       _dr_hint_row warn "$tool is unavailable" '' 'Run dot update.'
@@ -18,6 +18,7 @@ doctor() {
     [[ -z $root ]] || { _hc_verified "$tool" "${root%/*}/waiting" && waiting=$REPLY || :; }
     if [[ $tool == hc ]]; then
       _hc_core_channel "$target" && channel=$REPLY || channel='invalid'
+      _hc_core_version_channel "$expected" && installed_channel=$REPLY || installed_channel='invalid'
     fi
     allowed=0
     _hc_program "$tool" && _santa_allows "$REPLY" || allowed=$?
@@ -29,9 +30,7 @@ doctor() {
       _dr_hint_row warn "$tool was not started" '' 'If Santa refuses it, run dot update in a terminal and approve it in the Santa window.'
     elif [[ -n $waiting && $waiting != "$expected" ]]; then
       _dr_hint_row warn "$tool $waiting waits" "$actual" 'Run dot update in a terminal and approve the release in Santa.'
-    elif [[ $tool == hc && -n $expected &&
-      ($channel == invalid || ($channel == followcat && $expected != *-followcat.*) ||
-      ($channel == official && $expected == *-followcat.*)) ]]; then
+    elif [[ $tool == hc && -n $expected && $channel != "$installed_channel" ]]; then
       _dr_hint_row warn 'hc selected channel differs from the installed release' "$actual" 'Check DOTFILES_HC_CHANNEL and run dot update.'
     elif [[ -n $expected && $actual == "$tool $expected" ]]; then
       _dr_ok "$tool executable" "$(_dr_tilde "$executable")"

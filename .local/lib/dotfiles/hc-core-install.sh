@@ -7,12 +7,14 @@ _hc_core_latest() {
   local target=$1 channel release root redirect metadata
   _hc_core_channel "$target" || return 1
   channel=$REPLY
-  HC_PIN='' HC_ARCHIVE_SHA=-
-  if [[ $channel == followcat ]]; then
-    root=https://github.com/followcat/herdr-core/releases
+  HC_PIN='' HC_ARCHIVE_SHA=- HC_CORE_REPO=''
+  if [[ $channel != official ]]; then
+    _hc_core_fork_repo "$channel" || return 1
+    HC_CORE_REPO=$REPLY
+    root=https://github.com/$HC_CORE_REPO/releases
     if [[ -n ${SHDEPS_RELEASE_DIR:-} ]]; then
       release=$(jq -er 'first(.[] | select(.draft == false and .prerelease == false)) | .tag_name' \
-        "$SHDEPS_RELEASE_DIR/followcat/herdr-core/releases.json") || return 1
+        "$SHDEPS_RELEASE_DIR/$HC_CORE_REPO/releases.json") || return 1
     else
       # As in the existing google-java-format hook, avoid a REST request on
       # every current-version check. The native installer resolves and checks
@@ -21,8 +23,12 @@ _hc_core_latest() {
         -o /dev/null -w '%{redirect_url}' "$root/latest") || return 1
       release=${redirect#"$root/tag/"}
       [[ $redirect == "$root/tag/$release" ]] || return 1
+      # GitHub percent-encodes the plus in build metadata in redirects.
+      # Decode only that separator after checking the exact repository URL.
+      release=${release//%2B/+}
+      release=${release//%2b/+}
     fi
-    [[ $release == v*-followcat.* ]] && _hc_core_version_valid "${release#v}" || return 1
+    [[ $release == v* ]] && _hc_core_version_channel "${release#v}" && [[ $REPLY == "$channel" ]] || return 1
     HC_PIN=${release#v}
     return 0
   fi
@@ -34,7 +40,7 @@ _hc_core_latest() {
       https://releases.herdr.dev/core/latest.json) || return 1
   fi
   HC_PIN=$(jq -er '.version | strings' <<<"$metadata") &&
-    _hc_core_version_valid "$HC_PIN" && [[ $HC_PIN != *-followcat.* ]] || return 1
+    _hc_core_version_channel "$HC_PIN" && [[ $REPLY == official ]] || return 1
   HC_ASSET=herdr-core-$target.tar.gz
   HC_URL=https://releases.herdr.dev/core/$HC_PIN/$HC_ASSET
   HC_ARCHIVE_SHA=$(jq -er --arg target "$target" --arg url "$HC_URL" '
@@ -50,14 +56,18 @@ _hc_core_latest() {
 _hc_core_not_older() {
   local candidate=$1 current=$2 i
   local -a wanted installed
-  IFS=.- read -r -a wanted <<<"$candidate"
-  IFS=.- read -r -a installed <<<"$current"
+  IFS=.-+ read -r -a wanted <<<"$candidate"
+  IFS=.-+ read -r -a installed <<<"$current"
   for i in 0 1 2; do
     ((10#${wanted[i]} == 10#${installed[i]})) && continue
     ((10#${wanted[i]} > 10#${installed[i]}))
     return
   done
-  [[ $candidate == *-followcat.* && $current == *-followcat.* ]] || return 0
+  [[ $candidate == *followcat.* && $current == *followcat.* ]] || return 0
+  # At the same upstream base, metadata retains stable precedence while
+  # any legacy fork revision is a prerelease. Keep that compatibility even
+  # when the legacy revision number is greater.
+  [[ $current != *+followcat.* || $candidate == *+followcat.* ]] || return 1
   ((10#${wanted[4]} >= 10#${installed[4]}))
 }
 
@@ -150,7 +160,7 @@ version() {
 
 _hc_core_download() {
   local stage=$1 parent archive source native_root link
-  if [[ $HC_PIN == *-followcat.* ]]; then
+  if [[ -n $HC_CORE_REPO ]]; then
     # Existing Shdeps fallback pattern (eza): native release discovery,
     # asset choice, checksum and atomic archive publication. Keep its source
     # payload separate from the stable executable that live Core owns.
@@ -165,7 +175,7 @@ _hc_core_download() {
     # Shdeps' generic dotted version comparison omits fork revisions. Force
     # only this staging install after our exact-tag comparison found a change.
     SHDEPS_REINSTALL=1 SHDEPS_FORCE=1 SHDEPS_REQUIRE_RELEASE_CHECKSUM=1 \
-      shdeps_github_release_install hc herdr-core followcat/herdr-core "$source" || return
+      shdeps_github_release_install hc herdr-core "$HC_CORE_REPO" "$source" || return
     parent=$(shdeps_install_dir) || return
     native_root=${parent%/}/hc
     link=$(readlink "$source") || return
@@ -235,9 +245,15 @@ install() (
   if [[ -n ${SHDEPS_RELEASE_DIR:-} ]] && _hc_core_payload; then
     # Offline packs can deliberately omit a running Core. Still repair the
     # public alias and keep the working installation in that case.
-    local folder_asset
-    if [[ $HC_PIN == *-followcat.* ]]; then
-      folder_asset=${SHDEPS_RELEASE_DIR%/}/followcat/herdr-core/v$HC_PIN/herdr-core-$HC_PIN-linux-x86_64.tar.gz
+    local folder_asset='' asset
+    if [[ -n $HC_CORE_REPO ]]; then
+      # Forks may publish versioned or unversioned archives. The native
+      # installer still selects and verifies the release asset.
+      for asset in "${SHDEPS_RELEASE_DIR%/}/$HC_CORE_REPO/v$HC_PIN"/herdr-core*-linux-x86_64.tar.gz; do
+        [[ -f $asset ]] || continue
+        folder_asset=$asset
+        break
+      done
     else
       folder_asset=${SHDEPS_RELEASE_DIR%/}/herdrdev/herdr-core/$HC_PIN/$HC_ASSET
     fi

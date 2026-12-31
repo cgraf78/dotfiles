@@ -261,9 +261,12 @@ downgraded by an older release folder. Prefer an official release once
 upstream provides equivalent directional navigation and package-managed
 live restart.
 
-Core follows [followcat's Core releases](https://github.com/followcat/herdr-core/releases)
-on Linux x86-64 (including WSL), and the official Core release manifest on
-macOS and Linux ARM64. Shdeps selects and checks the fork's GitHub release
+Core temporarily follows [our Followcat fork release](https://github.com/cgraf78/herdr-core/releases)
+on Linux x86-64 (including WSL) through the `followcat-local` channel. It
+includes [the proposed SemVer compatibility fix](https://github.com/followcat/herdr-core/pull/6)
+with a distinct `+followcat.N.local` build marker so Ovis accepts the stable
+Core base version. Native Core on macOS and Linux ARM64 follows the
+official release manifest. Shdeps selects and checks the fork's GitHub release
 archive using its normal release installer. The official adapter uses the
 publisher's manifest and verifies the selected archive digest. Both publish
 the executable atomically at the existing managed Core path and record its
@@ -276,8 +279,10 @@ and rejects `--upgrade`; `hc update` can change the managed executable outside
 Shdeps. After Shdeps installs the selected Core, Dot asks
 `ds --mux hc --restart-older` to activate a newer release in verified running
 local sessions. It permits a deliberate selected-channel switch at the same
-or a newer upstream base and compares fork revisions numerically. Equal or
-newer versions, stopped sessions and independently installed instances are skipped.
+or a newer upstream base and compares fork revisions numerically. A deliberate
+switch between the local and upstream fork can use the same fork revision
+when the metadata marker differs. Equal full versions, stopped sessions and
+independently installed instances are skipped.
 After client configuration convergence, Dot publishes a hard link to the
 verified hc-tui executable in its managed payload directory. The launcher
 opts clients into checking that approval every ten seconds. A strictly newer
@@ -290,15 +295,20 @@ Existing terminal holders retain their original executable until their
 terminals exit. The Core server itself runs the new version immediately
 after a successful handoff.
 
-To select official Core on a Linux x86-64 host, use
-`DOTFILES_HC_CHANNEL=official dot update`. Set that environment value in the
-host's shell configuration if subsequent scheduled updates should keep the
-official channel. A channel switch to a lower upstream base is deferred to
-avoid downgrading an active Core. The default channel returns to followcat
-when the override is removed.
+To return to [Followcat's upstream fork](https://github.com/followcat/herdr-core/releases)
+once its compatible release is available, use
+`DOTFILES_HC_CHANNEL=followcat dot update`. To select official Core on a Linux
+x86-64 host, use `DOTFILES_HC_CHANNEL=official dot update`. Set the corresponding
+environment value in the host's shell configuration to persist the
+selection through scheduled updates. To restore the fleet-wide upstream
+fork default, change the Linux x86-64 default in `_hc_core_channel` to
+`followcat`. A lower upstream base or fork revision, or a return to the
+prerelease spelling at the same upstream base, is deferred to preserve
+the installed release.
 
-For an offline update, both GitHub-release channels use the normal Shdeps
-release folder (`followcat/herdr-core/releases.json` and
+For an offline update, the GitHub-release channels use the normal Shdeps
+release folder (`cgraf78/herdr-core/releases.json`,
+`followcat/herdr-core/releases.json` and
 `cgraf78/hc-tui-builds/releases.json`, with archive and checksum assets).
 The official Core uses `herdrdev/herdr-core/latest.json` and its matching
 `herdrdev/herdr-core/<version>/<asset>` within `SHDEPS_RELEASE_DIR`.
