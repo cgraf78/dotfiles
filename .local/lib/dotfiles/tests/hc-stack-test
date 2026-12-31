@@ -610,22 +610,64 @@ _assert_eq 'hc: offline upstream release replaces local build' 'hc 0.1.23+follow
 _fork uninstall || exit 1
 _hook hc "$fixture/hc.tar.gz" install || exit 1
 
-echo '=== activate the verified Core through ds ==='
+echo '=== shared Core release ordering ==='
+_core_policy_check() (
+  # shellcheck source=/dev/null
+  . "$source_home/.local/lib/dotfiles/herdr.sh" || return
+  "$@"
+)
+_assert_exit 'Core ordering: fork revision 10 is newer than 2' 0 "$(
+  _core_policy_check _hc_core_not_older 0.1.23+followcat.10 0.1.23+followcat.2
+  echo $?
+)"
+_assert_exit 'Core ordering: fork revision 2 cannot replace 10' 1 "$(
+  _core_policy_check _hc_core_not_older 0.1.23+followcat.2.local 0.1.23+followcat.10
+  echo $?
+)"
+_assert_exit 'Core ordering: upstream patch 100 is newer than 23' 0 "$(
+  _core_policy_check _hc_core_not_older 0.1.100 0.1.23+followcat.10
+  echo $?
+)"
+_assert_exit 'Core ordering: legacy revision 10 cannot replace metadata revision 2' 1 "$(
+  _core_policy_check _hc_core_not_older 0.1.23-followcat.10 0.1.23+followcat.2
+  echo $?
+)"
+for invalid in 0.1.23-followcat.0 0.1.23+followcat.01 0.1.23+followcat.2.extra \
+  0.1.23-followcat.2.local 0.1.23+unknown.2; do
+  _assert_exit "Core ordering: invalid release $invalid rejected" 1 "$(
+    _core_policy_check _hc_core_version_valid "$invalid"
+    echo $?
+  )"
+  _assert_exit "Core ordering: invalid live version $invalid cannot authorize activation" 1 "$(
+    _core_policy_check _hc_core_not_older 0.1.23+followcat.10 "$invalid"
+    echo $?
+  )"
+done
+
+echo '=== activate the verified Core independently of ds ==='
 _test_load_dot_merge_api || exit 1
-cat >"$bin/ds" <<'EOF'
+cat >"$tools/python3" <<'EOF'
 #!/usr/bin/env bash
-if [[ $* == --help ]]; then
-  if [[ ${TEST_HC_DS_OLD:-0} != 1 ]]; then
-    echo '--restart-older BINARY'
-    [[ ${TEST_HC_DS_NO_SWITCH:-0} == 1 ]] || echo '--switch-channel'
-  fi
-  exit 0
-fi
-printf '%s\n' "$@" >>"$TEST_HC_RESTART_CALLS"
-exit "${TEST_HC_DS_STATUS:-0}"
+[[ $1 == -I && $2 == -S && $3 == "$TEST_HC_HELPER" ]] || exit 1
+shift 3
+case $1 in
+  list-managed)
+    printf '%s\n' "$@" >>"$TEST_HC_INVENTORY_CALLS"
+    cat "$TEST_HC_INVENTORY"
+    exit "${TEST_HC_INVENTORY_STATUS:-0}"
+    ;;
+  restart-session)
+    printf '%s\n' "$@" >>"$TEST_HC_RESTART_CALLS"
+    exit "${TEST_HC_RESTART_STATUS:-0}"
+    ;;
+  *) exit 1 ;;
+esac
 EOF
-chmod +x "$bin/ds"
-export TEST_HC_RESTART_CALLS=$fixture/restart-calls
+chmod +x "$tools/python3"
+export TEST_HC_HELPER=$source_home/.local/lib/dotfiles/hc-sessions.py
+export TEST_HC_RESTART_CALLS=$fixture/restart-calls TEST_HC_INVENTORY_CALLS=$fixture/inventory-calls
+export TEST_HC_INVENTORY=$fixture/inventory.json
+printf '%s\n' '[]' >"$TEST_HC_INVENTORY"
 _restart_merge() (
   export HOME=$home PATH="$tools:$bin:$DOT_TEST_SYSTEM_PATH"
   unset ANDROID_ROOT TERMUX_VERSION PREFIX
@@ -642,39 +684,35 @@ _restart_merge() (
   . "$source_home/.local/lib/dotfiles/merge-hooks.d/hc-restart.sh" || return
   merge
 )
-_assert_exit 'activation: keep-sessions skips ds' 0 "$(
+_assert_exit 'activation: keep-sessions skips inventory' 0 "$(
   DOTFILES_KEEP_SESSIONS=1 _restart_merge
   echo $?
 )"
-_assert_exit 'activation: unsupported platform skips ds' 0 "$(
+_assert_exit 'activation: unsupported platform skips inventory' 0 "$(
   TEST_HC_ARCH=riscv64 _restart_merge
   echo $?
 )"
-_assert_exit 'activation: old ds skips activation' 0 "$(
-  TEST_HC_DS_OLD=1 _restart_merge
-  echo $?
-)"
-_assert_file_missing 'activation: deferred updates never call ds action' "$TEST_HC_RESTART_CALLS"
+_assert_file_missing 'activation: deferred updates never inspect sessions' "$TEST_HC_INVENTORY_CALLS"
 printf '%s\n' "$(_sha "$alias_target" | awk '{print $1}')" >"$tools/refuse"
-_assert_exit 'activation: Santa refusal skips ds' 0 "$(
+_assert_exit 'activation: Santa refusal skips inventory' 0 "$(
   TEST_HC_RESTART_OSTYPE=darwin _restart_merge
   echo $?
 )"
-_assert_file_missing 'activation: Santa refusal never calls ds' "$TEST_HC_RESTART_CALLS"
+_assert_file_missing 'activation: Santa refusal never inspects sessions' "$TEST_HC_INVENTORY_CALLS"
 rm "$tools/refuse"
 receipt=${alias_target%/*}/.verified-$(_sha "$alias_target" | awk '{print $1}')
 mv "$receipt" "$fixture/activation.receipt"
-_assert_exit 'activation: retained or unverified binary skips ds' 0 "$(
+_assert_exit 'activation: retained or unverified binary skips inventory' 0 "$(
   _restart_merge
   echo $?
 )"
-_assert_file_missing 'activation: missing verification receipt never calls ds' "$TEST_HC_RESTART_CALLS"
+_assert_file_missing 'activation: missing verification receipt never inspects sessions' "$TEST_HC_INVENTORY_CALLS"
 mv "$fixture/activation.receipt" "$receipt"
 _assert_exit 'activation: retained official binary skips automatic fork selection' 0 "$(
   TEST_HC_ARCH=x86_64 _restart_merge
   echo $?
 )"
-_assert_file_missing 'activation: other selected channel cannot start ds' "$TEST_HC_RESTART_CALLS"
+_assert_file_missing 'activation: other selected channel cannot inspect sessions' "$TEST_HC_INVENTORY_CALLS"
 # Retaining a receipt for other executable bytes must not authorize execution
 # of the path or even an attempt at a handoff.
 mv "$alias_target" "$fixture/activation-verified"
@@ -684,76 +722,148 @@ printf '%s\n' executed >"$HOME/unverified-ran"
 printf 'hc 0.1.23\n'
 EOF
 chmod +x "$alias_target"
-_assert_exit 'activation: executable whose digest has no receipt skips ds' 0 "$(
+_assert_exit 'activation: executable whose digest has no receipt skips inventory' 0 "$(
   _restart_merge
   echo $?
 )"
 _assert_file_missing 'activation: unverified executable is never run' "$home/unverified-ran"
-_assert_file_missing 'activation: wrong executable digest never calls ds' "$TEST_HC_RESTART_CALLS"
+_assert_file_missing 'activation: wrong executable digest never inspects sessions' "$TEST_HC_INVENTORY_CALLS"
 mv -f "$fixture/activation-verified" "$alias_target"
 mv "$bin/hc" "$bin/hc-managed"
 cp "$alias_target" "$bin/hc"
-_assert_exit 'activation: unmanaged command skips ds' 0 "$(
+_assert_exit 'activation: unmanaged command skips inventory' 0 "$(
   _restart_merge
   echo $?
 )"
-_assert_file_missing 'activation: unmanaged command never calls ds' "$TEST_HC_RESTART_CALLS"
+_assert_file_missing 'activation: unmanaged command never inspects sessions' "$TEST_HC_INVENTORY_CALLS"
 rm "$bin/hc"
 mv "$bin/hc-managed" "$bin/hc"
-_assert_exit 'activation: exact selected release delegated to ds' 0 "$(
+_assert_exit 'activation: empty inventory is a no-op' 0 "$(
   _restart_merge
   echo $?
 )"
-_assert_file_content 'activation: only managed binary passed to ds' \
-  "$(printf '%s\n' --mux hc --restart-older "$alias_target" --switch-channel)" "$TEST_HC_RESTART_CALLS"
-rm "$TEST_HC_RESTART_CALLS"
-_assert_exit 'activation: old ds can still reconcile official release' 0 "$(
-  TEST_HC_DS_NO_SWITCH=1 _restart_merge
+_assert_file_content 'activation: inventory receives only the managed binary' \
+  "$(printf '%s\n' list-managed "$alias_target")" "$TEST_HC_INVENTORY_CALLS"
+_assert_file_missing 'activation: no restart when no cores are running' "$TEST_HC_RESTART_CALLS"
+cat >"$TEST_HC_INVENTORY" <<'EOF'
+[
+  {"name":"work space","core_id":"first","version":"0.1.22"},
+  {"name":"equal","core_id":"second","version":"0.1.23"},
+  {"name":"newer","core_id":"third","version":"0.1.24"},
+  {"name":"other","core_id":"fourth","version":"0.1.22-custom"}
+]
+EOF
+digest=$(_sha "$alias_target" | awk '{print $1}')
+_assert_exit 'activation: only older recognized releases restart' 0 "$(
+  _restart_merge
   echo $?
 )"
-_assert_file_content 'activation: old ds does not receive unknown option' \
-  "$(printf '%s\n' --mux hc --restart-older "$alias_target")" "$TEST_HC_RESTART_CALLS"
+_assert_file_content 'activation: exact session, release and verified bytes bind restart' \
+  "$(printf '%s\n' restart-session "$alias_target" 'work space' first 0.1.22 0.1.23 "$digest")" "$TEST_HC_RESTART_CALLS"
 rm "$TEST_HC_RESTART_CALLS"
 _assert_exit 'activation: handoff failure reported to Dot' 1 "$(
-  TEST_HC_DS_STATUS=1 _restart_merge
+  TEST_HC_RESTART_STATUS=1 _restart_merge
   echo $?
 )"
 _assert_file_content 'activation: failure did not retry or force stop' \
-  "$(printf '%s\n' --mux hc --restart-older "$alias_target" --switch-channel)" "$TEST_HC_RESTART_CALLS"
+  "$(printf '%s\n' restart-session "$alias_target" 'work space' first 0.1.22 0.1.23 "$digest")" "$TEST_HC_RESTART_CALLS"
 rm "$TEST_HC_RESTART_CALLS"
-_fork install || exit 1
+_assert_exit 'activation: partial inventory failure reported to Dot' 1 "$(
+  TEST_HC_INVENTORY_STATUS=1 _restart_merge
+  echo $?
+)"
+_assert_file_content 'activation: verified session still reconciled on partial inventory failure' \
+  "$(printf '%s\n' restart-session "$alias_target" 'work space' first 0.1.22 0.1.23 "$digest")" "$TEST_HC_RESTART_CALLS"
+rm "$TEST_HC_RESTART_CALLS"
+printf '%s\n' '[{"name":"valid","core_id":"ok","version":"0.1.22"},{"name":"broken","core_id":3,"version":"0.1.22"}]' >"$TEST_HC_INVENTORY"
+_assert_exit 'activation: malformed inventory fails closed before any restart' 1 "$(
+  _restart_merge 2>/dev/null
+  echo $?
+)"
+_assert_file_missing 'activation: malformed inventory does not authorize a restart' "$TEST_HC_RESTART_CALLS"
+printf '%s\n' '[{"name":"broken\nname","core_id":"bad","version":"0.1.22"}]' >"$TEST_HC_INVENTORY"
+_assert_exit 'activation: inventory field cannot split restart arguments' 1 "$(
+  _restart_merge 2>/dev/null
+  echo $?
+)"
+_assert_file_missing 'activation: control character does not authorize a restart' "$TEST_HC_RESTART_CALLS"
+printf '%s\n' '[{"name":"valid","core_id":"ok","version":"0.1.22"}]' '[]' >"$TEST_HC_INVENTORY"
+_assert_exit 'activation: multiple JSON documents are not one inventory' 1 "$(
+  _restart_merge 2>/dev/null
+  echo $?
+)"
+_assert_file_missing 'activation: multiple documents never authorize a restart' "$TEST_HC_RESTART_CALLS"
+printf '%s\n' '' >"$TEST_HC_INVENTORY"
+_assert_exit 'activation: missing inventory is an error' 1 "$(
+  _restart_merge 2>/dev/null
+  echo $?
+)"
+_assert_file_missing 'activation: missing inventory does not authorize a restart' "$TEST_HC_RESTART_CALLS"
+TEST_HC_FORK_TAG=0.1.23+followcat.2 _fork install || exit 1
+rm "$TEST_HC_INVENTORY_CALLS"
 _assert_exit 'activation: retained fork skips selection of official channel' 0 "$(
   TEST_HC_ARCH=x86_64 DOTFILES_HC_CHANNEL=official _restart_merge
   echo $?
 )"
-_assert_file_missing 'activation: retained fork never changes opposite channel' "$TEST_HC_RESTART_CALLS"
-_assert_exit 'activation: older ds cannot activate fork' 1 "$(
-  TEST_HC_ARCH=x86_64 DOTFILES_HC_CHANNEL=followcat TEST_HC_DS_NO_SWITCH=1 _restart_merge 2>/dev/null
-  echo $?
-)"
-_assert_file_missing 'activation: older ds never receives fork switch' "$TEST_HC_RESTART_CALLS"
-_assert_exit 'activation: verified selected fork delegated to ds' 0 "$(
+_assert_file_missing 'activation: retained fork never inspects opposite channel' "$TEST_HC_INVENTORY_CALLS"
+cat >"$TEST_HC_INVENTORY" <<'EOF'
+[
+  {"name":"legacy","core_id":"first","version":"0.1.23-followcat.2"},
+  {"name":"local","core_id":"second","version":"0.1.23+followcat.2.local"},
+  {"name":"newer","core_id":"third","version":"0.1.23+followcat.3"},
+  {"name":"equal","core_id":"fourth","version":"0.1.23+followcat.2"},
+  {"name":"official","core_id":"fifth","version":"0.1.23"}
+]
+EOF
+digest=$(_sha "$alias_target" | awk '{print $1}')
+_assert_exit 'activation: metadata transition and same-revision publisher switch succeed' 0 "$(
   TEST_HC_ARCH=x86_64 DOTFILES_HC_CHANNEL=followcat _restart_merge
   echo $?
 )"
-_assert_file_content 'activation: fork at same stable path may switch channel' \
-  "$(printf '%s\n' --mux hc --restart-older "$alias_target" --switch-channel)" "$TEST_HC_RESTART_CALLS"
+_assert_file_content 'activation: shared policy selects eligible legacy, local and official versions' \
+  "$(printf '%s\n' restart-session "$alias_target" legacy first 0.1.23-followcat.2 0.1.23+followcat.2 "$digest" \
+    restart-session "$alias_target" local second 0.1.23+followcat.2.local 0.1.23+followcat.2 "$digest" \
+    restart-session "$alias_target" official fifth 0.1.23 0.1.23+followcat.2 "$digest")" "$TEST_HC_RESTART_CALLS"
 rm "$TEST_HC_RESTART_CALLS"
+printf '%s\n' '[{"name":"local","core_id":"second","version":"0.1.23+followcat.3.local"}]' >"$TEST_HC_INVENTORY"
+_assert_exit 'activation: switching publisher cannot lower the fork revision' 1 "$(
+  TEST_HC_ARCH=x86_64 DOTFILES_HC_CHANNEL=followcat _restart_merge 2>/dev/null
+  echo $?
+)"
+_assert_file_missing 'activation: lower fork revision never restarts a session' "$TEST_HC_RESTART_CALLS"
+printf '%s\n' '[{"name":"official","core_id":"fifth","version":"0.1.24"}]' >"$TEST_HC_INVENTORY"
+_assert_exit 'activation: switching channel cannot lower the upstream release' 1 "$(
+  TEST_HC_ARCH=x86_64 DOTFILES_HC_CHANNEL=followcat _restart_merge 2>/dev/null
+  echo $?
+)"
+_assert_file_missing 'activation: lower upstream release never restarts a session' "$TEST_HC_RESTART_CALLS"
 _local_fork install || exit 1
 _assert_exit 'activation: retained local binary skips upstream selection' 0 "$(
   TEST_HC_ARCH=x86_64 DOTFILES_HC_CHANNEL=followcat _restart_merge
   echo $?
 )"
 _assert_file_missing 'activation: temporary binary cannot activate on upstream channel' "$TEST_HC_RESTART_CALLS"
-_assert_exit 'activation: selected local binary delegated to ds' 0 "$(
+printf '%s\n' '[{"name":"upstream","core_id":"first","version":"0.1.23+followcat.2"}]' >"$TEST_HC_INVENTORY"
+digest=$(_sha "$alias_target" | awk '{print $1}')
+_assert_exit 'activation: selected local binary activates independently' 0 "$(
   TEST_HC_ARCH=x86_64 _restart_merge
   echo $?
 )"
-_assert_file_content 'activation: local fork uses existing graceful switch' \
-  "$(printf '%s\n' --mux hc --restart-older "$alias_target" --switch-channel)" "$TEST_HC_RESTART_CALLS"
+_assert_file_content 'activation: local fork uses exact verified graceful switch' \
+  "$(printf '%s\n' restart-session "$alias_target" upstream first 0.1.23+followcat.2 0.1.23+followcat.2.local "$digest")" "$TEST_HC_RESTART_CALLS"
+rm "$TEST_HC_RESTART_CALLS"
+_fork uninstall || exit 1
+TEST_HC_FORK_TAG=0.1.23-followcat.2 _fork install || exit 1
+printf '%s\n' '[{"name":"stable","core_id":"first","version":"0.1.23+followcat.1"}]' >"$TEST_HC_INVENTORY"
+_assert_exit 'activation: same-base metadata does not regress to legacy prerelease' 0 "$(
+  TEST_HC_ARCH=x86_64 DOTFILES_HC_CHANNEL=followcat _restart_merge
+  echo $?
+)"
+_assert_file_missing 'activation: metadata regression in same channel never restarts' "$TEST_HC_RESTART_CALLS"
 _fork uninstall || exit 1
 _hook hc "$fixture/hc.tar.gz" install || exit 1
-unset TEST_HC_RESTART_CALLS
+rm "$tools/python3"
+unset TEST_HC_RESTART_CALLS TEST_HC_INVENTORY_CALLS TEST_HC_INVENTORY TEST_HC_HELPER
 
 echo '=== hc-tui-builds release tracking ==='
 _assert_exit 'hc-tui: staged build must report the selected release' 1 "$(

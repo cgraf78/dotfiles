@@ -134,6 +134,7 @@ program	.local/lib/dotfiles/tests/footprint-test
 program	.local/lib/dotfiles/tests/github-token-test
 program	.local/lib/dotfiles/tests/github-transport-test
 program	.local/lib/dotfiles/tests/harness-isolation-test
+program	.local/lib/dotfiles/tests/hc-sessions-test
 program	.local/lib/dotfiles/tests/hc-stack-test
 program	.local/lib/dotfiles/tests/herdr-config-test
 program	.local/lib/dotfiles/tests/helpers.sh

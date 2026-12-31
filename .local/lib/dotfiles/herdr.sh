@@ -160,6 +160,27 @@ _hc_core_version_channel() {
   esac
 }
 
+# One release policy for installation and for activating running managed
+# cores. At an equal upstream version, a channel change is deliberate and
+# fork revisions are ordered numerically. Build metadata preserves stable
+# SemVer precedence for Ovis: do not regress to a legacy prerelease at the
+# same base, even if its revision number is higher.
+_hc_core_not_older() {
+  local candidate=$1 current=$2 i
+  local -a candidate_parts current_parts
+  _hc_core_version_valid "$candidate" && _hc_core_version_valid "$current" || return 1
+  IFS=.-+ read -r -a candidate_parts <<<"$candidate"
+  IFS=.-+ read -r -a current_parts <<<"$current"
+  for i in 0 1 2; do
+    ((10#${candidate_parts[i]} == 10#${current_parts[i]})) && continue
+    ((10#${candidate_parts[i]} > 10#${current_parts[i]}))
+    return
+  done
+  [[ $candidate == *followcat.* && $current == *followcat.* ]] || return 0
+  [[ $current != *+followcat.* || $candidate == *+followcat.* ]] || return 1
+  ((10#${candidate_parts[4]} >= 10#${current_parts[4]}))
+}
+
 _hc_core_fork_repo() {
   case $1 in
     followcat) REPLY=followcat/herdr-core ;;
@@ -207,6 +228,9 @@ _hc_verified() {
   REPLY=$version
   # shellcheck disable=SC2034
   HC_VERIFIED_ARCHIVE=$archive
+  # The activation hook binds its restart request to these exact bytes.
+  # shellcheck disable=SC2034
+  HC_VERIFIED_SHA=$sha
 }
 
 # Resolve the key profile and CLI from one installed Termnav release. An
