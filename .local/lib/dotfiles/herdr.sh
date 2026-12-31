@@ -133,19 +133,39 @@ _hc_sha_matches() {
   [[ $actual == "$2" ]]
 }
 
-# Followcat currently publishes only Linux x86-64. Native Core on other
-# supported platforms follows the official release feed.
+# The Followcat builds are Linux x86-64 only. The temporary local release
+# bridges Ovis compatibility until Followcat publishes the metadata fix.
+# Restore the default to followcat when that release is available.
 _hc_core_channel() {
   if [[ $1 == linux-x86_64 ]]; then
-    REPLY=${DOTFILES_HC_CHANNEL:-followcat}
+    REPLY=${DOTFILES_HC_CHANNEL:-followcat-local}
   else
     REPLY=${DOTFILES_HC_CHANNEL:-official}
   fi
-  [[ $REPLY == official || ($REPLY == followcat && $1 == linux-x86_64) ]]
+  [[ $REPLY == official || (($REPLY == followcat || $REPLY == followcat-local) && $1 == linux-x86_64) ]]
 }
 
 _hc_core_version_valid() {
-  [[ $1 =~ ^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-followcat\.[1-9][0-9]{0,8})?$ ]]
+  [[ $1 =~ ^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-followcat\.[1-9][0-9]{0,8}|\+followcat\.[1-9][0-9]{0,8}(\.local)?)?$ ]]
+}
+
+# The distinct local build marker makes a source switch unambiguous even
+# when Followcat publishes the same base version and fork revision.
+_hc_core_version_channel() {
+  _hc_core_version_valid "$1" || return 1
+  case $1 in
+    *+followcat.*.local) REPLY=followcat-local ;;
+    *followcat.*) REPLY=followcat ;;
+    *) REPLY=official ;;
+  esac
+}
+
+_hc_core_fork_repo() {
+  case $1 in
+    followcat) REPLY=followcat/herdr-core ;;
+    followcat-local) REPLY=cgraf78/herdr-core ;;
+    *) return 1 ;;
+  esac
 }
 
 _hc_tui_version_valid() {
@@ -177,7 +197,7 @@ _hc_verified() {
   [[ -f $receipt && ! -L $receipt && -O $receipt ]] || return 1
   read -r receipt_name version archive extra <"$receipt" || return
   [[ $receipt_name == "$name" && -z $extra ]] && _hc_version_valid "$name" "$version" || return 1
-  if [[ $name == hc && $version != *-followcat.* ]]; then
+  if [[ $name == hc ]] && _hc_core_version_channel "$version" && [[ $REPLY == official ]]; then
     # Official Core's receipt remembers the exact manifest digest. Every
     # GitHub-release channel leaves archive verification to Shdeps.
     [[ $archive =~ ^[0-9a-f]{64}$ ]] || return 1

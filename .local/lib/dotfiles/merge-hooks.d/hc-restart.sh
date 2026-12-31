@@ -5,7 +5,7 @@ dot_hook_source herdr.sh || return
 merge() (
   [[ ${DOTFILES_KEEP_SESSIONS:-0} != 1 ]] || return 0
   _herdr_target || return 0
-  local target=$REPLY binary public ds_command usage version
+  local target=$REPLY binary public ds_command usage version channel
   public=$(type -P hc) || return 0
   binary=$(readlink "$public") || return 0
   # Only the installer-owned payload may replace a live server. In particular,
@@ -17,13 +17,10 @@ merge() (
   _hc_verified hc "$binary" && _santa_allows "$binary" || return 0
   version=$REPLY
   _hc_core_channel "$target" || return 0
+  channel=$REPLY
   # If a channel change was deferred or unavailable, the old verified
   # executable can remain installed. Do not activate that opposite channel.
-  if [[ $REPLY == followcat ]]; then
-    [[ $version == *-followcat.* ]] || return 0
-  else
-    [[ $version != *-followcat.* ]] || return 0
-  fi
+  _hc_core_version_channel "$version" && [[ $REPLY == "$channel" ]] || return 0
   ds_command=$(type -P ds) || return 0
   # An offline dependency refresh can retain a ds that predates this action.
   usage=$("$ds_command" --help 2>/dev/null) || return 0
@@ -34,7 +31,7 @@ merge() (
   # converges too. ds does nothing to an equal or newer running version.
   if [[ $usage == *--switch-channel* ]]; then
     "$ds_command" --mux hc --restart-older "$binary" --switch-channel
-  elif [[ $version != *-followcat.* ]]; then
+  elif [[ $channel == official ]]; then
     "$ds_command" --mux hc --restart-older "$binary"
   else
     dot_hook_warn '  Core: update ds before activating the followcat release'
