@@ -7,8 +7,7 @@
   answer. List rule directories directly if a search returns empty.
 - Give every `rg` and `fd` the full path of the file or narrow folder to search,
   also after a `cd`; never `.`, a bare file name or no path.
-- Run Bash commands in separate calls, not chained with `&&`, to avoid prompts.
-  Use `git -C <path>` to target a checkout.
+- Use `git -C <path>` to target a checkout.
 - Prefer file-edit tools for tracked files: their hooks format, lint, and track
   the change. After a shell write to a tracked file, run `checkrun format` and
   `checkrun lint` on it.
