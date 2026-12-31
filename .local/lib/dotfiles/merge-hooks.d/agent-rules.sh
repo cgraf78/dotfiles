@@ -74,7 +74,7 @@ _dot_agent_rules_emit_rules() {
   while IFS= read -r source; do
     [[ -n "$source" ]] || continue
     _dot_agent_rules_manifest_field_valid "$source" || return 1
-    printf 'rule\t%s\n' "$source"
+    printf 'rule\t%s\n' "$source" || return 1
   done <<<"$listing"
 }
 
@@ -94,7 +94,7 @@ _dot_agent_rules_emit_playbooks() {
     esac
     _dot_agent_rules_manifest_field_valid "$route" || return 1
     _dot_agent_rules_manifest_field_valid "$file" || return 1
-    printf 'playbook\t%s\t%s\n' "$route" "$file"
+    printf 'playbook\t%s\t%s\n' "$route" "$file" || return 1
   done <<<"$listing"
 }
 
@@ -106,9 +106,12 @@ declare -gA _DOT_AGENT_RULES_STATE=()
 # agent is absent. An unreadable manifest counts as a selection, so losing it
 # cannot remove a file.
 _dot_agent_rules_was_written() {
-  local target="$1" installed="$2"
+  local target="$1" installed="$2" status=0
   [[ -e "$target" ]] || return 1
-  [[ ! -r "$installed" ]] || grep -Fxq -- $'target-file\t'"$target" "$installed"
+  [[ -r "$installed" ]] || return 0
+  # Only 1 means that the line is not there. Any other failure is no answer.
+  grep -Fxq -- $'target-file\t'"$target" "$installed" || status=$?
+  ((status != 1))
 }
 
 # Record where an agent was found, now and in earlier updates. Only these places
@@ -122,7 +125,7 @@ _dot_agent_rules_emit_seen() {
   if ((answer == 0)) && _dot_agent_resolve "$_DOT_AGENT_FOUND" &&
     _dot_agent_rules_manifest_field_valid "$REPLY"; then
     found="$REPLY"
-    printf '# agent-seen\t%s\t%s\n' "$agent" "$found"
+    printf '# agent-seen\t%s\t%s\n' "$agent" "$found" || return 1
   fi
   for row in "${_DOT_AGENT_ROWS[@]+"${_DOT_AGENT_ROWS[@]}"}"; do
     [[ "$row" == "$agent"$'\tseen\t'* ]] || continue
@@ -130,8 +133,9 @@ _dot_agent_rules_emit_seen() {
     [[ "$location" != "$found" ]] || continue
     ((answer != 0)) || _dot_agent_in_container ||
       ! _dot_agent_path_gone "$location" || continue
-    printf '# agent-seen\t%s\t%s\n' "$agent" "$location"
+    printf '# agent-seen\t%s\t%s\n' "$agent" "$location" || return 1
   done
+  return 0
 }
 
 # Emit a marker for every agent in the table that is absent, and set
@@ -157,7 +161,7 @@ _dot_agent_rules_emit_agents() {
     done
     answer=0
     _dot_agent_presence "$agent" || answer=$?
-    _dot_agent_rules_emit_seen "$agent" "$answer"
+    _dot_agent_rules_emit_seen "$agent" "$answer" || return 1
     case "$answer" in
       0) marker='' ;;
       1)
@@ -166,7 +170,7 @@ _dot_agent_rules_emit_agents() {
         ;;
       *) marker="$old" ;;
     esac
-    [[ -z "$marker" ]] || printf '# %s\t%s\n' "$marker" "$agent"
+    [[ -z "$marker" ]] || printf '# %s\t%s\n' "$marker" "$agent" || return 1
     case "$answer" in
       0) _DOT_AGENT_RULES_STATE[$agent]=present ;;
       1) _DOT_AGENT_RULES_STATE[$agent]="${marker#agent-}" ;;
@@ -204,14 +208,14 @@ _dot_agent_rules_emit_targets() {
     [[ -n "$conf" ]] || continue
     while IFS= read -r line || [[ -n "$line" ]]; do
       line=$(printf '%s\n' "$line" |
-        sed 's/[[:space:]]*#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//')
+        sed 's/[[:space:]]*#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//') || return 1
       [[ -n "$line" ]] || continue
       target=$(_dot_agent_rules_expand_target "$line") || return 1
       _dot_agent_rules_manifest_field_valid "$target" || return 1
       [[ -n "${seen[$target]+x}" ]] && continue
       seen[$target]=1
       _dot_agent_rules_target_wanted "$target" "$installed" || continue
-      printf 'target-file\t%s\n' "$target"
+      printf 'target-file\t%s\n' "$target" || return 1
     done <"$conf" || return 1
   done <<<"$listing"
   if ((${#seen[@]} == 0)); then
@@ -220,6 +224,10 @@ _dot_agent_rules_emit_targets() {
   fi
 }
 
+# Every line that is written is checked, here and in the functions above. The
+# provider takes a line that is not there as a decision and removes those rules,
+# so a manifest cut by a full disk must never replace the last one.
+#
 # Args: $1 = destination, $2 = installed manifest, $3 = update or check
 _dot_agent_rules_build_manifest() {
   local destination="$1" installed="$2" mode="$3" rule_root playbook_root

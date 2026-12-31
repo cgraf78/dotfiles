@@ -96,8 +96,11 @@ _dot_agent_load_records() {
 }
 
 # A container can share the home of a host whose agents it cannot see.
+#
+# Args: $1 = root folder of the system; only tests give one
 _dot_agent_in_container() {
-  [[ -e /.dockerenv || -e /run/.containerenv ]]
+  local root="${1:-}"
+  [[ -e "$root/.dockerenv" || -e "$root/run/.containerenv" ]]
 }
 
 _dot_agent_path_ignored() {

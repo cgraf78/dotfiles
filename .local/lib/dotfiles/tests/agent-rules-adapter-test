@@ -366,6 +366,28 @@ mv "$work/rules.away" "$rule_root"
 _check_with 0
 _assert_eq "agent rules adapter: repaired sources match the manifest again" "current" "$check_reply"
 
+# A disk that is full for a moment loses single lines. A lost record must be missed
+# at once: a later line that is written again must not hide the gap.
+cp "$manifest" "$work/before-full.tsv"
+for lost_line in 'rule\t%s\n' 'playbook\t%s\t%s\n' 'target-file\t%s\n'; do
+  : >"$call_log"
+  full_status=0
+  (
+    lost=0
+    # shellcheck disable=SC2059 # The hook's own format.
+    printf() {
+      if [[ "$1" == "$lost_line" ]] && ((lost++ == 0)); then return 1; fi
+      builtin printf "$@"
+    }
+    _run_merge "$mock_bin:$DOT_TEST_SYSTEM_PATH"
+  ) >/dev/null 2>&1 || full_status=$?
+  _assert_exit "agent rules adapter: a lost ${lost_line%%\\*} line fails the hook" 2 "$full_status"
+  _assert_file_content "agent rules adapter: a lost ${lost_line%%\\*} line keeps the manifest" \
+    "$(cat "$work/before-full.tsv")" "$manifest"
+  _assert_file_content "agent rules adapter: a lost ${lost_line%%\\*} line launches no provider" \
+    "" "$call_log"
+done
+
 # A failed trust/discovery pass must neither replace the last good manifest nor
 # launch the provider with a partial policy view.
 last_good=$(_tmpfile)
@@ -593,6 +615,61 @@ _assert_not_contains "agent rules doctor: a hook without the budget helpers repo
   "budget" "$doctor_rows"
 rm -f "$claude_target"
 
+# An overlay can add targets in a *.conf list, and rules in a *.replace folder.
+printf '%s\n' '$HOME/.overlay-agent/AGENTS.md' >"$target_root/90-overlay.conf"
+mkdir -p "$rule_root/900-more.replace"
+printf '# More\n\n<!-- agent-rule-id: adapter-more -->\n' >"$rule_root/900-more.replace/50-more.md"
+_run_merge "$mock_bin:$DOT_TEST_SYSTEM_PATH"
+_assert_contains "agent rules adapter: a target list named .conf is read" \
+  $'target-file\t'"$fixture_home/.overlay-agent/AGENTS.md" "$(<"$manifest")"
+_assert_contains "agent rules adapter: a rule in a .replace folder is selected" \
+  $'rule\t'"$rule_root/900-more.replace/50-more.md" "$(<"$manifest")"
+rm -r "$target_root/90-overlay.conf" "$rule_root/900-more.replace"
+_run_merge "$mock_bin:$DOT_TEST_SYSTEM_PATH"
+
+# Neither a good nor a failed update, nor a check, leaves a temporary file.
+printf 'no/absolute/path\n' >"$target_root/60-bad.txt"
+_run_merge "$mock_bin:$DOT_TEST_SYSTEM_PATH" >/dev/null 2>&1 || :
+rm -f "$target_root/60-bad.txt"
+_assert_eq "agent rules adapter: no temporary manifest stays" "" \
+  "$(cd "${manifest%/*}" && ls -d -- *.tmp.* 2>/dev/null)"
+mkdir "$work/check-tmp"
+TMPDIR="$work/check-tmp" _check_with 0
+_assert_eq "agent rules adapter: the installed check leaves no temporary folder" "" \
+  "$(ls -A "$work/check-tmp")"
+
+# A program that fails while a target line is read must not take a target away.
+mkdir "$work/bad-sed"
+cat >"$work/bad-sed/sed" <<EOF
+#!$BASH
+text=\$(cat; printf .)
+if [[ \$text == *.codex/AGENTS.md* && \$1 == *'[[:space:]]*#'* ]]; then exit 1; fi
+printf '%s' "\${text%.}" | "$(command -v sed)" "\$@"
+EOF
+chmod +x "$work/bad-sed/sed"
+cp "$manifest" "$work/before-sed.tsv"
+sed_status=0
+_run_merge "$work/bad-sed:$mock_bin:$DOT_TEST_SYSTEM_PATH" >/dev/null 2>&1 || sed_status=$?
+_assert_exit "agent rules adapter: a failed sed fails the hook" 2 "$sed_status"
+_assert_file_content "agent rules adapter: a failed sed keeps the manifest" \
+  "$(cat "$work/before-sed.tsv")" "$manifest"
+
+# Every presence case below replaces this check, so the real one is tested here. If
+# it missed a container, two updates in there could remove the rules of the host.
+mkdir -p "$work/no-container" "$work/docker" "$work/podman/run"
+: >"$work/docker/.dockerenv"
+: >"$work/podman/run/.containerenv"
+_in_container() (
+  # shellcheck source=/dev/null
+  source "$source_home/.local/lib/dotfiles/merge-hooks.d/lib/agent-presence.sh" || exit 9
+  _dot_agent_in_container "$work/$1"
+)
+for container in "no-container 1" "docker 0" "podman 0"; do
+  container_status=0
+  _in_container "${container% *}" || container_status=$?
+  _assert_exit "agent presence: recognizes ${container% *}" "${container#* }" "$container_status"
+done
+
 # Agent presence. The table below names invented agents, so no agent on the
 # machine running this suite can change a result. The hook's whole decision is
 # which targets the manifest selects; the scripted provider writes and removes
@@ -663,6 +740,15 @@ _install_agent "$agent_bin/fake-agent"
 _update "an agent installed later gets its rules" yes "$shell_path"
 _assert_not_contains "agent presence: a present agent has no missing marker" \
   "agent-missing" "$(<"$manifest")"
+
+# A search that fails is no answer to whether the last update selected the target.
+mkdir "$work/bad-grep"
+printf '#!/bin/sh\nexit 2\n' >"$work/bad-grep/grep"
+chmod +x "$work/bad-grep/grep"
+rm -f "$agent_bin/fake-agent"
+_update "a failed search keeps the rules" yes "$work/bad-grep:$shell_path"
+_install_agent "$agent_bin/fake-agent"
+_update "the agent is found again" yes "$shell_path"
 
 rm -f "$agent_bin/fake-agent"
 _run_presence "$shell_path" no _dot_agent_rules_check_installed
@@ -950,5 +1036,12 @@ if [[ "$(id -u)" -ne 0 ]]; then
   _broken_table_case "an unreadable table directory"
   chmod 700 "$agents_root"
 fi
+
+# A file with the agent's name that cannot run is no agent.
+_write_agents 'fake command fake-agent'
+rm -f "$manifest" "$agent_target"
+: >"$agent_bin/fake-agent"
+chmod 644 "$agent_bin/fake-agent"
+_update "a file that cannot run is no agent" no "$shell_path"
 
 _test_summary
