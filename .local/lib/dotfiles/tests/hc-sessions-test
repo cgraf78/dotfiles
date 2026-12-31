@@ -3,6 +3,17 @@
 . "$(dirname "$0")/clean-env.sh" || exit 1
 set -o pipefail
 . "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
+# Match the activation hook's managed platforms. Recent Android Python also
+# reports a distinct platform, so the native peer-credential tests cannot
+# exercise either of Core's supported Unix process verification APIs there.
+# shellcheck source=/dev/null
+. "${DOT_TEST_SOURCE_HOME:-$HOME}/.local/lib/dotfiles/herdr.sh" || exit 1
+_herdr_target || _test_skip_suite 'managed Core is unavailable on this platform'
+python_platform=$(python3 -I -S -c 'import sys; print(sys.platform)') || exit 1
+case $python_platform in
+  linux* | darwin) ;;
+  *) _test_skip_suite "Core process verification is unavailable on $python_platform" ;;
+esac
 python3 -I -S -B "${BASH_SOURCE[0]%/*}/hc_sessions_test.py"
 status=$?
 _assert_eq "Core lifecycle tests" 0 "$status"
