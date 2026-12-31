@@ -49,28 +49,6 @@ _hc_core_latest() {
   [[ $HC_ARCHIVE_SHA =~ ^[0-9a-f]{64}$ ]]
 }
 
-# A single comparison policy also guards installation before replacing the
-# executable, so an old release folder cannot leave a newer live Core with
-# an older executable on disk. A selected channel change at the same base
-# version is deliberate. Within a fork, compare the revision numerically.
-_hc_core_not_older() {
-  local candidate=$1 current=$2 i
-  local -a wanted installed
-  IFS=.-+ read -r -a wanted <<<"$candidate"
-  IFS=.-+ read -r -a installed <<<"$current"
-  for i in 0 1 2; do
-    ((10#${wanted[i]} == 10#${installed[i]})) && continue
-    ((10#${wanted[i]} > 10#${installed[i]}))
-    return
-  done
-  [[ $candidate == *followcat.* && $current == *followcat.* ]] || return 0
-  # At the same upstream base, metadata retains stable precedence while
-  # any legacy fork revision is a prerelease. Keep that compatibility even
-  # when the legacy revision number is greater.
-  [[ $current != *+followcat.* || $candidate == *+followcat.* ]] || return 1
-  ((10#${wanted[4]} >= 10#${installed[4]}))
-}
-
 _hc_core_payload() {
   _hc_owned_root && [[ -f $HC_BINARY && ! -L $HC_BINARY && -O $HC_BINARY && -x $HC_BINARY ]]
 }

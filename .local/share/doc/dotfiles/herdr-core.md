@@ -276,12 +276,15 @@ without a checksum for the selected asset. There is no tracked Core version pin.
 
 Use `dot update` for both tools. The client suppresses its own version check
 and rejects `--upgrade`; `hc update` can change the managed executable outside
-Shdeps. After Shdeps installs the selected Core, Dot asks
-`ds --mux hc --restart-older` to activate a newer release in verified running
-local sessions. It permits a deliberate selected-channel switch at the same
-or a newer upstream base and compares fork revisions numerically. A deliberate
-switch between the local and upstream fork can use the same fork revision
-when the metadata marker differs. Equal full versions, stopped sessions and
+Shdeps. After Shdeps installs the selected Core, the Dotfiles merge hook
+applies the same release comparison used by the installer to verified
+running local sessions. Its private helper uses Core's native restart
+protocol and verifies the session identity, process executable and
+replacement binary digest. This works independently of any DS client.
+A deliberate selected-channel switch can use the same or a newer upstream
+base, and fork revisions are compared numerically. A deliberate switch
+between the local and upstream fork can use the same fork revision when the
+metadata marker differs. Equal full versions, stopped sessions and
 independently installed instances are skipped.
 After client configuration convergence, Dot publishes a hard link to the
 verified hc-tui executable in its managed payload directory. The launcher

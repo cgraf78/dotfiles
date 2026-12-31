@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Core lifecycle fixtures use isolated state and Unix sockets.
+. "$(dirname "$0")/clean-env.sh" || exit 1
+set -o pipefail
+. "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
+python3 -I -S -B "${BASH_SOURCE[0]%/*}/hc_sessions_test.py"
+status=$?
+_assert_eq "Core lifecycle tests" 0 "$status"
+_test_summary
