@@ -1,4 +1,5 @@
 # shellcheck shell=bash
-_HC_LOCK=${BASH_SOURCE[0]%/*}/hc-stack-build.lock
 # shellcheck source=/dev/null
-. "$HOME/.local/lib/dotfiles/hc-stack-install.sh" || return
+. "$HOME/.local/lib/dotfiles/hc-shared-install.sh" || return
+# shellcheck source=/dev/null
+. "$HOME/.local/lib/dotfiles/hc-tui-install.sh" || return

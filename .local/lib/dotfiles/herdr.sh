@@ -117,18 +117,6 @@ _hc_program() {
   esac
 }
 
-# Read the selected release and both digests for this platform. The installer
-# and live activation must agree on the exact bytes that may run.
-_hc_release_pin() {
-  local name=$1 target=$2 lock=$3
-  # Outputs used by the installer and Core activation hook.
-  # shellcheck disable=SC2034
-  HC_PIN=$(awk -v name="$name" '$1 == name && NF == 2 {print $2}' "$lock") || return
-  read -r HC_ARCHIVE_SHA HC_BINARY_SHA <<<"$(awk -v name="$name" -v target="$target" \
-    '$1 == name && $2 == target && NF == 4 {print $3, $4}' "$lock")" || return
-  [[ $HC_ARCHIVE_SHA =~ ^[0-9a-f]{64}$ && $HC_BINARY_SHA =~ ^[0-9a-f]{64}$ ]]
-}
-
 _hc_sha() {
   local actual
   if command -v sha256sum >/dev/null 2>&1; then
@@ -160,30 +148,43 @@ _hc_core_version_valid() {
   [[ $1 =~ ^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-followcat\.[1-9][0-9]{0,8})?$ ]]
 }
 
-# Read the receipt attached to the exact installed bytes. Publish a receipt
-# before replacing the executable, so an interrupted update can identify
-# either the old or the new binary without guessing its provenance.
-_hc_core_verified() {
-  local binary=$1 receipt sha name version archive extra root marker
+_hc_tui_version_valid() {
+  [[ $1 =~ ^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\+cgraf78\.[a-z0-9]+([.-][a-z0-9]+)*\.[1-9][0-9]{0,8}$ ]]
+}
+
+_hc_version_valid() {
+  case $1 in
+    hc) _hc_core_version_valid "$2" ;;
+    hc-tui) _hc_tui_version_valid "$2" ;;
+    *) return 1 ;;
+  esac
+}
+
+# Read the receipt attached to the exact installed bytes of tool $1.
+# Publish a receipt before replacing the executable, so an interrupted
+# update can identify either the old or the new binary without guessing
+# its provenance.
+_hc_verified() {
+  local name=$1 binary=$2 receipt sha receipt_name version archive extra root marker
   [[ -f $binary && ! -L $binary && -O $binary && -x $binary ]] || return 1
   root=${binary%/*}
   marker=$root/.dotfiles-hc-build
   [[ -d $root && ! -L $root && -O $root && -f $marker && ! -L $marker &&
-    -O $marker && $(<"$marker") == hc ]] || return 1
+    -O $marker && $(<"$marker") == "$name" ]] || return 1
   sha=$(_hc_sha "$binary") || return
   [[ $sha =~ ^[0-9a-f]{64}$ ]] || return 1
   receipt=$root/.verified-$sha
   [[ -f $receipt && ! -L $receipt && -O $receipt ]] || return 1
-  read -r name version archive extra <"$receipt" || return
-  [[ $name == hc && -z $extra ]] && _hc_core_version_valid "$version" || return 1
-  if [[ $version == *-followcat.* ]]; then
-    [[ $archive == - ]] || return 1
-  else
+  read -r receipt_name version archive extra <"$receipt" || return
+  [[ $receipt_name == "$name" && -z $extra ]] && _hc_version_valid "$name" "$version" || return 1
+  if [[ $name == hc && $version != *-followcat.* ]]; then
+    # Official Core's receipt remembers the exact manifest digest. Every
+    # GitHub-release channel leaves archive verification to Shdeps.
     [[ $archive =~ ^[0-9a-f]{64}$ ]] || return 1
+  else
+    [[ $archive == - ]] || return 1
   fi
   REPLY=$version
-  # The native fork helper owns archive verification. For official releases
-  # the receipt also remembers the exact manifest digest.
   # shellcheck disable=SC2034
   HC_VERIFIED_ARCHIVE=$archive
 }
