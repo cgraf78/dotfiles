@@ -51,8 +51,9 @@ than editing generated outputs.
   was useful once, or current host, version, path, identifier, address, and
   workaround details are worth remembering.
 - Keep repository and service facts in their authoritative documentation. Keep
-  point-in-time evidence and uncertain observations in durable memory rather
-  than turning them into behavioral policy.
+  point-in-time evidence in the task's notes, and uncertain but lasting
+  observations in durable memory, rather than turning them into behavioral
+  policy.
 - One demonstrated hard safety boundary can justify promotion. Otherwise prefer
   evidence from multiple independent tasks before generalizing.
 

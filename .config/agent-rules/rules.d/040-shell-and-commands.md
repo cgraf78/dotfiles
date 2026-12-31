@@ -9,11 +9,9 @@
   also after a `cd`; never `.`, a bare file name or no path.
 - Run Bash commands in separate calls, not chained with `&&`, to avoid prompts.
   Use `git -C <path>` to target a checkout.
-- Use file-edit tools for writes so post-edit hooks format, lint, and track
-  them. Repo generators, formatters, and VCS commands are allowed. Keep shell
-  writes (`sed -i`, heredocs, redirection, copies) for temp files, remote hosts,
-  files the tools cannot handle, and one substitution across many files. Then
-  format and lint any tracked file they touched.
+- Prefer file-edit tools for tracked files: their hooks format, lint, and track
+  the change. After a shell write to a tracked file, run `checkrun format` and
+  `checkrun lint` on it.
 - For verification pipelines, groups, or sequences, preserve and
   inspect the status of every required command.
 - Inspect tmux without attaching unless necessary. To drive a pane, use
