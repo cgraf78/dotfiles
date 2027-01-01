@@ -74,9 +74,10 @@ before it starts a new build. A refused one waits beside the installed one,
 which stays in use. Each update then names the version and its SHA-256.
 
 To approve it, run `dot update` in a terminal. It starts the refused build once,
-so that Santa shows its window. Approve it there and run `dot update` again. An
-update from cron, with `--cron` or `--quiet`, or without a terminal never opens
-that window.
+so that Santa shows its window, which names the program: `hc-tui`, or
+`herdr-core` for `hc`. Approve it there and run `dot update` again. An update
+from cron, with `--cron` or `--quiet`, or without a terminal never opens that
+window.
 
 `dot update` activates newer verified releases of both Core and the managed
 hc-tui. Terminal holders keep programs alive during a Core server handoff.

@@ -35,7 +35,8 @@ _hc_locations() {
   HC_BINARY=$HC_ROOT/${HC_MEMBER##*/}
   # The selected program while Santa does not allow it. The installed one
   # goes on running.
-  HC_WAITING=$HC_ROOT/waiting
+  _hc_waiting "$HC_BINARY"
+  HC_WAITING=$REPLY
 }
 
 _hc_owned_root() {
@@ -95,6 +96,34 @@ _hc_own_root() {
   fi
 }
 
+# Keep program $1, whose receipt is published, until Santa allows it.
+_hc_keep_waiting() {
+  local folder=${HC_WAITING%/*}
+  [[ -d $folder || -L $folder ]] || mkdir -m 0700 -- "$folder" || return
+  [[ -d $folder && ! -L $folder && -O $folder && ! -d $HC_WAITING && ! -L $HC_WAITING ]] || return 1
+  mv -f -- "$1" "$HC_WAITING"
+}
+
+_hc_drop_waiting() {
+  local folder=${HC_WAITING%/*}
+  [[ -d $folder && ! -L $folder ]] || return 0
+  rm -f -- "$HC_WAITING" || return
+  # Something else in there is not ours, and is no reason to fail.
+  rmdir -- "$folder" 2>/dev/null || :
+}
+
+# An update before January 2027 kept it as the file `waiting`, and that was the name in
+# Santa's window. Go on with that one, unless its receipt is gone or one waits under the new name.
+_hc_adopt_waiting() {
+  local old=$HC_ROOT/waiting
+  [[ -f $old || -L $old ]] && _hc_owned_root || return 0
+  if ! _hc_verified "$HC_NAME" "$HC_WAITING" && _hc_verified "$HC_NAME" "$old"; then
+    _hc_keep_waiting "$old"
+  else
+    rm -f -- "$old"
+  fi
+}
+
 # Publish the verified-version receipt for exact bytes before they replace
 # the executable, so an interrupted update can identify either program
 # without guessing its provenance. $1 is the executable, $2 the receipt
@@ -148,5 +177,5 @@ _hc_uninstall_managed() {
     [[ -f $receipt && ! -L $receipt && -O $receipt && ${receipt##*/} =~ ^\.(verified|legacy)-[0-9a-f]{64}$ ]] || continue
     rm -f -- "$receipt" || return
   done
-  rm -f -- "$HC_BINARY" "$HC_WAITING" || return
+  rm -f -- "$HC_BINARY" "$HC_ROOT/waiting" && _hc_drop_waiting
 }
