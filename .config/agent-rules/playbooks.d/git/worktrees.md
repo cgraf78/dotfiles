@@ -18,8 +18,8 @@ work in the same repository without colliding.
 - If the agent runtime provides a native worktree or isolated-workspace
   mechanism, prefer that over manual `git worktree add`.
 - Otherwise create a project-local worktree for new repo-modifying work,
-  normally under `.worktrees/<branch-name>/`, from the latest `origin/main`
-  unless the task explicitly targets another base.
+  normally under `.worktrees/<branch-name>/`, from the latest remote target
+  branch selected under the global Git and GitHub rules.
 - Before creating a project-local worktree directory, verify `.worktrees/` or
   the chosen worktree directory is ignored. If it is not ignored, use an
   already-ignored or external sibling worktree root. Do not modify ignore policy

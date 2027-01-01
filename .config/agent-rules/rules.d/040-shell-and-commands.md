@@ -9,8 +9,9 @@
   also after a `cd`; never `.`, a bare file name or no path.
 - Use `git -C <path>` to target a checkout.
 - Prefer file-edit tools for tracked files: their hooks format, lint, and track
-  the change. After a shell write to a tracked file, run `checkrun format` and
-  `checkrun lint` on it.
+  the change. After a shell write to a tracked file, run the repository's
+  formatter and linter, using `checkrun format` and `checkrun lint` where the
+  repository uses them.
 - For verification pipelines, groups, or sequences, preserve and
   inspect the status of every required command.
 - Inspect tmux without attaching unless necessary. To drive a pane, use
