@@ -32,6 +32,9 @@ The byte budget for one rendered target lives in
 `~/.local/lib/dotfiles/merge-hooks.d/lib/agent-rules-budget.sh`: the
 agent-rules test fails a composed aggregate above it, and `dot doctor` warns
 as a live target nears it.
+The same file owns the advisory playbook read limits. `dot doctor` lists
+selected playbooks exceeding either limit so their scope and actual read
+visibility can be reviewed.
 
 ## On-Demand Playbooks
 

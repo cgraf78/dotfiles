@@ -23,24 +23,80 @@ _dr_agent_rules_installed_status() {
 # the next rule lands as a deliberate trim instead of a failed rule test.
 _DR_AGENT_RULES_BUDGET_WARN_PERCENT=95
 
-# Print the shared budget, then each installed target, one per line. Like the
-# currency check, this goes through the merge hook, so doctor measures the
-# same targets against the same budget the hook and the rule test use.
+# Print the relevant budget(s), then each installed source or target, one per
+# line. Like the currency check, use the merge hook's manifest inventory.
 _dr_agent_rules_budget_inputs() {
   local hook=${DOT_AGENT_RULES_HOOK:-$DOT_EXTENSIONS_DIR/merge-hooks.d/agent-rules.sh}
+  local kind=${1:-target} byte_limit
 
   [[ -r "$hook" ]] || return 1
   (
     _dr_hook_runtime_source || exit 1
     # shellcheck source=/dev/null
     . "$hook" || exit 1
-    # An older hook may lack either helper; then there is nothing to measure.
-    declare -F _dot_agent_rules_budget_bytes >/dev/null || exit 1
-    declare -F _dot_agent_rules_installed_targets >/dev/null || exit 1
-    _dot_agent_rules_budget_bytes
-    printf '%s\n' "$REPLY"
-    _dot_agent_rules_installed_targets
+    # An older hook may lack these helpers; skip the unavailable measurement.
+    case "$kind" in
+      target)
+        declare -F _dot_agent_rules_budget_bytes >/dev/null || exit 1
+        declare -F _dot_agent_rules_installed_targets >/dev/null || exit 1
+        _dot_agent_rules_budget_bytes
+        printf '%s\n' "$REPLY"
+        _dot_agent_rules_installed_targets
+        ;;
+      playbook)
+        declare -F _dot_agent_rules_playbook_warn_bytes >/dev/null || exit 1
+        declare -F _dot_agent_rules_playbook_warn_lines >/dev/null || exit 1
+        declare -F _dot_agent_rules_installed_playbooks >/dev/null || exit 1
+        _dot_agent_rules_playbook_warn_bytes
+        byte_limit=$REPLY
+        _dot_agent_rules_playbook_warn_lines
+        printf '%s\t%s\n' "$byte_limit" "$REPLY"
+        _dot_agent_rules_installed_playbooks
+        ;;
+      *) exit 1 ;;
+    esac
   )
+}
+
+# Playbooks are loaded individually on demand. Warn about large reads without
+# making publication fail or imposing a mandatory split on a coherent topic.
+# Only measure a current, provider-validated manifest, not arbitrary paths.
+_dr_check_agent_playbook_sizes() {
+  local inputs byte_limit line_limit playbook counts bytes lines reason
+  local -a large=()
+
+  inputs=$(_dr_agent_rules_budget_inputs playbook) || return 0
+  {
+    IFS=$'\t' read -r byte_limit line_limit || return 0
+    [[ $byte_limit =~ ^[1-9][0-9]*$ && $line_limit =~ ^[1-9][0-9]*$ ]] || return 0
+    while IFS= read -r playbook; do
+      [[ -n "$playbook" && -f "$playbook" && -r "$playbook" ]] || continue
+      counts=$(wc -lc <"$playbook") || continue
+      IFS=$' \t' read -r lines bytes <<<"$counts"
+      [[ $bytes =~ ^[0-9]+$ && $lines =~ ^[0-9]+$ ]] || continue
+      ((bytes > byte_limit || lines >= line_limit)) || continue
+      # wc counts newlines. Count logical lines for candidates near the limit
+      # or already over the byte limit, including an unterminated last line.
+      lines=$(awk 'END { print NR }' "$playbook") || continue
+      [[ $lines =~ ^[0-9]+$ ]] || continue
+      if ((bytes > byte_limit && lines > line_limit)); then
+        reason='byte and line limits exceeded'
+      elif ((bytes > byte_limit)); then
+        reason='byte limit exceeded'
+      elif ((lines > line_limit)); then
+        reason='line limit exceeded'
+      else
+        continue
+      fi
+      large+=("$(_dr_tilde "$playbook"): $bytes / $byte_limit bytes, $lines / $line_limit lines ($reason)")
+    done
+  } <<<"$inputs"
+
+  if ((${#large[@]} > 0)); then
+    _dr_list_row warn 'playbook size exceeds advisory read limits' \
+      'Review the affected playbooks for scope and complete single-file reads. Split only when the procedure or observed delivery warrants it.' \
+      "${large[@]}"
+  fi
 }
 
 # Measure each live target against the budget. The whole file counts because
@@ -120,6 +176,7 @@ _dr_check_agent_rules_installed() {
     IFS=$'\t' read -r reason detail <<<"$result"
     if [[ "$status" -eq 0 ]]; then
       _dr_ok "generated policy is current"
+      _dr_check_agent_playbook_sizes
     elif [[ "$status" -eq 3 && -z "$reason" ]]; then
       _dr_skip "generated policy check skipped" \
         "this dot has no public hook runtime; run 'dot update' to upgrade it"

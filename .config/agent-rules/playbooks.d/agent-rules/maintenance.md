@@ -33,6 +33,8 @@ than editing generated outputs.
   deduplicate them into playbooks alone.
 - Give each playbook one precise action-oriented trigger and a globally unique
   stable rule ID. Avoid broad triggers that load unrelated guidance.
+- Put required safety, authorization, and verification steps first, so they are
+  visible even when a runtime returns only a preview of a long playbook.
 - When adding always-loaded prose, review the aggregate context cost and look
   for equal or larger task-specific detail that can move behind a trigger.
 - Keep compatibility and provider mechanics in their owning documentation;
@@ -71,6 +73,11 @@ than editing generated outputs.
 - Narrow, merge, split, move, or retire playbooks when their loading boundary no
   longer matches actual tasks. Verify that historical motivating tasks would
   load the new route and unrelated tasks would not.
+- When splitting a playbook, compare the old and new text for lost requirements.
+  For a new playbook, a split, or a changed trigger, have an independent agent
+  route two relevant tasks and one unrelated task using the candidate index.
+  Review playbooks flagged by `dot doctor` for size using actual single-file
+  read evidence and task scope; a size warning alone does not require a split.
 - Lead with durable behavior and decision criteria. Include exact commands only
   when their form is itself stable; avoid turning playbooks into system
   inventories.
@@ -79,8 +86,17 @@ than editing generated outputs.
 
 - For cross-repository changes, separate provider and consumer pull requests,
   state their dependency, and land them in the safe order.
+- When renaming or moving a heading, file, or rule ID, search its consumers
+  and verify their references. Run `rumdl check --enable MD051,MD057` on the
+  whole affected playbook source tree, so inbound broken links are checked
+  too. If the linter is unavailable, verify the affected links directly.
 - Run the focused agent-rule validation from the source checkout, then the full
   dotfiles test suite required by repository policy.
+- Before landing an added, removed, renamed, or moved rule or playbook, a
+  changed ID or trigger, or any change to `rules.d/` text, render the candidate
+  with the current base and other active overlays in isolation. Record
+  provider validation and the resulting aggregate size in the pull request's
+  Testing section.
 - For an ad hoc render, use a temporary manifest, temporary targets, and an
   absolute, private `XDG_STATE_HOME`, as `agent-rules-test` does. The publisher
   uses its state directory to find and remove previously managed targets
