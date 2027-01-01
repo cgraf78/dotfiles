@@ -235,6 +235,27 @@ _ars_load_staged() {
   _ARS_STAGED_GIT_DIR=$git_dir
 }
 
+# Copy the files of a NUL-separated list below folder $1, links as links. Not
+# every tar can read such a list. Neighbors share one process.
+_ars_copy_files() {
+  local into=$1 file folder=''
+  local -a group=()
+  while IFS= read -r -d '' file; do
+    if [[ ${file%/*} != "$folder" ]]; then
+      _ars_copy_group "$into/$folder" "${group[@]+"${group[@]}"}" || return 1
+      folder=${file%/*}
+      group=()
+    fi
+    group+=("$file")
+  done
+  _ars_copy_group "$into/$folder" "${group[@]+"${group[@]}"}"
+}
+
+_ars_copy_group() {
+  (($# > 1)) || return 0
+  mkdir -p "$1" && cp -P "${@:2}" "$1/"
+}
+
 # Copy the rules of a worktree, new files included. A base checkout at HOME
 # also holds the links of its overlays; those are not its own rules.
 _ars_load_worktree() {
@@ -277,7 +298,7 @@ _ars_load_worktree() {
     [[ ! -s $_ARS_WORK/hidden ]] ||
       _ars_copy_index "$_ARS_WORK/candidate-$layer" 1 "${repo[@]}" <"$_ARS_WORK/hidden" || exit
     [[ ! -s $_ARS_WORK/files ]] ||
-      tar -cf - --null -T "$_ARS_WORK/files" | tar -xf - -C "$_ARS_WORK/candidate-$layer"
+      _ars_copy_files "$_ARS_WORK/candidate-$layer" <"$_ARS_WORK/files"
   ) || _ars_fail "cannot copy the rules of $tree"
   _ars_refuse_links "$layer" "${_ARS_CANDIDATE[$layer]}"
   _ars_note_behind "$layer" "$git_dir"

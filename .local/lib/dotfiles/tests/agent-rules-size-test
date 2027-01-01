@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # agent-rules-size-test — what the size command measures, for whom, and when it warns.
 
-# shellcheck disable=SC1090,SC1091,SC2016
-# Fixture rules contain literal Markdown backticks.
+# shellcheck disable=SC1090,SC1091,SC2016,SC2030,SC2031
+# Fixture rules contain literal Markdown backticks, and the merge hook is loaded
+# in a subshell on purpose.
 . "$(dirname "$0")/clean-env.sh" || exit 1
 set -o pipefail
 export NO_COLOR=1
 
 . "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
 _test_prefer_system_git || exit 1
-_test_hermetic_git
+_test_hermetic_git user.email "$DOT_TEST_GIT_EMAIL" user.name "$DOT_TEST_GIT_NAME" \
+  user.useConfigOnly true
 
 source_home=${DOT_TEST_SOURCE_HOME:-$HOME}
 command_file=$source_home/.local/bin/agent-rules-size
