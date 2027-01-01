@@ -35,6 +35,7 @@ program	.config/shell/interactive.d/60-prompt.bash
 program	.config/shell/interactive.d/65-atuin-herdr.sh
 program	.config/shell/interactive.d/70-integrations.bash
 program	.config/wezterm/shell-integration.sh
+program	.local/bin/agent-rules-size
 program	.local/bin/browser-open
 program	.local/bin/clip
 program	.local/bin/dot-worktree-gc
@@ -42,6 +43,7 @@ program	.local/bin/et
 program	.local/bin/git
 program	.local/bin/gh-set-token
 program	.local/bin/shell-time
+program	.local/lib/dotfiles/agent-rules-size.sh
 program	.local/lib/dotfiles/doctor.d/10-shell.sh
 program	.local/lib/dotfiles/doctor.d/20-tools.sh
 program	.local/lib/dotfiles/doctor.d/30-shell-integrations.sh
@@ -102,6 +104,7 @@ program	.local/lib/dotfiles/shell-loader.sh
 program	.local/lib/dotfiles/ssh-github-443
 program	.local/lib/dotfiles/tests/agent-ps-test
 program	.local/lib/dotfiles/tests/agent-rules-adapter-test
+program	.local/lib/dotfiles/tests/agent-rules-size-test
 program	.local/lib/dotfiles/tests/agent-rules-test
 program	.local/lib/dotfiles/tests/base-profile-boundary-test
 program	.local/lib/dotfiles/tests/browser-open-test
