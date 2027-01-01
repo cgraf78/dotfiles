@@ -186,6 +186,34 @@ _assert_eq 'agent rules size: nothing below HOME changes' \
 _assert_eq 'agent rules size: no live manifest appears' missing "$([[ -e $live ]] && echo there || echo missing)"
 _assert_eq 'agent rules size: the private folder is removed' '' "$(ls -A "$scratch")"
 
+# The command previews the rules where the provider can, and otherwise publishes
+# them into its private folder. Both give the same total.
+rm "$work/bin/agent-rules-sync"
+cat >"$work/bin/agent-rules-sync" <<EOF
+#!$BASH
+printf '%s\n' "\${1:-}" >>'$work/provider.log'
+[[ \${1:-} != render ]] || { echo 'not part of the rules'; exit 2; }
+exec '$provider' "\$@"
+EOF
+chmod +x "$work/bin/agent-rules-sync"
+_measure
+_assert_eq 'agent rules size: a provider without a preview gives the same total' \
+  "$main_total" "$(_total)"
+_assert_contains 'agent rules size: the preview is tried first' render "$(sed -n 1p "$work/provider.log")"
+_assert_eq 'agent rules size: nothing below HOME changes without a preview either' \
+  missing "$([[ -e $host/.local/state/agent-rules-sync ]] && echo there || echo missing)"
+if [[ $("$provider" --help) == *'agent-rules-sync render'* ]]; then
+  sed 's/^\[\[.*exit 2; }$/[[ ${1:-} == render ]] || exit 1/' "$work/bin/agent-rules-sync" \
+    >"$work/bin/only-preview"
+  mv "$work/bin/only-preview" "$work/bin/agent-rules-sync"
+  chmod +x "$work/bin/agent-rules-sync"
+  _measure
+  _assert_eq 'agent rules size: a provider with a preview publishes nothing' \
+    "0 $main_total" "$status $(_total)"
+fi
+rm "$work/bin/agent-rules-sync"
+ln -s "$provider" "$work/bin/agent-rules-sync"
+
 # The text names its manifest, so the state folder's path is part of the size.
 state_home=$host/.local/./state
 _measure

@@ -363,7 +363,7 @@ _ars_playbook_files() {
 #
 # Args: $1 = merged tree, $2 = FILE
 _ars_render() {
-  local tree=$1 out=$2 run=$2.run text live file
+  local tree=$1 out=$2 run=$2.run text live file status=0
   mkdir -p "$run/home" || _ars_fail 'cannot write its private folder'
   _ars_rule_files "$tree" >"$run/rules" || _ars_fail 'cannot list the rules'
   _ars_playbook_files "$tree" >"$run/playbooks" || _ars_fail 'cannot list the playbooks'
@@ -379,10 +379,20 @@ _ars_render() {
     done <"$run/playbooks"
     printf 'target-file\t%s\n' "$out"
   } >"$run/manifest.tsv" || _ars_fail 'cannot write its private folder'
-  # The provider cleans up after the state folder it is given, so it must never
-  # see the real one.
+  # `render` changes nothing. Versions without it refuse it as wrong usage. They
+  # have to publish into the private folder, and because they clean up after the
+  # state folder they are given, they must never see the real one.
   env HOME="$run/home" XDG_STATE_HOME="$run/state" \
-    agent-rules-sync --manifest "$run/manifest.tsv" >/dev/null 2>"$run/err" </dev/null ||
+    agent-rules-sync render --manifest "$run/manifest.tsv" >"$out" 2>"$run/err" </dev/null ||
+    status=$?
+  if ((status == 2)); then
+    status=0
+    rm -f "$out" || _ars_fail 'cannot write its private folder'
+    env HOME="$run/home" XDG_STATE_HOME="$run/state" \
+      agent-rules-sync --manifest "$run/manifest.tsv" >/dev/null 2>"$run/err" </dev/null ||
+      status=$?
+  fi
+  ((status == 0)) ||
     _ars_fail "the rules do not render: $(sed -n 1p "$run/err")"
   # The text names its manifest, and the live path has another length.
   live=$_ARS_STATE/dot/agent-rules-sync-manifest-v1.tsv
