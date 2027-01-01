@@ -103,11 +103,13 @@ install() (
     return 1
   fi
 
-  local parent=${HERDR_INSTALL_ROOT%/*} staged allowed=0 opened=0
+  local parent=${HERDR_INSTALL_ROOT%/*} stage staged allowed=0 opened=0
   umask 077
   mkdir -p -- "$parent" || return
-  staged=$(mktemp "$parent/.herdr-download.XXXXXX") || return
-  trap 'rm -f -- "$staged"' EXIT
+  stage=$(mktemp -d "$parent/.herdr-download.XXXXXX") || return
+  trap 'rm -rf -- "$stage"' EXIT
+  # Santa's window shows the name of the file.
+  staged=$stage/herdr
   if _herdr_folder_asset; then
     if ! cp -- "$REPLY" "$staged" 2>/dev/null; then
       shdeps_warn '  Herdr: the pinned program is not in the release folder'

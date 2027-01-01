@@ -165,17 +165,20 @@ _hc_tui_sync_stock_config() (
 # Say which verified program Santa does not allow: one that
 # waits beside the installed one, or the installed one itself.
 _hc_warn_refused() {
-  local tool program version sha allowed opened
+  local tool program installed waiting version sha allowed opened
   for tool in hc hc-tui; do
     _santa_window_opened "$tool"
     opened=$REPLY
     _hc_program "$tool" || continue
-    for program in "${REPLY%/*}/waiting" "$REPLY"; do
-      [[ -f ${program%/*}/.dotfiles-hc-build && -f $program ]] || continue
+    installed=$REPLY
+    _hc_waiting "$installed"
+    waiting=$REPLY
+    for program in "$waiting" "$installed"; do
+      [[ -f ${installed%/*}/.dotfiles-hc-build && -f $program ]] || continue
       allowed=0
       _santa_allows "$program" || allowed=$?
       # A user who approves it during this update needs another one to install it.
-      ((allowed == 2)) || [[ $allowed$opened == 01 && $program == */waiting ]] || continue
+      ((allowed == 2)) || [[ $allowed$opened == 01 && $program == "$waiting" ]] || continue
       sha=$(_hc_sha "$program") || continue
       # The receipt names the exact verified bytes, whatever release the
       # floating installer selected most recently.

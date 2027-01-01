@@ -422,7 +422,7 @@ _assert_exit 'hc: approved staged candidate converges without another archive' 0
 )"
 _assert_eq 'hc: approval activates the verified new installed version' 'hc 0.1.24' "$("$alias_target" --version)"
 _assert_file_missing 'hc: completed migration removes legacy observation' "${alias_target%/*}/.legacy-$legacy_core_sha"
-_assert_file_missing 'hc: approved installation clears waiting candidate' "${alias_target%/*}/waiting"
+_assert_file_missing 'hc: approved installation clears waiting candidate' "${alias_target%/*}/next"
 _hook hc "$fixture/hc.tar.gz" uninstall || exit 1
 _hook hc "$fixture/hc.tar.gz" install || exit 1
 
@@ -1585,10 +1585,11 @@ fi
 echo '=== a Mac: the new version waits for its approval ==='
 export TEST_HC_OSTYPE=darwin25
 payload=$fixture_payloads/followcat/hc-tui
-_state() { printf '%s %s' "$("$payload/hc-tui" --version)" "$([[ -e $payload/waiting ]] && echo waits || echo -)"; }
+_state() { printf '%s %s' "$("$payload/hc-tui" --version)" "$([[ -e $payload/next/hc-tui ]] && echo waits || echo -)"; }
 _new_release() { # VERSION: latest release of a program that records its starts
   mkdir -p "$fixture/next"
-  printf '#!/usr/bin/env bash\necho "%s" >>"%s/starts"\n[[ $* == --version ]] || echo bare >>"%s/starts"\necho "hc-tui %s+cgraf78.nav.1"\n' "$1" "$fixture" "$fixture" "$1" >"$fixture/next/hc-tui"
+  # shellcheck disable=SC2016 # The program expands it.
+  printf '#!/usr/bin/env bash\necho "%s" >>"%s/starts"\necho "${0##*/}" >"%s/name"\n[[ $* == --version ]] || echo bare >>"%s/starts"\necho "hc-tui %s+cgraf78.nav.1"\n' "$1" "$fixture" "$fixture" "$fixture" "$1" >"$fixture/next/hc-tui"
   tar -czf "$fixture/next.tar.gz" -C "$fixture/next" ./hc-tui || exit 1
   # The provider fixture bakes the selected tag into the staged bytes.
   new_sha=$({
@@ -1659,7 +1660,7 @@ _new_release 0.1.70
 printf '%s\n' "$new_sha" >>"$tools/refuse"
 _assert_exit 'newer latest: the one that waits does not count' 1 "$(_status _new exists)"
 _new install >/dev/null 2>&1
-_assert_eq 'newer latest: it waits instead' "$new_sha" "$(_sha "$payload/waiting" | awk '{print $1}')"
+_assert_eq 'newer latest: it waits instead' "$new_sha" "$(_sha "$payload/next/hc-tui" | awk '{print $1}')"
 # Neither the installed one nor the new one may start.
 old_sha=$(_sha "$payload/hc-tui" | awk '{print $1}')
 printf '%s\n' "$old_sha" >>"$tools/refuse"
@@ -1694,6 +1695,7 @@ printf '%s\n' "$new_sha" >"$tools/refuse"
 output=$(_update "$attended" install)
 _assert_exit 'window: the installed one is good enough' 0 "$?"
 _assert_eq 'window: the program was started once' '0.1.72 ' "$(_starts)"
+_assert_eq 'window: Santa shows the name of the program' hc-tui "$(<"$fixture/name")"
 _assert_eq 'window: the line says what to do' "  hc-tui v0.1.72-nav.1 waits: $window. SHA-256 $new_sha" "$output"
 _assert_exit 'window: Shdeps would show that line' 0 \
   "$([[ ${#output} -le 256 && $output =~ ^[A-Za-z0-9\ _.:,()-]+$ ]] && echo 0 || echo 1)"
@@ -1790,6 +1792,88 @@ _assert_contains 'window: none without a note' 'waits: run dot update in a termi
 _assert_eq 'window: none without a note, so no start' '' "$(_starts)"
 rm "${note%/*}"
 
+echo '=== a Mac: an older update kept the program that waits in a file with that name ==='
+# Both tools do the same. Each function of a hook runs as in an update in a terminal.
+mkdir -p "$fixture/core-old"
+# shellcheck disable=SC2016 # The program expands it.
+printf '#!/usr/bin/env bash\necho core-new >>"%s/starts"\necho "${0##*/}" >"%s/name"\necho "hc 0.1.30"\n' "$fixture" "$fixture" >"$fixture/core-old/herdr-core"
+tar -czf "$fixture/core-old.tar.gz" -C "$fixture/core-old" herdr-core || exit 1
+_core_manifest 0.1.30 "$fixture/core-old.tar.gz" >"$fixture/core-old.json"
+_old() { # TOOL FUNCTION
+  rm -f "$XDG_STATE_HOME/dotfiles/santa-window-$1"
+  if [[ $1 == hc ]]; then
+    SHDEPS_UPDATE_TXN_ID=1-2 SHDEPS_HOOK_ATTENDED=1 TEST_HC_SYSTEM=Darwin TEST_HC_ARCH=x86_64 TEST_HC_MANIFEST=$fixture/core-old.json \
+      _hook hc "$fixture/core-old.tar.gz" "$2" 2>&1
+  else
+    _update "$attended" "$2"
+  fi
+}
+_new_release 0.1.76
+for tool in hc hc-tui; do
+  if [[ $tool == hc ]]; then
+    root=$fixture_payloads/herdrdev/herdr-core program=herdr-core version=0.1.30 start=core-new
+    sha=$(_sha "$fixture/core-old/herdr-core" | awk '{print $1}')
+  else
+    root=$payload program=hc-tui version=0.1.76+cgraf78.nav.1 start=0.1.76 sha=$new_sha
+  fi
+  next=$root/next/$program
+  printf '%s\n' "$sha" >"$tools/refuse"
+  : >"$fixture/starts"
+  _assert_contains "$tool: a new one waits" "SHA-256 $sha" "$(_old "$tool" install)"
+  _assert_eq "$tool: Santa shows the name of the program" "$start $program" "$(<"$fixture/starts") $(<"$fixture/name")"
+  for function in exists install; do
+    mv "$next" "$root/waiting"
+    rmdir "$root/next"
+    : >"$fixture/starts"
+    : >"$fixture/downloads"
+    _assert_exit "$tool, $function: the old file waits on" 0 "$(_status _old "$tool" "$function")"
+    _assert_eq "$tool, $function: one window, with the name of the program" "$start $program" "$(<"$fixture/starts") $(<"$fixture/name")"
+    _assert_file_missing "$tool, $function: the old file is gone" "$root/waiting"
+    _assert_eq "$tool, $function: it is the same program, without a download" "$sha " "$(_sha "$next" | awk '{print $1}') $(<"$fixture/downloads")"
+  done
+  _assert_eq "$tool: the update names it once" 1 "$(_merge 2>&1 | grep -cF "$tool $version waits: $window (SHA-256 $sha)")"
+  cp -p "$next" "$root/waiting"
+  : >"$fixture/starts"
+  _old "$tool" exists
+  _assert_eq "$tool: an old file beside the new one opens no second window" "$start" "$(<"$fixture/starts")"
+  _assert_file_missing "$tool: and goes" "$root/waiting"
+  _assert_eq "$tool: the new one stays" "$sha" "$(_sha "$next" | awk '{print $1}')"
+
+  # Without its receipt, nobody knows what the old file is.
+  rm "$root/.verified-$sha"
+  mv "$next" "$root/waiting"
+  rmdir "$root/next"
+  : >"$fixture/starts"
+  _assert_exit "$tool: an old file without a receipt does not count" 1 "$(_status _old "$tool" exists)"
+  _assert_eq "$tool: it is not started" '' "$(<"$fixture/starts")"
+  _assert_eq "$tool: it goes" '' "$(ls -d "$root/waiting" "$root/next" 2>/dev/null)"
+  _old "$tool" install >/dev/null
+
+  # The approval arrives while it still has the old name.
+  mv "$next" "$root/waiting"
+  rmdir "$root/next"
+  rm "$tools/refuse"
+  : >"$fixture/downloads"
+  _assert_exit "$tool: an approved old file is a reason to install" 1 "$(_status _old "$tool" exists)"
+  rm "$fixture/name"
+  _assert_exit "$tool: it installs" 0 "$(_status _old "$tool" install)"
+  _assert_eq "$tool: the check before the installation uses the name too" "$program" "$(<"$fixture/name")"
+  _assert_eq "$tool: without a download" "$sha " "$(_sha "$root/$program" | awk '{print $1}') $(<"$fixture/downloads")"
+  _assert_eq "$tool: nothing waits" '' "$(ls -d "$root/waiting" "$root/next" 2>/dev/null)"
+done
+# A removal finds both. Another release brings each tool back for what follows.
+mkdir "$payload/next" "$fixture_payloads/herdrdev/herdr-core/next"
+touch "$payload/"{waiting,next/hc-tui} "$fixture_payloads/herdrdev/herdr-core/"{waiting,next/herdr-core}
+_hook hc "$fixture/hc.tar.gz" uninstall
+_assert_eq 'hc: removal leaves no program that waits' '' "$(ls -A "$fixture_payloads/herdrdev")"
+_hook hc "$fixture/hc.tar.gz" install || exit 1
+mkdir "$fixture_payloads/herdrdev/herdr-core/next"
+touch "$fixture_payloads/herdrdev/herdr-core/next/foreign"
+_assert_eq 'hc: a foreign file there does not fail the removal, and stays' '0 foreign' \
+  "$(_status _hook hc "$fixture/hc.tar.gz" uninstall) $(ls -A "$fixture_payloads/herdrdev/herdr-core/next")"
+rm -r "$fixture_payloads/herdrdev/herdr-core"
+_hook hc "$fixture/hc.tar.gz" install || exit 1
+
 # Santa can also hold a program until the user has decided. The update does not wait.
 if [[ -x /usr/bin/perl ]]; then
   printf '#!/usr/bin/env bash\necho $$ >"%s/held"\nkill -STOP $$\n' "$fixture" >"$fixture/holds"
@@ -1814,7 +1898,7 @@ _assert_eq 'a killed program: no error, no output' '0 ' "$? $output"
 
 # A Mac without any.
 _hook hc-tui "$fixture/next.tar.gz" uninstall
-_assert_file_missing 'removal: nothing stays' "$payload"
+_assert_eq 'removal: nothing stays' '' "$(ls -A "${payload%/*}")"
 _new_release 0.1.74
 printf '%s\n' "$new_sha" >"$tools/refuse"
 : >"$fixture/downloads"

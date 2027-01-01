@@ -107,6 +107,7 @@ exists() {
   [[ -n ${SHDEPS_UPDATE_TXN_ID:-} ]] || {
     _hc_installed && _hc_alias_present; return
   }
+  _hc_adopt_waiting
   _hc_core_installed_version && current=$REPLY
   _hc_core_payload && [[ -z $current ]] && return 1
   if ! _hc_core_resolve "$target"; then
@@ -161,7 +162,7 @@ _hc_core_download() {
       -f $native_root/.shdeps-release-layout && ! -L $native_root/.shdeps-release-layout &&
       $(<"$native_root/.shdeps-release-layout") == 'v1 archive' && -f $link && ! -L $link && -O $link ]] || return 1
     _hc_reports_version "$link" || return
-    cp -- "$link" "$stage/program"
+    cp -- "$link" "$stage/herdr-core"
     return
   fi
 
@@ -176,7 +177,7 @@ _hc_core_download() {
     shdeps_warn '  hc: release archive checksum mismatch'
     return 1
   }
-  tar -xOzf "$archive" herdr-core >"$stage/program"
+  tar -xOzf "$archive" herdr-core >"$stage/herdr-core"
 }
 
 install() (
@@ -191,6 +192,7 @@ install() (
     shdeps_warn "  preserving unmanaged hc payload directory: $HC_ROOT"
     return 1
   fi
+  _hc_adopt_waiting
   _hc_core_installed_version && current=$REPLY
   if _hc_core_payload && [[ -z $current ]]; then
     shdeps_warn '  hc: could not establish the installed Core version; retaining the existing executable'
@@ -246,7 +248,7 @@ install() (
   mkdir -p -- "${HC_ROOT%/*}" || return
   stage=$(mktemp -d "${HC_ROOT%/*}/.hc-download.XXXXXX") || return
   trap 'rm -rf -- "$stage"' EXIT
-  executable=$stage/program
+  executable=$stage/herdr-core
   if _hc_verified hc "$HC_WAITING" && [[ $REPLY == "$HC_PIN" && $HC_VERIFIED_ARCHIVE == "$HC_ARCHIVE_SHA" ]]; then
     cp -- "$HC_WAITING" "$executable" || return
   else
@@ -285,7 +287,7 @@ install() (
   fi
   _hc_publish_receipt "$executable" "hc $HC_PIN $HC_ARCHIVE_SHA" "$stage" || return 1
   if ((allowed)); then
-    [[ ! -d $HC_WAITING && ! -L $HC_WAITING ]] && mv -f -- "$executable" "$HC_WAITING" || return
+    _hc_keep_waiting "$executable" || return
     if ((allowed == 2)); then
       _SANTA_REFUSED=$HC_WAITING
       _santa_open_window hc || :
@@ -301,7 +303,7 @@ install() (
     mv -f -- "$executable" "$HC_BINARY" || return
   fi
   [[ -z $legacy ]] || rm -f -- "$legacy"
-  rm -f -- "$HC_WAITING"
+  _hc_drop_waiting
   _hc_core_ensure_links
 )
 

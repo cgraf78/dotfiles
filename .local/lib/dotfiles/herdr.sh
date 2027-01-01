@@ -117,6 +117,15 @@ _hc_program() {
   esac
 }
 
+# The folder, beside the installed program, for the version that Santa does not allow yet.
+_HC_NEXT=next
+
+# Set REPLY to the place of that version of the installed program $1. Santa's window shows
+# the name of the file and little else, so it is the name of the program.
+_hc_waiting() {
+  REPLY=${1%/*}/$_HC_NEXT/${1##*/}
+}
+
 _hc_sha() {
   local actual
   if command -v sha256sum >/dev/null 2>&1; then
@@ -201,16 +210,19 @@ _hc_version_valid() {
   esac
 }
 
-# Read the receipt attached to the exact installed bytes of tool $1.
+# Read the receipt attached to the exact bytes $2 of tool $1, installed or waiting.
 # Publish a receipt before replacing the executable, so an interrupted
 # update can identify either the old or the new binary without guessing
 # its provenance.
 _hc_verified() {
-  local name=$1 binary=$2 receipt sha receipt_name version archive extra root marker
+  local name=$1 binary=$2 receipt sha receipt_name version archive extra folder root marker
   [[ -f $binary && ! -L $binary && -O $binary && -x $binary ]] || return 1
-  root=${binary%/*}
+  folder=${binary%/*}
+  root=$folder
+  # The receipts of both are beside the installed one.
+  [[ ${folder##*/} != "$_HC_NEXT" ]] || root=${folder%/*}
   marker=$root/.dotfiles-hc-build
-  [[ -d $root && ! -L $root && -O $root && -f $marker && ! -L $marker &&
+  [[ -d $folder && ! -L $folder && -O $folder && -d $root && ! -L $root && -O $root && -f $marker && ! -L $marker &&
     -O $marker && $(<"$marker") == "$name" ]] || return 1
   sha=$(_hc_sha "$binary") || return
   [[ $sha =~ ^[0-9a-f]{64}$ ]] || return 1

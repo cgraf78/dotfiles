@@ -15,7 +15,7 @@ doctor() {
     waiting=''
     expected=''
     _hc_program "$tool" && _hc_verified "$tool" "$REPLY" && expected=$REPLY
-    [[ -z $root ]] || { _hc_verified "$tool" "${root%/*}/waiting" && waiting=$REPLY || :; }
+    _hc_program "$tool" && _hc_waiting "$REPLY" && _hc_verified "$tool" "$REPLY" && waiting=$REPLY
     if [[ $tool == hc ]]; then
       _hc_core_channel "$target" && channel=$REPLY || channel='invalid'
       _hc_core_version_channel "$expected" && installed_channel=$REPLY || installed_channel='invalid'

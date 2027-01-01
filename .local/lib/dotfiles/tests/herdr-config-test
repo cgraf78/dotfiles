@@ -757,7 +757,8 @@ _assert_file_missing 'an unsupported architecture does not install' "$fixture_pu
 
 # Santa of a Mac refuses the new program: it must not start, since that opens a dialog.
 started=$fixture/started
-printf '#!/usr/bin/env bash\n[[ $* == --version ]] && : >"%s"\nprintf "herdr 9.8.7\\n"\n' "$started" >"$fixture/refused"
+# shellcheck disable=SC2016 # The program expands it.
+printf '#!/usr/bin/env bash\n[[ $* == --version ]] && echo "${0##*/}" >"%s"\nprintf "herdr 9.8.7\\n"\n' "$started" >"$fixture/refused"
 cp "$conf/hooks.d/herdr-build.lock" "$fixture/lock"
 refused_sha=$(sha256sum "$fixture/refused" 2>/dev/null || shasum -a 256 "$fixture/refused")
 refused_sha=${refused_sha%% *}
@@ -779,7 +780,8 @@ refused=$(_attended "$fixture/refused" install)
 _assert_exit 'in a terminal it is not installed either' 1 "$?"
 _assert_eq 'and the line names the window' \
   "  Herdr: the pinned build waits: approve it in the Santa window, then run dot update again. SHA-256 $refused_sha" "$refused"
-_assert_file_exists 'which a start opened' "$started"
+_assert_eq 'which a start opened, with the name of the program' herdr "$(cat "$started")"
+_assert_eq 'and the refused download is gone' '' "$(ls -A "$install_root/herdrdev")"
 rm "$started" "$note" "$santa/refuse"
 cp "$fixture/lock" "$conf/hooks.d/herdr-build.lock"
 

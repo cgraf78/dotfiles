@@ -131,6 +131,7 @@ exists() {
     _hc_installed && _hc_tui_launcher_current
     return
   }
+  _hc_adopt_waiting
   _hc_tui_installed_version && current=$REPLY
   if ! _hc_tui_resolve; then
     # An offline folder may deliberately omit the client. While online,
@@ -149,7 +150,7 @@ exists() {
   # longer selected, so it must not warn forever beside the installed
   # release. A later flip back downloads it again.
   if _hc_verified hc-tui "$HC_WAITING" && [[ $REPLY != "$HC_PIN" ]]; then
-    rm -f -- "$HC_WAITING"
+    _hc_drop_waiting
   fi
   if _hc_verified hc-tui "$HC_BINARY" && [[ $REPLY == "$HC_PIN" ]]; then
     _santa_allows "$HC_BINARY" || :
@@ -203,7 +204,7 @@ _hc_tui_download() {
   # Do not execute the staged program here: Santa may refuse it, and the
   # receipt/waiting path must still publish. Install verifies the
   # reported version once Santa allows the exact bytes.
-  cp -- "$link" "$stage/program"
+  cp -- "$link" "$stage/hc-tui"
 }
 
 install() (
@@ -220,6 +221,7 @@ install() (
     shdeps_warn "  preserving unmanaged hc-tui payload directory: $HC_ROOT"
     return 1
   fi
+  _hc_adopt_waiting
   _hc_tui_installed_version && current=$REPLY
   # An unknowable legacy version (no receipt, Santa refuses to run it)
   # does not strand the client: the selected latest release still
@@ -274,7 +276,7 @@ install() (
   mkdir -p -- "${HC_ROOT%/*}" || return
   stage=$(mktemp -d "${HC_ROOT%/*}/.hc-download.XXXXXX") || return
   trap 'rm -rf -- "$stage"' EXIT
-  executable=$stage/program
+  executable=$stage/hc-tui
   if _hc_verified hc-tui "$HC_WAITING" && [[ $REPLY == "$HC_PIN" ]]; then
     cp -- "$HC_WAITING" "$executable" || return
   else
@@ -314,7 +316,7 @@ install() (
   _hc_publish_receipt "$executable" "hc-tui $HC_PIN -" "$stage" || return 1
   if ((allowed)); then
     # Shdeps shows a warning only without a plus sign, so name the tag.
-    _hc_own_root && [[ ! -d $HC_WAITING && ! -L $HC_WAITING ]] && mv -f -- "$executable" "$HC_WAITING" || return
+    _hc_own_root && _hc_keep_waiting "$executable" || return
     if ((allowed == 2)); then
       # Its lasting place, not the one that goes when this ends.
       _SANTA_REFUSED=$HC_WAITING
@@ -336,7 +338,7 @@ install() (
     mv -f -- "$executable" "$HC_BINARY" || return
   fi
   [[ -z $legacy ]] || rm -f -- "$legacy"
-  rm -f -- "$HC_WAITING"
+  _hc_drop_waiting
   _hc_tui_ensure_links
 )
 
