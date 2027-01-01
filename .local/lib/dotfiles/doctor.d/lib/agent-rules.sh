@@ -19,10 +19,6 @@ _dr_agent_rules_installed_status() {
   )
 }
 
-# Warn once a live target passes this share of the shared byte budget, so
-# the next rule lands as a deliberate trim instead of a failed rule test.
-_DR_AGENT_RULES_BUDGET_WARN_PERCENT=95
-
 # Print the relevant budget(s), then each installed source or target, one per
 # line. Like the currency check, use the merge hook's manifest inventory.
 _dr_agent_rules_budget_inputs() {
@@ -38,9 +34,12 @@ _dr_agent_rules_budget_inputs() {
     case "$kind" in
       target)
         declare -F _dot_agent_rules_budget_bytes >/dev/null || exit 1
+        declare -F _dot_agent_rules_budget_warn_percent >/dev/null || exit 1
         declare -F _dot_agent_rules_installed_targets >/dev/null || exit 1
         _dot_agent_rules_budget_bytes
-        printf '%s\n' "$REPLY"
+        byte_limit=$REPLY
+        _dot_agent_rules_budget_warn_percent
+        printf '%s\t%s\n' "$byte_limit" "$REPLY"
         _dot_agent_rules_installed_targets
         ;;
       playbook)
@@ -104,14 +103,14 @@ _dr_check_agent_playbook_sizes() {
 # A target that is missing or unreadable is the currency check's to report,
 # so it is skipped here, and so is a doctor that cannot read the inputs.
 _dr_check_agent_rules_budget() {
-  local inputs budget limit target size largest=0 over=0
+  local inputs budget percent limit target size largest=0 over=0
   local -a near=()
 
   inputs=$(_dr_agent_rules_budget_inputs) || return 0
   {
-    IFS= read -r budget || return 0
-    [[ $budget =~ ^[1-9][0-9]*$ ]] || return 0
-    limit=$((budget * _DR_AGENT_RULES_BUDGET_WARN_PERCENT / 100))
+    IFS=$'\t' read -r budget percent || return 0
+    [[ $budget =~ ^[1-9][0-9]*$ && $percent =~ ^[1-9][0-9]*$ ]] || return 0
+    limit=$((budget * percent / 100))
     while IFS= read -r target; do
       [[ -n "$target" && -f "$target" && -r "$target" ]] || continue
       size=$(wc -c <"$target") || continue
@@ -136,7 +135,7 @@ _dr_check_agent_rules_budget() {
       "tighten the always-loaded rules.d fragments (base or overlay), move task-specific detail to a playbook, or trim text outside the generated block in a listed file, then run 'dot update -f'" \
       "${near[@]}"
   else
-    _dr_list_row warn "generated policy is near its $budget-byte budget (over $_DR_AGENT_RULES_BUDGET_WARN_PERCENT%)" \
+    _dr_list_row warn "generated policy is near its $budget-byte budget (over $percent%)" \
       "tighten the always-loaded rules.d fragments (base or overlay), or trim text outside the generated block in a listed file, before adding more rules" \
       "${near[@]}"
   fi

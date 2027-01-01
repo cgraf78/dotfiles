@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# agent-rules-size — measure the always-loaded agent rules before a change lands.
+#
+# Thin entry point; `agent-rules-size --help` and the library below describe it.
+
+# The library needs associative arrays. macOS /bin/bash is 3.2, and another
+# shell may run this file too, so the check is POSIX syntax.
+case ${BASH_VERSION:-} in
+  '' | [0-3].*)
+    printf 'agent-rules-size: requires Bash 4 or newer\n' >&2
+    exit 3
+    ;;
+esac
+
+set -u
+
+_self=${BASH_SOURCE[0]}
+case $_self in */*) ;; *) _self=./$_self ;; esac
+# shellcheck source=../lib/dotfiles/agent-rules-size.sh
+. "${_self%/*}/../lib/dotfiles/agent-rules-size.sh" || {
+  printf 'agent-rules-size: cannot load its library\n' >&2
+  exit 3
+}
+
+agent_rules_size_main "$@"

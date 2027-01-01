@@ -21,6 +21,8 @@ base	agent-rules	.config/agent-rules/playbooks.d/security/**
 base	agent-rules	.config/agent-rules/playbooks.d/testing/**
 base	agent-rules	.config/agent-rules/playbooks.d/tools/**
 base	agent-rules	.config/dot/merge-hooks.d/agent-rules/**
+base	agent-rules	.local/bin/agent-rules-size
+base	agent-rules	.local/lib/dotfiles/agent-rules-size.sh
 base	agent-rules	.local/lib/dotfiles/doctor.d/41-agent-rules.sh
 base	agent-rules	.local/lib/dotfiles/doctor.d/lib/agent-rules.sh
 base	agent-rules	.local/lib/dotfiles/merge-hooks.d/agent-rules.sh

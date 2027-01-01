@@ -520,10 +520,10 @@ _assert_contains "agent rules doctor: accepts current installed policy" \
   $'ok\tgenerated policy is current' "$doctor_rows"
 
 # Live-target size budget. Read the budget and the warning share from their
-# owners so these cases follow any future change to either value.
+# owner so these cases follow any future change to either value.
 budget_lib="$source_home/.local/lib/dotfiles/merge-hooks.d/lib/agent-rules-budget.sh"
 budget=$(. "$budget_lib" && _dot_agent_rules_budget_bytes && printf '%s' "$REPLY")
-warn_percent=$(. "$doctor_lib" && printf '%s' "${_DR_AGENT_RULES_BUDGET_WARN_PERCENT:-}")
+warn_percent=$(. "$budget_lib" && _dot_agent_rules_budget_warn_percent && printf '%s' "$REPLY")
 _assert_eq "agent rules doctor: the budget is a positive byte count" \
   0 "$([[ $budget =~ ^[1-9][0-9]*$ ]] && echo 0 || echo 1)"
 _assert_eq "agent rules doctor: the warning share is a percentage below 100" \
