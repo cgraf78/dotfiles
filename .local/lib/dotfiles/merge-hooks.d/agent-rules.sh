@@ -291,6 +291,20 @@ _dot_agent_rules_installed_targets() {
   done <"$manifest"
 }
 
+# List only playbooks selected in the installed manifest, whose sources may
+# be overlay-owned links. Do not scan the config directory for local files.
+_dot_agent_rules_installed_playbooks() {
+  local manifest kind route source
+
+  _dot_agent_rules_manifest_path || return 1
+  manifest="$REPLY"
+  [[ -r "$manifest" ]] || return 1
+  while IFS=$'\t' read -r kind route source || [[ -n "$kind" ]]; do
+    [[ "$kind" == playbook && -n "$route" && -n "$source" ]] || continue
+    printf '%s\n' "$source"
+  done <"$manifest"
+}
+
 # Report whether the installed manifest and targets match current policy for
 # dot doctor. Dotfiles owns only the manifest: rebuilding it catches source,
 # overlay, and target-profile changes since the last update. Whether each

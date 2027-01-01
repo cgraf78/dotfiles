@@ -11,3 +11,15 @@
 _dot_agent_rules_budget_bytes() {
   REPLY=20000
 }
+
+# Advisory playbook read limits, measured from runtime behavior: Claude Bash
+# previewed output above about 30,000 characters and Muse's native reader
+# stopped at 500 lines. A warning calls for reviewing scope and visible reads,
+# not an automatic split or a failed publication.
+_dot_agent_rules_playbook_warn_bytes() {
+  REPLY=25000
+}
+
+_dot_agent_rules_playbook_warn_lines() {
+  REPLY=400
+}

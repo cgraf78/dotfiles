@@ -615,6 +615,76 @@ _assert_not_contains "agent rules doctor: a hook without the budget helpers repo
   "budget" "$doctor_rows"
 rm -f "$claude_target"
 
+# Advisory single-playbook read limits are independent of the generated target
+# budget. Dotfiles checks manifest selection while the mock provider lets these
+# fixtures exercise byte and logical-line boundaries without publishing rules.
+playbook_bytes=$(. "$budget_lib" && _dot_agent_rules_playbook_warn_bytes && printf '%s' "$REPLY")
+playbook_lines=$(. "$budget_lib" && _dot_agent_rules_playbook_warn_lines && printf '%s' "$REPLY")
+alpha_playbook="$playbook_root/alpha/one.md"
+zeta_playbook="$playbook_root/zeta/two.md"
+cp "$alpha_playbook" "$work/alpha.good"
+cp "$zeta_playbook" "$work/zeta.good"
+_write_lines() {
+  awk -v count="$2" 'BEGIN { for (i=0; i<count; i++) print "x" }' >"$1"
+}
+
+_write_bytes "$alpha_playbook" "$((playbook_bytes - 1))"
+_write_lines "$zeta_playbook" "$((playbook_lines - 1))"
+_doctor_with 0
+_assert_not_contains "agent rules doctor: playbooks below both limits do not warn" \
+  'playbook size exceeds advisory read limits' "$doctor_rows"
+
+_write_bytes "$alpha_playbook" "$playbook_bytes"
+_write_lines "$zeta_playbook" "$playbook_lines"
+_doctor_with 0
+_assert_not_contains "agent rules doctor: playbooks at either limit do not warn" \
+  'playbook size exceeds advisory read limits' "$doctor_rows"
+
+_write_bytes "$alpha_playbook" "$((playbook_bytes + 1))"
+_write_lines "$zeta_playbook" "$((playbook_lines + 1))"
+_doctor_with 0
+_assert_contains "agent rules doctor: oversized playbooks warn" \
+  $'warn\tplaybook size exceeds advisory read limits' "$doctor_rows"
+_assert_contains "agent rules doctor: byte-only warning names the selected source and limit" \
+  "~/.config/agent-rules/playbooks.d/alpha/one.md: $((playbook_bytes + 1)) / $playbook_bytes bytes, 1 / $playbook_lines lines (byte limit exceeded)" \
+  "$doctor_rows"
+_assert_contains "agent rules doctor: line-only warning catches short lines" \
+  "~/.config/agent-rules/playbooks.d/zeta/two.md: $(((playbook_lines + 1) * 2)) / $playbook_bytes bytes, $((playbook_lines + 1)) / $playbook_lines lines (line limit exceeded)" \
+  "$doctor_rows"
+_assert_not_contains "agent rules doctor: oversized playbooks never fail" \
+  $'fail\t' "$doctor_rows"
+
+_write_lines "$alpha_playbook" "$playbook_lines"
+head -c "$playbook_bytes" /dev/zero | tr '\0' x >>"$alpha_playbook"
+_write_lines "$zeta_playbook" "$playbook_lines"
+printf x >>"$zeta_playbook"
+_doctor_with 0
+_assert_contains "agent rules doctor: a source crossing both limits is reported together" \
+  "~/.config/agent-rules/playbooks.d/alpha/one.md: $((playbook_bytes + playbook_lines * 2)) / $playbook_bytes bytes, $((playbook_lines + 1)) / $playbook_lines lines (byte and line limits exceeded)" \
+  "$doctor_rows"
+_assert_contains "agent rules doctor: a final unterminated line counts toward the limit" \
+  "~/.config/agent-rules/playbooks.d/zeta/two.md: $((playbook_lines * 2 + 1)) / $playbook_bytes bytes, $((playbook_lines + 1)) / $playbook_lines lines (line limit exceeded)" \
+  "$doctor_rows"
+
+_doctor_with 1 '' 'provider rejects the policy'
+_assert_not_contains "agent rules doctor: invalid policy is not measured for playbook size" \
+  'playbook size exceeds advisory read limits' "$doctor_rows"
+cp "$work/alpha.good" "$alpha_playbook"
+cp "$work/zeta.good" "$zeta_playbook"
+_write_bytes "$playbook_root/untracked.md" "$((playbook_bytes + 1))"
+_doctor_with 0
+_assert_not_contains "agent rules doctor: untracked playbooks are not measured" \
+  'playbook size exceeds advisory read limits' "$doctor_rows"
+cp "$manifest" "$work/manifest.before-playbook-tamper"
+printf 'playbook\tuntracked.md\t%s\n' "$playbook_root/untracked.md" >>"$manifest"
+_doctor_with 0
+_assert_contains "agent rules doctor: an unselected playbook in the manifest is drift" \
+  $'fail\tgenerated policy manifest is stale' "$doctor_rows"
+_assert_not_contains "agent rules doctor: an invalid inventory is not measured" \
+  'playbook size exceeds advisory read limits' "$doctor_rows"
+cp "$work/manifest.before-playbook-tamper" "$manifest"
+rm -f "$playbook_root/untracked.md"
+
 # An overlay can add targets in a *.conf list, and rules in a *.replace folder.
 printf '%s\n' '$HOME/.overlay-agent/AGENTS.md' >"$target_root/90-overlay.conf"
 mkdir -p "$rule_root/900-more.replace"
