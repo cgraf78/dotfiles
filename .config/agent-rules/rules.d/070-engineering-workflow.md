@@ -4,8 +4,8 @@
 
 - Inspect any checkout read-only. Before edits, generation, formatting,
   staging, commits, or other repo mutations, follow
-  `~/.config/agent-rules/playbooks.d/git/worktrees.md` and use an appropriate
-  isolated checkout or worktree. Reuse one if already in it.
+  `~/.config/agent-rules/playbooks.d/git/worktrees.md` for the isolated checkout
+  or worktree requirement and its exceptions. Reuse one if already in it.
 - Follow the risk-scaled review in
   `~/.config/agent-rules/playbooks.d/review/fresh-eyes.md` before completing
   non-trivial work.

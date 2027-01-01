@@ -9,7 +9,8 @@ instructions. If a read is truncated, retrieve the missing text before acting.
 A compaction removes playbook text: read a matching playbook again, whole,
 before the next action it covers. When you summarize for a compaction, list by
 path the playbooks the next steps need. More specific repository-local
-instructions take precedence.
+conventions take precedence over general workflow preferences within user
+authorization and global safety boundaries.
 
 <!-- agent-rules-sync-playbook-index -->
 

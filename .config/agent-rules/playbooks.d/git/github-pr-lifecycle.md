@@ -29,7 +29,7 @@ they differ.
   checkout.
 - Before updating a pull request, verify that it is still open. If it was merged
   or closed, create a new branch and pull request.
-- If `origin/main` has moved, rebase only when the repository requires an
+- If the remote target branch has moved, rebase only when the repository requires an
   up-to-date branch or the change is affected, and rerun the affected checks.
 - Perform privacy, secret, and repository-boundary reviews silently. Mention
   them in the description only when a result is material to reviewers.

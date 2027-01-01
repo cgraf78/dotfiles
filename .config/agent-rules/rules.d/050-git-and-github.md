@@ -3,8 +3,9 @@
 <!-- agent-rule-id: global-git-github-workflow -->
 
 - Use `gh` for all GitHub operations (PRs, issues, releases).
-- For new work, always fetch and base branches from the latest `origin/main`,
-  not a stale local `main` or another feature branch.
+- For new work, always fetch and base branches on the latest remote target
+  branch, using the repository's default branch unless the task specifies
+  another base.
 - Create new PRs for unrelated or independent changes instead of bundling them
   into an in-flight PR.
 - Before pushing a branch to GitHub or creating, updating, landing, or cleaning
