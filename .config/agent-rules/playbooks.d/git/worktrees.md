@@ -2,6 +2,7 @@
 
 <!-- agent-rule-id: git-worktree-default -->
 <!-- agent-rule-trigger: Modifying a Git repository -->
+<!-- agent-rule-parent: global-engineering-workflow -->
 
 Use isolated git worktrees by default for implementation, refactoring,
 debugging, review-fix, and other repo-modifying work so multiple agents can
