@@ -33,6 +33,10 @@ than editing generated outputs.
   deduplicate them into playbooks alone.
 - Give each playbook one precise action-oriented trigger and a globally unique
   stable rule ID. Avoid broad triggers that load unrelated guidance.
+- A playbook that agents reach through a core rule or another playbook can name
+  that text's rule ID in an `agent-rule-parent` line after its trigger. It then
+  has no index line, so put its trigger words in the parent's text, and the
+  distinctive ones in the parent's own trigger when that is a playbook.
 - Put required safety, authorization, and verification steps first, so they are
   visible even when a runtime returns only a preview of a long playbook.
 - When adding always-loaded prose, review the aggregate context cost and look

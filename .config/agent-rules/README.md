@@ -50,6 +50,13 @@ exactly one trigger in its opening title and metadata block:
 <!-- agent-rule-trigger: Performing the example task -->
 ```
 
+A playbook that agents reach through a core rule or another playbook can leave
+the index: name the rule ID of that text in an `agent-rule-parent` line after
+the trigger, and put the trigger words into that text, because agents no longer
+see the trigger. If the parent is a playbook, its own trigger also needs the
+distinctive words: nothing else of it is always loaded. `agent-rules-sync` keeps
+the entry when the parent is not installed or does not name the playbook.
+
 Dotfiles indexes only tracked base files and exact links authorized by an
 active overlay manifest. Untracked files and arbitrary symlinks are excluded so
 a local file cannot silently become agent policy.

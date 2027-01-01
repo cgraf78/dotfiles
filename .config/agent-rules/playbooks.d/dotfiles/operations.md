@@ -2,6 +2,7 @@
 
 <!-- agent-rule-id: dotfiles-operations -->
 <!-- agent-rule-trigger: Operating or modifying the base dotfiles repository, an overlay, the dot client, or generated dotfiles state -->
+<!-- agent-rule-parent: global-dotfiles-management -->
 
 The base client uses `~/.dotfiles` as a separate Git directory with `$HOME` as
 its worktree. Active overlays are discovered from

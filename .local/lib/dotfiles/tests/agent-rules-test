@@ -76,13 +76,11 @@ WORKFLOW_RULES_TEXT=$(cat "$RULE_FAMILY/070-engineering-workflow.md")
 TESTING_RULES_TEXT=$(cat "$RULE_FAMILY/080-testing.md")
 CODE_STYLE_RULES_TEXT=$(cat "$RULE_FAMILY/100-code-style.md")
 ON_DEMAND_RULES_TEXT=$(cat "$RULE_FAMILY/110-on-demand-playbooks.md")
-_assert_contains "agent rules: scope explains generated targets" \
-  "This rule set is generated from source fragments" "$SCOPE_RULES_TEXT"
+_assert_contains "agent rules: scope makes the rule set complete and mandatory" \
+  "complete, mandatory global policy" "$SCOPE_RULES_TEXT"
 _assert_contains "agent rules: scope directs edits to source fragments" \
   ".config/agent-rules/rules.d/" \
   "$SCOPE_RULES_TEXT"
-_assert_contains "agent rules: scope avoids generated target edits" \
-  "generated runtime target" "$SCOPE_RULES_TEXT"
 for native_target in '$HOME/.claude/CLAUDE.md' '$HOME/.codex/AGENTS.md'; do
   _assert_contains "agent rules: native profile includes $native_target" \
     "$native_target" "$(cat "$NATIVE_TARGETS")"
@@ -121,6 +119,8 @@ while IFS= read -r native_target; do
 done <"$NATIVE_TARGETS"
 _assert_contains "agent rules: dotfiles operations remain routed from core" \
   '~/.config/agent-rules/playbooks.d/dotfiles/operations.md' "$DOTFILES_RULES_TEXT"
+_assert_contains "agent rules: core says where the base repository lives" \
+  '(`~/.dotfiles`, worktree `$HOME`)' "$DOTFILES_RULES_TEXT"
 _assert_contains "agent rules: verification preserves required command status" \
   "inspect the status of every required command" "$COMMAND_RULES_TEXT"
 _assert_contains "agent rules: GitHub lifecycle remains routed from core" \
@@ -452,10 +452,26 @@ if [[ -f "$provider_target" ]]; then
 else
   rendered_rules=""
 fi
+# The rendered text lists a playbook, or a parent that the playbook names leads
+# to it. The provider decides which; no playbook may end up with neither.
+_assert_contains "agent rules: the rendered text warns against editing it" \
+  "DO NOT EDIT" "$rendered_rules"
 for playbook_file in "${playbook_files[@]}"; do
   playbook_rel=${playbook_file#"$PLAYBOOK_FAMILY/"}
-  _assert_contains "agent rules: provider routes $playbook_rel" \
-    "\`$playbook_rel\`" "$rendered_rules"
+  playbook_parent=$(sed -n 's/^<!-- agent-rule-parent: \(.*\) -->$/\1/p' "$playbook_file")
+  if [[ -z "$playbook_parent" || "$rendered_rules" == *": \`$playbook_rel\`"* ]]; then
+    _assert_contains "agent rules: provider routes $playbook_rel" \
+      ": \`$playbook_rel\`" "$rendered_rules"
+    continue
+  fi
+  parent_file=$(grep -lxF -- "<!-- agent-rule-id: $playbook_parent -->" \
+    "${rule_files[@]}" "${playbook_files[@]}")
+  parent_rel=${parent_file#"$PLAYBOOK_FAMILY/"}
+  [[ "$parent_rel" == "$parent_file" ]] ||
+    _assert_contains "agent rules: provider routes $parent_rel, a parent" \
+      ": \`$parent_rel\`" "$rendered_rules"
+  _assert_contains "agent rules: $playbook_parent leads to $playbook_rel" \
+    "${playbook_rel##*/}" "$(cat "${parent_file:-/dev/null}")"
 done
 
 # Tools a capability overlay installs bring their own rules (the dev

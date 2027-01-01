@@ -2,6 +2,7 @@
 
 <!-- agent-rule-id: git-github-pr-lifecycle -->
 <!-- agent-rule-trigger: Pushing a branch to GitHub, creating, updating, landing, or cleaning up a GitHub pull request, or monitoring its checks -->
+<!-- agent-rule-parent: global-git-github-workflow -->
 
 ## Required for every pull request
 
