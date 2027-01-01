@@ -132,6 +132,10 @@ _assert_not_contains "agent rules: C++ interface detail is on demand" \
 _assert_contains "agent rules: playbooks are read again after a compaction" \
   "A compaction removes playbook text: read a matching playbook again" \
   "$ON_DEMAND_RULES_TEXT"
+_assert_contains "agent rules: playbooks use separate tool calls" \
+  "Read playbooks in separate tool calls" "$ON_DEMAND_RULES_TEXT"
+_assert_contains "agent rules: truncated playbook reads require recovery" \
+  "retrieve the missing text before acting" "$ON_DEMAND_RULES_TEXT"
 _assert_contains "agent rules: asynchronous tests use condition-based waiting" \
   "poll the observable condition with a" "$TESTING_RULES_TEXT"
 _assert_contains "agent rules: global docstrings use language-native syntax" \
