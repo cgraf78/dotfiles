@@ -97,10 +97,11 @@ than editing generated outputs.
 - Run the focused agent-rule validation from the source checkout, then the full
   dotfiles test suite required by repository policy.
 - Before landing an added, removed, renamed, or moved rule or playbook, a
-  changed ID or trigger, or any change to `rules.d/` text, render the candidate
-  with the current base and other active overlays in isolation. Record
-  provider validation and the resulting aggregate size in the pull request's
-  Testing section.
+  changed ID, trigger, or parent, or any change to `rules.d/` text, run
+  `agent-rules-size WORKTREE...` with every worktree the change touches. It
+  renders them in isolation with the current base and other active overlays.
+  Record provider validation and the total size in the pull request's Testing
+  section, but not the sizes per layer, which name private overlays.
 - For an ad hoc render, use a temporary manifest, temporary targets, and an
   absolute, private `XDG_STATE_HOME`, as `agent-rules-test` does. The publisher
   uses its state directory to find and remove previously managed targets

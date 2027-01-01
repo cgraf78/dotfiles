@@ -31,6 +31,10 @@ implementation belongs in its owning repository or under
   to `localhost:PORT`, tries VS Code first because VS Code forwards the port;
   through termnav the message names the port to forward. Device-code
   sign-ins work unchanged. mosh drops the request silently.
+- `agent-rules-size [WORKTREE...]` renders the always-loaded agent rules from
+  the named worktrees together with every other active overlay, and prints
+  the total, what each layer adds and the distance to the budget. It installs
+  and fetches nothing; `--help` lists its exit codes.
 - `dot-worktree-gc` deletes proven-merged branches and removes old worktrees
   across every managed clone, driving `git cleanup-repo` from git-tools; its
   implementation lives in `~/.local/lib/dotfiles/worktree-gc.sh`.

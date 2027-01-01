@@ -31,7 +31,10 @@ playbook and add a concise trigger to the generated routing index instead.
 The byte budget for one rendered target lives in
 `~/.local/lib/dotfiles/merge-hooks.d/lib/agent-rules-budget.sh`: the
 agent-rules test fails a composed aggregate above it, and `dot doctor` warns
-as a live target nears it.
+as a live target nears it. A repository's own tests see only its share, so run
+`agent-rules-size WORKTREE...` before a change lands: it measures the change
+together with every other active overlay, and counts a fixed allowance for one
+that the machine lacks.
 The same file owns the advisory playbook read limits. `dot doctor` lists
 selected playbooks exceeding either limit so their scope and actual read
 visibility can be reviewed.

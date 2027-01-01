@@ -1,0 +1,596 @@
+#!/usr/bin/env bash
+# agent-rules-size-test — what the size command measures, for whom, and when it warns.
+
+# shellcheck disable=SC1090,SC1091,SC2016,SC2030,SC2031
+# Fixture rules contain literal Markdown backticks, and the merge hook is loaded
+# in a subshell on purpose.
+. "$(dirname "$0")/clean-env.sh" || exit 1
+set -o pipefail
+export NO_COLOR=1
+
+. "${BASH_SOURCE[0]%/*}/helpers.sh" || exit 1
+_test_prefer_system_git || exit 1
+_test_hermetic_git user.email "$DOT_TEST_GIT_EMAIL" user.name "$DOT_TEST_GIT_NAME" \
+  user.useConfigOnly true
+
+source_home=${DOT_TEST_SOURCE_HOME:-$HOME}
+command_file=$source_home/.local/bin/agent-rules-size
+budget_lib=$source_home/.local/lib/dotfiles/merge-hooks.d/lib/agent-rules-budget.sh
+provider=${DOT_TEST_AGENT_RULES_SYNC_PROVIDER:-$(command -v agent-rules-sync 2>/dev/null || true)}
+if [[ ! -x $provider ]]; then
+  _fail 'agent rules size: the agent-rules-sync provider is installed'
+  _test_summary
+fi
+_test_load_dot_merge_api || {
+  _fail 'agent rules size: standalone merge API is available'
+  _test_summary
+}
+
+. "$budget_lib"
+_dot_agent_rules_budget_bytes
+budget=$REPLY
+_dot_agent_rules_budget_warn_bytes
+warn=$REPLY
+
+work=$(_tmpdir)
+work=$(_test_realpath "$work")
+host=$work/home
+scratch=$work/tmp
+mkdir -p "$host/.config/dot/overlays.d" "$work/bin" "$scratch"
+ln -s "$provider" "$work/bin/agent-rules-sync"
+
+# Args: repository folder, file below .config/agent-rules, ID, text, extra lines
+_source_file() {
+  mkdir -p "$(dirname "$1/$2")"
+  {
+    printf '# Title\n\n<!-- agent-rule-id: %s -->\n' "$3"
+    [[ -z ${5:-} ]] || printf '%s\n' "$5"
+    printf '\n%s\n' "$4"
+  } >"$1/$2"
+}
+
+# The same call for a file of an overlay, whose payload lies below home/.
+_base_rule() { _source_file "$1/.config/agent-rules" "${@:2}"; }
+_overlay_rule() { _source_file "$1/home/.config/agent-rules" "${@:2}"; }
+
+_git_base() { git --git-dir="$host/.dotfiles" --work-tree="$host" -C "$host" "$@"; }
+
+# Record the current commit as the last fetched main.
+_mark_main() { "$@" update-ref refs/remotes/origin/main HEAD; }
+
+# Base: one rule, the index, a playbook behind that rule and one in the index.
+git init -q --bare "$host/.dotfiles"
+_git_base config core.bare false
+_git_base config core.worktree "$host"
+_git_base config remote.origin.url https://github.example/owner/dots.git
+_base_rule "$host" rules.d/010-first.md first \
+  'Before a change, read `~/.config/agent-rules/playbooks.d/git/flow.md`.'
+_base_rule "$host" rules.d/110-index.md index '<!-- agent-rules-sync-playbook-index -->'
+_base_rule "$host" playbooks.d/git/flow.md flow Body. \
+  $'<!-- agent-rule-trigger: Changing a repository -->\n<!-- agent-rule-parent: first -->'
+_base_rule "$host" playbooks.d/git/other.md other Body. \
+  '<!-- agent-rule-trigger: Doing something else -->'
+_git_base add .config/agent-rules
+_git_base commit -qm base
+_mark_main _git_base
+
+# Overlays as Dot installs them: a checkout beside HOME, links into it, and its
+# record of those links.
+links=$host/.local/state/dot/overlay-links
+mkdir -p "${links%/*}"
+_record_link() { printf '%s\t%s\t%s\n' "$2" "$1" "$3" >>"$links"; }
+
+_add_overlay() {
+  local name=$2 repo=$host/.dotfiles-$2
+  : >"$host/.config/dot/overlays.d/$1-$name.conf"
+  git init -q "$repo"
+  git -C "$repo" config remote.origin.url "git@$name-alias:owner/dots-$name.git"
+  _overlay_rule "$repo" "rules.d/$3-$name.md" "$name-rule" "Text of $name."
+  _overlay_rule "$repo" "playbooks.d/$name/guide.md" "$name-guide" Body. \
+    "<!-- agent-rule-trigger: Working on $name -->"
+  git -C "$repo" add home
+  git -C "$repo" commit -qm "$name"
+  _mark_main git -C "$repo"
+  mkdir -p "$host/.config/agent-rules/playbooks.d/$name"
+  ln -s "$repo/home/.config/agent-rules/rules.d/$3-$name.md" \
+    "$host/.config/agent-rules/rules.d/$3-$name.md"
+  ln -s "$repo/home/.config/agent-rules/playbooks.d/$name/guide.md" \
+    "$host/.config/agent-rules/playbooks.d/$name/guide.md"
+  _record_link "$name" ".config/agent-rules/rules.d/$3-$name.md" \
+    "../../../.dotfiles-$name/home/.config/agent-rules/rules.d/$3-$name.md"
+}
+_add_overlay 30 tools 030
+_add_overlay 80 personal 240
+_add_overlay 90 work 800
+
+# Run the command as a user of the fixture host would. Sets output and status.
+state_home=''
+_measure_in() {
+  local folder=$1
+  shift
+  status=0
+  output=$(cd "$folder" && env HOME="$host" PATH="$work/bin:$PATH" TMPDIR="$scratch" \
+    XDG_STATE_HOME="$state_home" "$BASH" "$command_file" "$@" 2>&1) || status=$?
+}
+_measure() { _measure_in "$work" "$@"; }
+
+_total() { sed -n '1s/^always-loaded agent rules: \([0-9]*\) bytes.*/\1/p' <<<"$output"; }
+
+# Set the size of one rule file so that the measured total becomes $2.
+_fill_to() {
+  local file=$1 target=$2 tree=$3 have
+  printf 'x\n' >>"$file"
+  _measure "$tree"
+  have=$(_total)
+  # The line that the padding extends is already counted.
+  head -c "$((target - have))" /dev/zero | tr '\0' y >>"$file.pad"
+  { sed '$d' "$file" && printf 'x' && cat "$file.pad" && printf '\n'; } >"$file.new"
+  mv "$file.new" "$file"
+  rm "$file.pad"
+}
+
+echo "=== main of every layer ==="
+
+# The merge hook of this checkout decides which files count and in which order.
+# Its links show the same files as the overlays' checkouts.
+hook_manifest=$work/hook.tsv
+live=$host/.local/state/dot/agent-rules-sync-manifest-v1.tsv
+_hook_total() (
+  export HOME=$host XDG_STATE_HOME=
+  . "$source_home/.local/lib/dotfiles/merge-hooks.d/agent-rules.sh"
+  {
+    printf 'version\tagent-rules-sync-manifest-v1\n'
+    printf 'rule-root\t%s\n' "$HOME/.config/agent-rules/rules.d"
+    printf 'playbook-root\t%s\n' "$HOME/.config/agent-rules/playbooks.d"
+    _dot_agent_rules_emit_rules || exit 1
+    for file in "$HOME"/.config/agent-rules/playbooks.d/*/*.md; do
+      printf 'playbook\t%s\t%s\n' "${file#"$HOME/.config/agent-rules/playbooks.d/"}" "$file"
+    done
+    printf 'target-file\t%s\n' "$work/hook.md"
+  } >"$hook_manifest"
+  XDG_STATE_HOME=$work/hook-state "$provider" --manifest "$hook_manifest" >/dev/null || exit 1
+  _dot_agent_rules_manifest_path || exit 1
+  printf '%s\n' "$(($(wc -c <"$work/hook.md") - ${#hook_manifest} + ${#REPLY}))"
+)
+
+# A group gives the rules one file, the last; an empty one gives none.
+_overlay_rule "$host/.dotfiles-tools" rules.d/040-choice.replace/10-low.md low 'Not this text.'
+_overlay_rule "$host/.dotfiles-tools" rules.d/040-choice.replace/90-high.md high 'But this longer text.'
+_overlay_rule "$host/.dotfiles-tools" rules.d/no-number.replace/10-never.md never 'A group without a number.'
+git -C "$host/.dotfiles-tools" add home
+git -C "$host/.dotfiles-tools" commit -qm group
+_mark_main git -C "$host/.dotfiles-tools"
+ln -s "$host/.dotfiles-tools/home/.config/agent-rules/rules.d/040-choice.replace" \
+  "$host/.config/agent-rules/rules.d/040-choice.replace"
+ln -s "$host/.dotfiles-tools/home/.config/agent-rules/rules.d/no-number.replace" \
+  "$host/.config/agent-rules/rules.d/no-number.replace"
+
+find "$host" -type f ! -path '*/.git/*' ! -path '*/.dotfiles/*' -exec cksum {} + |
+  sort >"$work/before"
+_measure
+main_total=$(_total)
+_assert_exit 'agent rules size: main below the warning exits 0' 0 "$status"
+_assert_eq 'agent rules size: the total is what the merge hook and provider give' \
+  "$(_hook_total)" "$main_total"
+_assert_eq 'agent rules size: the shares of the layers add up to the total' "$main_total" \
+  "$(awk '/^  (base|tools|personal|work) / { sum += $2 } END { print sum }' <<<"$output")"
+_assert_contains 'agent rules size: the distance to both lines is printed' \
+  "$((warn - main_total)) left to the warning at $warn, $((budget - main_total)) to the budget" \
+  "$output"
+_assert_not_contains 'agent rules size: without a candidate nothing is compared' 'against main' "$output"
+_assert_not_contains 'agent rules size: a small total gives no advice' 'Take out first' "$output"
+find "$host" -type f ! -path '*/.git/*' ! -path '*/.dotfiles/*' -exec cksum {} + |
+  sort >"$work/after"
+_assert_eq 'agent rules size: nothing below HOME changes' \
+  "$(cat "$work/before")" "$(cat "$work/after")"
+_assert_eq 'agent rules size: no live manifest appears' missing "$([[ -e $live ]] && echo there || echo missing)"
+_assert_eq 'agent rules size: the private folder is removed' '' "$(ls -A "$scratch")"
+
+# The text names its manifest, so the state folder's path is part of the size.
+state_home=$host/.local/./state
+_measure
+_assert_eq 'agent rules size: the path of the live manifest counts' "$((main_total + 2))" "$(_total)"
+state_home=''
+
+echo "=== candidates ==="
+
+base_tree=$work/base-tree
+work_tree=$work/work-tree
+_git_base worktree add -q -b change "$base_tree" 2>/dev/null
+git -C "$host/.dotfiles-work" worktree add -q -b change "$work_tree" 2>/dev/null
+
+_measure "$base_tree"
+_assert_contains 'agent rules size: an unchanged worktree adds nothing' ', +0 against main' "$output"
+
+# 20 more bytes in a tracked file, and an untracked rule.
+printf '%s\n' 'Nineteen more bytes' >>"$base_tree/.config/agent-rules/rules.d/010-first.md"
+_measure "$base_tree"
+_assert_contains 'agent rules size: an uncommitted edit counts' ', +20 against main' "$output"
+_assert_contains 'agent rules size: the candidate is named in its layer' "$base_tree" "$output"
+_overlay_rule "$work_tree" rules.d/810-new.md new 'A new rule.'
+_measure "$work_tree"
+work_growth=$(sed -n '1s/.*, +\([0-9]*\) against main.*/\1/p' <<<"$output")
+_assert_eq 'agent rules size: an untracked rule counts' 1 "$((work_growth > 11))"
+_measure "$base_tree" "$work_tree"
+_assert_contains 'agent rules size: two worktrees count together' \
+  ", +$((20 + work_growth)) against main" "$output"
+
+# The parent rule no longer names its playbook, so the index line comes back.
+sed 's/git.flow/git\/gone/' "$host/.config/agent-rules/rules.d/010-first.md" \
+  >"$base_tree/.config/agent-rules/rules.d/010-first.md"
+_measure "$base_tree"
+_assert_contains 'agent rules size: an index line that comes back counts' \
+  ", +$(($(printf '%s\n' '- Changing a repository: `git/flow.md`' | wc -c))) against main" "$output"
+git -C "$base_tree" checkout -q -- .
+
+# A playbook's body is not always loaded.
+printf 'Much more text.\n' >>"$base_tree/.config/agent-rules/playbooks.d/git/flow.md"
+_measure "$base_tree"
+_assert_contains 'agent rules size: the body of a playbook does not count' ', +0 against main' "$output"
+git -C "$base_tree" checkout -q -- .
+
+_measure "$host"
+_assert_contains 'agent rules size: the base checkout at HOME leaves out overlay links' \
+  ', +0 against main' "$output"
+printf 'Nineteen more bytes\n' >>"$host/.config/agent-rules/rules.d/010-first.md"
+_measure "$host"
+_assert_contains 'agent rules size: the base checkout at HOME is a candidate' \
+  ', +20 against main' "$output"
+_git_base checkout -q -- .config/agent-rules/rules.d/010-first.md
+
+# An overlay may replace a file of a lower layer, as its link does.
+_overlay_rule "$work_tree" rules.d/010-first.md first x
+_measure "$work_tree"
+_assert_eq 'agent rules size: a replaced file counts once' yes \
+  "$([[ $(_total) -lt $((main_total + work_growth)) ]] && echo yes || echo no)"
+rm "$work_tree/home/.config/agent-rules/rules.d/010-first.md"
+
+rm "$work_tree/home/.config/agent-rules/playbooks.d/work/guide.md"
+_measure "$work_tree"
+_assert_eq 'agent rules size: a deleted playbook takes its index line along' \
+  "$((main_total + work_growth - $(printf '%s\n' '- Working on work: `work/guide.md`' | wc -c)))" "$(_total)"
+git -C "$work_tree" checkout -q -- .
+mkdir -p "$host/.dotfiles-work/.git/info"
+printf '820-*\n' >"$host/.dotfiles-work/.git/info/exclude"
+_overlay_rule "$work_tree" rules.d/820-ignored.md ignored 'Not part of a commit.'
+_measure "$work_tree"
+_assert_eq 'agent rules size: an ignored file does not count' "$((main_total + work_growth))" "$(_total)"
+rm "$work_tree/home/.config/agent-rules/rules.d/820-ignored.md"
+
+# Dot hides a base file behind an overlay's link this way, and a sparse checkout
+# leaves its files out. Neither is deleted.
+git -C "$work_tree" update-index --skip-worktree home/.config/agent-rules/rules.d/800-work.md
+rm "$work_tree/home/.config/agent-rules/rules.d/800-work.md"
+_measure "$work_tree"
+_assert_eq 'agent rules size: a hidden file still counts' "$((main_total + work_growth))" "$(_total)"
+_measure_in "$work_tree" --staged
+_assert_contains 'agent rules size: a hidden file still counts in a commit' \
+  ', +0 against main' "$output"
+git -C "$work_tree" update-index --no-skip-worktree home/.config/agent-rules/rules.d/800-work.md
+git -C "$work_tree" checkout -q -- .
+git -C "$host/.dotfiles-tools" branch origin/main HEAD~1
+_measure
+_assert_eq 'agent rules size: a local branch named origin/main does not count' \
+  "$main_total" "$(_total)"
+git -C "$host/.dotfiles-tools" branch -qD origin/main
+
+git clone -q "$host/.dotfiles-work" "$work/local-clone"
+_measure "$work/local-clone"
+_assert_contains 'agent rules size: a clone of the installed checkout is its layer' \
+  "$work/local-clone" "$output"
+git -C "$work/local-clone" config remote.origin.url https://github.example/Owner/Dots-Work
+_measure "$work/local-clone"
+_assert_contains 'agent rules size: a clone is known by the repository of its origin' \
+  "$work/local-clone" "$output"
+
+git -C "$work/local-clone" config remote.origin.url https://github.example/stranger/dots-work
+_measure "$work/local-clone"
+_assert_exit 'agent rules size: a repository of someone else is refused' 3 "$status"
+_measure "$work_tree" "$host/.dotfiles-work"
+_assert_exit 'agent rules size: two worktrees of one layer are refused' 3 "$status"
+_measure "$work/none"
+_assert_exit 'agent rules size: a missing worktree is refused' 3 "$status"
+_measure --unknown
+_assert_exit 'agent rules size: an unknown option is refused' 3 "$status"
+
+# Another change landed after this branch began.
+_git_base commit -q --allow-empty -m unrelated
+_mark_main _git_base
+_measure "$base_tree"
+_assert_not_contains 'agent rules size: unrelated commits on main give no note' 'note:' "$output"
+printf 'Landed.\n' >>"$host/.config/agent-rules/rules.d/010-first.md"
+_git_base commit -qam landed
+_mark_main _git_base
+_measure "$base_tree"
+_assert_contains 'agent rules size: rule changes that the branch lacks are noted' \
+  'note: base: main has newer rule changes' "$output"
+_measure_in "$base_tree" --staged
+_assert_contains 'agent rules size: a commit on such a branch gets the note too' \
+  'note: base: main has newer rule changes' "$output"
+git -C "$base_tree" merge -q --ff-only main 2>/dev/null ||
+  git -C "$base_tree" merge -q --ff-only refs/remotes/origin/main
+_measure "$base_tree"
+_assert_not_contains 'agent rules size: a current branch gives no note' 'note:' "$output"
+main_total=$(_total)
+
+echo "=== warning and budget ==="
+
+long=$base_tree/.config/agent-rules/rules.d/020-long.md
+_level() {
+  _base_rule "$base_tree" rules.d/020-long.md long ''
+  _fill_to "$long" "$1" "$base_tree"
+  _measure "$base_tree"
+  _assert_eq "agent rules size: the fixture reaches $1 bytes" "$1" "$(_total)"
+  _assert_exit "agent rules size: $1 bytes exit $2" "$2" "$status"
+}
+_level "$warn" 0
+_level "$((warn + 1))" 1
+_assert_contains 'agent rules size: one byte over the warning says so' \
+  "WARNING: 1 above the warning at $warn" "$output"
+_level "$budget" 1
+_level "$((budget + 1))" 2
+_assert_contains 'agent rules size: one byte over the budget says so' \
+  "WARNING: 1 above the budget of $budget" "$output"
+_assert_contains 'agent rules size: the advice names what the change adds' \
+  "$((budget + 1 - main_total))  base      rules.d/020-long.md" "$output"
+_assert_contains 'agent rules size: the advice starts with what the change adds' \
+  '1. New text' "$output"
+_assert_contains 'agent rules size: the advice names the parent line next' \
+  'agent-rule-parent: ID' "$(sed -n '/^  2\. /,/^  3\. /p' <<<"$output")"
+_assert_contains 'agent rules size: the advice lists index lines' \
+  'playbooks.d/git/other.md' "$output"
+_assert_contains 'agent rules size: the advice names the repository to edit' \
+  'personal  index line of playbooks.d/personal/guide.md' "$(sed '/^  3\. /,$d' <<<"$output")"
+_assert_not_contains 'agent rules size: the advice leaves out a playbook without a line' \
+  'playbooks.d/git/flow.md' "$output"
+
+echo "=== staged content ==="
+
+git -C "$base_tree" add .config/agent-rules
+rm "$long"
+_measure_in "$base_tree" --staged
+_assert_exit 'agent rules size: the staged rules count, not the files' 2 "$status"
+_assert_eq 'agent rules size: the staged total is the same' "$((budget + 1))" "$(_total)"
+_assert_contains 'agent rules size: a commit above the budget is told that it goes on' \
+  'This only informs and does not stop the commit.' "$output"
+_assert_contains 'agent rules size: a commit above the budget gets the whole advice' \
+  'Take out first' "$output"
+git -C "$base_tree" reset -q --hard
+_base_rule "$base_tree" rules.d/020-long.md long ''
+_fill_to "$long" "$((warn + 1))" "$base_tree"
+git -C "$base_tree" add .config/agent-rules
+_measure_in "$base_tree" --staged
+_assert_exit 'agent rules size: a commit near the budget exits 1' 1 "$status"
+_assert_contains 'agent rules size: a commit near the budget names what it adds' \
+  'base      rules.d/020-long.md' "$output"
+_assert_not_contains 'agent rules size: a commit near the budget gets the short form' \
+  'Take out first' "$output"
+git -C "$base_tree" reset -q --hard
+
+printf 'Nineteen more bytes\n' >>"$base_tree/.config/agent-rules/rules.d/010-first.md"
+touch "$base_tree/.config/agent-rules/rules.d/110-index.md"
+staged_index=$(git -C "$base_tree" rev-parse --absolute-git-dir)/index
+staged_before=$(cksum <"$staged_index")
+_measure_in "$base_tree" --staged
+_assert_eq 'agent rules size: measuring does not write the index' \
+  "$staged_before" "$(cksum <"$staged_index")"
+_assert_contains 'agent rules size: an edit that is not staged does not count' \
+  ', +0 against main' "$output"
+git -C "$base_tree" add .config/agent-rules
+_measure_in "$base_tree/.config/agent-rules" --staged
+_assert_contains 'agent rules size: a folder below the top works' ', +20 against main' "$output"
+_assert_not_contains 'agent rules size: a small commit gets no table' '  base ' "$output"
+
+# A real commit: Git gives the hook its repository and, for named files, an
+# index of its own.
+printf 'Nineteen more bytes\n' >>"$base_tree/.config/agent-rules/rules.d/110-index.md"
+git -C "$base_tree" add .config/agent-rules
+_base_rule "$base_tree" rules.d/030-marked.md marked 'Only marked for adding.'
+git -C "$base_tree" add -N .config/agent-rules/rules.d/030-marked.md
+_measure_in "$base_tree" --staged
+_assert_contains 'agent rules size: a file only marked for adding does not count' \
+  ', +40 against main' "$output"
+# As a copy of a file that is gone, it looks like a renamed one.
+git -C "$base_tree" reset -q .config/agent-rules/rules.d/030-marked.md
+mv "$base_tree/.config/agent-rules/rules.d/110-index.md" \
+  "$base_tree/.config/agent-rules/rules.d/111-index.md"
+git -C "$base_tree" add -N .config/agent-rules/rules.d/111-index.md
+_measure_in "$base_tree" --staged
+_assert_contains 'agent rules size: a marked copy of a moved file does not count' \
+  ', +40 against main' "$output"
+git -C "$base_tree" reset -q .config/agent-rules/rules.d/111-index.md
+mv "$base_tree/.config/agent-rules/rules.d/111-index.md" \
+  "$base_tree/.config/agent-rules/rules.d/110-index.md"
+rm "$base_tree/.config/agent-rules/rules.d/030-marked.md"
+hooks=$work/hooks
+mkdir -p "$hooks"
+cat >"$hooks/pre-commit" <<EOF
+#!/bin/sh
+HOME='$host' PATH='$work/bin':"\$PATH" TMPDIR='$scratch' XDG_STATE_HOME= \
+  '$BASH' '$command_file' --staged >'$work/hook.out' 2>&1
+EOF
+chmod +x "$hooks/pre-commit"
+git -C "$base_tree" -c core.hooksPath="$hooks" commit -qm one \
+  .config/agent-rules/rules.d/110-index.md
+_assert_contains 'agent rules size: a commit of named files counts only those' \
+  ', +20 against main' "$(cat "$work/hook.out")"
+printf 'Nineteen more bytes\n' >>"$host/.config/agent-rules/rules.d/010-first.md"
+_git_base -c core.hooksPath="$hooks" commit -qam two
+_assert_contains 'agent rules size: a commit in the base checkout at HOME counts' \
+  "rules: $((main_total + 20)) bytes, +20 against main" "$(cat "$work/hook.out")"
+_git_base reset -q --hard HEAD~1
+
+git init -q "$work/foreign"
+mkdir -p "$work/foreign/.config/agent-rules"
+_measure_in "$work/foreign" --staged
+_assert_exit 'agent rules size: another repository is no error' 0 "$status"
+_assert_eq 'agent rules size: another repository gets no output' '' "$output"
+_measure_in "$work" --staged
+_assert_eq 'agent rules size: a folder without a repository gets no output' '0:' "$status:$output"
+
+echo "=== overlays that are not here ==="
+
+_measure
+with_all=$(_total)
+work_share=$(awk '$1 == "work" { print $2 }' <<<"$output")
+cp "$links" "$work/links"
+awk -F '\t' '$2 != "work"' "$work/links" >"$links"
+_measure
+_dot_agent_rules_overlay_allowance_bytes work
+allowance=$REPLY
+_assert_eq 'agent rules size: a missing overlay counts with its allowance' \
+  "$((with_all - work_share + allowance))" "$(_total)"
+_assert_contains 'agent rules size: a missing overlay is named in the first line' \
+  "with $allowance for the missing work overlay" "$(sed -n 1p <<<"$output")"
+_assert_contains 'agent rules size: a missing overlay is named in the table' \
+  'not on this machine, fixed allowance' "$output"
+_measure_in "$base_tree" --staged
+_assert_contains 'agent rules size: a commit names the missing overlay too' \
+  'for the missing work overlay' "$output"
+_measure "$work_tree"
+_assert_exit 'agent rules size: a worktree of an overlay that is not active is refused' 3 "$status"
+awk -F '\t' '$2 != "tools"' "$work/links" >"$links"
+_measure
+_assert_not_contains 'agent rules size: an overlay without an allowance is not called missing' \
+  missing "$output"
+_assert_not_contains 'agent rules size: a checkout whose overlay is not active does not count' \
+  '  tools' "$output"
+rm "$links"
+_measure
+_assert_contains 'agent rules size: without any overlay all allowances count' \
+  'personal overlay, with' "$(sed -n 1p <<<"$output")"
+cp "$work/links" "$links"
+mv "$host/.config/dot/overlays.d/80-personal.conf" "$work/away"
+_measure
+_assert_exit 'agent rules size: an active overlay without a descriptor exits 3' 3 "$status"
+_assert_contains 'agent rules size: the overlay without a descriptor is named' 'the personal overlay' "$output"
+mv "$work/away" "$host/.config/dot/overlays.d/80-personal.conf"
+mv "$host/.dotfiles-tools" "$work/away"
+_measure
+_assert_exit 'agent rules size: an active overlay without its checkout exits 3' 3 "$status"
+mv "$work/away" "$host/.dotfiles-tools"
+
+# A source that something else keeps current has its own path and no Git.
+: >"$host/.config/dot/overlays.d/95-project.local.conf"
+_overlay_rule "$work/a project" rules.d/900-project.md project 'Text of project.'
+_record_link project .config/agent-rules/rules.d/900-project.md \
+  "$work/a project/home/.config/agent-rules/rules.d/900-project.md"
+_measure
+_assert_eq 'agent rules size: a local overlay counts from its own path' \
+  "$((with_all + $(printf '\n# Title\n\nText of project.\n' | wc -c)))" "$(_total)"
+_assert_contains 'agent rules size: a local overlay is named by its descriptor' \
+  'local folder' "$(sed -n '/^  project /p' <<<"$output")"
+cp "$work/links" "$links"
+rm "$host/.config/dot/overlays.d/95-project.local.conf"
+
+head -c "$allowance" /dev/zero | tr '\0' z >>"$work_tree/home/.config/agent-rules/rules.d/800-work.md"
+_measure "$work_tree"
+_assert_contains 'agent rules size: an allowance that became too small is noted' \
+  "more than its allowance of $allowance" "$output"
+git -C "$work_tree" checkout -q -- .
+
+echo "=== what cannot be measured ==="
+
+printf '# No ID\n' >"$base_tree/.config/agent-rules/rules.d/030-bad.md"
+_measure "$base_tree"
+_assert_exit 'agent rules size: rules that do not render exit 3' 3 "$status"
+_assert_contains "agent rules size: the provider's reason is shown" '030-bad.md' "$output"
+rm "$base_tree/.config/agent-rules/rules.d/030-bad.md"
+_refused() {
+  _measure "${@:2}"
+  _assert_exit "agent rules size: $1 exits 3" 3 "$status"
+  _assert_not_contains "agent rules size: $1 gives no total" 'bytes' "$output"
+}
+: >"$host/.config/dot/overlays.d/95-work.local.conf"
+_refused 'an overlay with two descriptors'
+mv "$host/.config/dot/overlays.d/95-work.local.conf" "$host/.config/dot/overlays.d/40-@.conf"
+_refused 'a descriptor without a usable name'
+rm "$host/.config/dot/overlays.d/40-@.conf"
+printf '\n' >>"$links"
+_measure
+_assert_exit 'agent rules size: an empty line in the link record does no harm' 0 "$status"
+rm "$links"
+mkdir "$links"
+_refused 'a link record that is no file'
+rmdir "$links"
+cp "$work/links" "$links"
+printf '#!/bin/sh\nexit 1\n' >"$work/bin/wc"
+chmod +x "$work/bin/wc"
+_refused 'a failed count'
+rm "$work/bin/wc"
+if _test_make_unreadable "$base_tree/.config/agent-rules/rules.d/010-first.md"; then
+  _refused 'an unreadable rule' "$base_tree"
+  chmod 644 "$base_tree/.config/agent-rules/rules.d/010-first.md"
+fi
+index=$(git -C "$work_tree" rev-parse --absolute-git-dir)/index
+cp "$index" "$work/index"
+printf 'broken' >"$index"
+_refused 'a broken index' "$work_tree"
+_measure_in "$work_tree" --staged
+_assert_exit 'agent rules size: a broken index in a commit exits 3' 3 "$status"
+cp "$work/index" "$index"
+for lost in origin/main:home origin/main:home/.config/agent-rules/rules.d \
+  origin/main:home/.config/agent-rules/rules.d/030-tools.md; do
+  object=$(git -C "$host/.dotfiles-tools" rev-parse "$lost")
+  object=$host/.dotfiles-tools/.git/objects/${object:0:2}/${object:2}
+  mv "$object" "$work/object"
+  _refused "a lost object, $lost,"
+  mv "$work/object" "$object"
+done
+_source_file "$work" linked.md linked "A rule elsewhere."
+ln -s "$work/linked.md" "$work_tree/home/.config/agent-rules/rules.d/830-link.md"
+_refused 'a new link in a worktree' "$work_tree"
+git -C "$work_tree" add home
+_refused 'a link among the rules' "$work_tree"
+_assert_contains 'agent rules size: the link is named' '830-link.md' "$output"
+_measure_in "$work_tree" --staged
+_assert_exit 'agent rules size: a staged link exits 3' 3 "$status"
+git -C "$work_tree" reset -q --hard
+status=0
+output=$(env -u HOME PATH="$work/bin:$PATH" "$BASH" "$command_file" 2>&1) || status=$?
+_assert_exit 'agent rules size: without HOME it exits 3' 3 "$status"
+status=0
+output=$(cd "$base_tree" && env HOME="$scratch" PATH="$work/bin:$PATH" TMPDIR="$scratch" \
+  "$BASH" "$command_file" --staged 2>&1) || status=$?
+_assert_eq 'agent rules size: a commit on a machine without dotfiles is silent' '0:' "$status:$output"
+
+# Ctrl-C reaches the whole process group. The caller must see the signal, or a
+# hook would go on after Git has stopped.
+rm "$work/bin/agent-rules-sync"
+cat >"$work/bin/agent-rules-sync" <<EOF
+#!$BASH
+: >'$work/started'
+exec sleep 20
+EOF
+chmod +x "$work/bin/agent-rules-sync"
+set -m
+env HOME="$host" PATH="$work/bin:$PATH" TMPDIR="$scratch" XDG_STATE_HOME= "$BASH" -c \
+  '"$0" "$1" || :; : >"$2"' "$BASH" "$command_file" "$work/went-on" >/dev/null 2>&1 &
+caller=$!
+set +m
+for ((i = 0; i < 400; i++)); do
+  [[ ! -e $work/started ]] || break
+  sleep 0.05
+done
+kill -INT -- "-$caller"
+wait "$caller" 2>/dev/null
+_assert_file_exists 'agent rules size: the interrupted run had begun' "$work/started"
+_assert_file_missing 'agent rules size: Ctrl-C ends the caller too' "$work/went-on"
+_assert_eq 'agent rules size: Ctrl-C leaves no private folder' '' "$(ls -A "$scratch")"
+rm "$work/bin/agent-rules-sync"
+ln -s "$provider" "$work/bin/agent-rules-sync"
+
+git -C "$host/.dotfiles-tools" update-ref -d refs/remotes/origin/main
+_measure
+_assert_exit 'agent rules size: a layer that was never fetched exits 3' 3 "$status"
+_assert_contains 'agent rules size: the layer is named' 'tools has no origin/main' "$output"
+_mark_main git -C "$host/.dotfiles-tools"
+rm "$work/bin/agent-rules-sync"
+status=0
+output=$(env HOME="$host" PATH="$DOT_TEST_SYSTEM_PATH" TMPDIR="$scratch" \
+  "$BASH" "$command_file" 2>&1) || status=$?
+_assert_exit 'agent rules size: a missing provider exits 3' 3 "$status"
+_assert_contains 'agent rules size: a missing provider is named' 'agent-rules-sync is not installed' "$output"
+_assert_eq 'agent rules size: failures leave no private folder' '' "$(ls -A "$scratch")"
+
+_test_summary
