@@ -389,7 +389,7 @@ prepare_doctor_command_links() {
           agent-hook-post-mcp agent-hook-pre-bash agent-hook-pre-edit
           agent-hook-pre-mcp agent-hook-prompt-submit agent-hook-session-end
           agent-hook-session-end-claude agent-hook-session-start
-          agent-hook-session-start-claude agent-hook-stop
+          agent-hook-session-start-claude agent-hook-stop agent-hook-telemetry
           agentguard-classify-command claude-session-name
         )
         ;;
@@ -427,6 +427,19 @@ fi
 exit 0
 EOF
   chmod +x "$provider_root/agentguard/bin/agent-hook-pre-bash"
+
+  # The dev doctor sends metadata only. Model the credential-path refusal
+  # for its negative edit probe as well as the ordinary allowed path.
+  cat >"$provider_root/agentguard/bin/agent-hook-pre-edit" <<'EOF'
+#!/usr/bin/env bash
+payload=$(cat)
+if [[ $payload == *'"dot-doctor-probe/.env"'* ]]; then
+  printf 'credential path is protected\n' >&2
+  exit 2
+fi
+exit 0
+EOF
+  chmod +x "$provider_root/agentguard/bin/agent-hook-pre-edit"
 }
 
 prepare_home() {
